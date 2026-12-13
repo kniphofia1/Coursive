@@ -10,6 +10,19 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get studyPdfAnnotate => 'Annotate';
+
+  @override
+  String get studyPdfAsk => 'Ask C';
+
+  @override
+  String get studyPdfLink => 'Link excerpt';
+
+  @override
+  String get studyPdfScanHint =>
+      'This page has no text layer. Ask C about a cropped image or convert the scan to Markdown.';
+
+  @override
   String get workspaceModelVision => 'Image input';
 
   @override

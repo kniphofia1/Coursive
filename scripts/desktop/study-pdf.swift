@@ -19,11 +19,14 @@ do {
     for index in indices {
         try autoreleasepool {
             guard let page = document.page(at: index) else { fail("PDF 页面无法读取") }
-            let bounds = page.bounds(for: .mediaBox)
+            let bounds = page.bounds(for: .cropBox)
+            let turn = ((page.rotation % 360) + 360) % 360
+            let sideways = turn == 90 || turn == 270
             guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else { fail("PDF 页面尺寸无效") }
             let scale = min(2, sqrt(2_000_000 / (bounds.width * bounds.height)))
             let size = NSSize(width: max(1, floor(bounds.width * scale)), height: max(1, floor(bounds.height * scale)))
-            let image = page.thumbnail(of: size, for: .mediaBox)
+            let displaySize = sideways ? NSSize(width: size.height, height: size.width) : size
+            let image = page.thumbnail(of: displaySize, for: .cropBox)
             guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff), let png = bitmap.representation(using: .png, properties: [:]) else { fail("PDF 页面渲染失败") }
             guard bitmap.pixelsWide * bitmap.pixelsHigh <= 2_100_000 else { fail("PDF 页面超过像素限制") }
             let file = "page-\(index + 1).png"
@@ -36,9 +39,18 @@ do {
                 guard let selection = page.selection(for: offsets) else { return }
                 let r = selection.bounds(for: page).intersection(bounds)
                 if r.isNull || r.isEmpty { return }
+                let x = (r.minX - bounds.minX) / bounds.width
+                let y = (bounds.maxY - r.maxY) / bounds.height
+                let w = r.width / bounds.width, h = r.height / bounds.height
+                let rect: CGRect
+                switch turn {
+                case 90: rect = CGRect(x: 1-y-h, y: x, width: h, height: w)
+                case 180: rect = CGRect(x: 1-x-w, y: 1-y-h, width: w, height: h)
+                case 270: rect = CGRect(x: y, y: 1-x-w, width: h, height: w)
+                default: rect = CGRect(x: x, y: y, width: w, height: h)
+                }
                 boxes.append(TextBox(start: offsets.location, end: offsets.location + offsets.length,
-                    x: (r.minX-bounds.minX)/bounds.width, y: (bounds.maxY-r.maxY)/bounds.height,
-                    w: r.width/bounds.width, h: r.height/bounds.height))
+                    x: rect.minX, y: rect.minY, w: rect.width, h: rect.height))
             }
             pages.append(PageInfo(file: file, width: bitmap.pixelsWide, height: bitmap.pixelsHigh, text: text, count: document.pageCount, boxes: boxes))
         }

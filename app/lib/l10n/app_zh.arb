@@ -1,4 +1,8 @@
 {
+  "studyPdfAnnotate": "旁白批注",
+  "studyPdfAsk": "问小 C",
+  "studyPdfLink": "引用连线",
+  "studyPdfScanHint": "这页没有文字层。可框选截图问小 C，或将扫描页转为 Markdown。",
   "workspaceModelVision": "支持看图",
   "workspaceAutomatic": "自动识别",
   "workspaceEnabled": "开启",

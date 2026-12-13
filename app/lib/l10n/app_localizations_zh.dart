@@ -10,6 +10,18 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get studyPdfAnnotate => '旁白批注';
+
+  @override
+  String get studyPdfAsk => '问小 C';
+
+  @override
+  String get studyPdfLink => '引用连线';
+
+  @override
+  String get studyPdfScanHint => '这页没有文字层。可框选截图问小 C，或将扫描页转为 Markdown。';
+
+  @override
   String get workspaceModelVision => '支持看图';
 
   @override

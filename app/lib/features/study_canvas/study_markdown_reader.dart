@@ -754,6 +754,10 @@ class _SelectableMarkdownPassageState
   ) {
     final p = _current();
     final note = p == null ? null : widget.findNote(p);
+    final selection = p?.range == null ? null : SelectionContext.parse({
+      'kind': 'markdown', 'card_id': widget.card.id, 'quote': p!.sourceQuote,
+      'utf16_range': [p.range!.start, p.range!.end],
+    });
     void dismiss() {
       _desktopMenu.remove();
       region.hideToolbar();
@@ -761,9 +765,8 @@ class _SelectableMarkdownPassageState
 
     return TapRegion(
       onTapOutside: (_) => _desktopMenu.remove(),
-      child: AdaptiveTextSelectionToolbar.buttonItems(
-        anchors: anchors,
-        buttonItems: [
+      child: _passageSelectionToolbar(
+        selection, anchors, [
           if (p != null)
             ContextMenuButtonItem(
               label: note == null

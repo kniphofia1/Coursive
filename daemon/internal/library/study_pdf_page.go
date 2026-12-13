@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -37,6 +38,33 @@ type StudyPDFPage struct {
 	Text   string         `json:"text"`
 	Count  int            `json:"count"`
 	Boxes  []StudyTextBox `json:"boxes"`
+}
+
+// Normalize helper output without changing the text referenced by saved quotes.
+// Some fonts extend outside the crop box. Keep only visible glyphs whose
+// half-open ranges do not bisect a UTF-16 surrogate pair.
+func (p *StudyPDFPage) normalizeBoxes() {
+	units := utf16.Encode([]rune(p.Text))
+	valid := func(i int) bool {
+		return i >= 0 && i <= len(units) && (i == len(units) || units[i] < 0xdc00 || units[i] > 0xdfff)
+	}
+	boxes := p.Boxes[:0]
+	for _, b := range p.Boxes {
+		if len(boxes) >= 20000 {
+			break
+		}
+		if b.End <= b.Start || !valid(b.Start) || !valid(b.End) || math.IsInf(b.W, 0) || math.IsInf(b.H, 0) {
+			continue
+		}
+		right, bottom := min(1, b.X+b.W), min(1, b.Y+b.H)
+		b.X, b.Y = max(0, b.X), max(0, b.Y)
+		if !(right > b.X && bottom > b.Y) {
+			continue
+		}
+		b.W, b.H = right-b.X, bottom-b.Y
+		boxes = append(boxes, b)
+	}
+	p.Boxes = boxes
 }
 
 // stageStudyPDF gives a renderer that cannot inherit descriptors a private
@@ -165,8 +193,13 @@ func renderStudyPage(ctx context.Context, source, output string, page int, files
 		if p.Width <= 0 || p.Height <= 0 {
 			return out, ErrStudyInvalid
 		}
+		// Poppler reports the unrotated page extent but positions words
+		// on the displayed page. Match the orientation of the actual raster.
+		if (cfg.Width > cfg.Height) != (p.Width > p.Height) {
+			p.Width, p.Height = p.Height, p.Width
+		}
 		for _, w := range p.Words {
-			if len(out.Boxes) > 20000 {
+			if len(out.Boxes) >= 20000 {
 				return out, ErrStudyLimit
 			}
 			if out.Text != "" {
@@ -230,6 +263,7 @@ func (l *Library) canvasPDFPage(ctx context.Context, id, source string, page int
 	if b, e := root.ReadFile(cached); e == nil && len(b) < 2<<20 {
 		if json.Unmarshal(b, &out) == nil && out.File == dir+"/page-"+strconv.Itoa(page)+".png" {
 			if _, e = root.Stat(out.File); e == nil {
+				out.normalizeBoxes()
 				return out, nil
 			}
 		}

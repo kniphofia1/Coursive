@@ -78,6 +78,15 @@ class _PDFBodyState extends State<_PDFBody> {
                   ),
                 ),
               ),
+              if (!busy && widget.owner._tool == StudyTool.select && card.pageAspect > 0)
+                Positioned.fill(
+                  child: Center(
+                    child: AspectRatio(
+                      aspectRatio: card.pageAspect,
+                      child: widget.owner._pdfTextLayer(card, card.page),
+                    ),
+                  ),
+                ),
               if (busy) const Center(child: CircularProgressIndicator()),
             ],
           ),
@@ -249,6 +258,9 @@ class _CanvasPdfState extends State<_CanvasPdf> {
         builder: (_, pinching, _) => PDFDock(
           key: _reader,
           freezeScroll: pinching,
+          textLayer: widget.owner._tool == StudyTool.select && !widget.owner._snapshotting
+              ? (page) => widget.owner._pdfTextLayer(widget.card, page, root: widget.root, pdf: s.data)
+              : null,
           brush: widget.owner._brush,
           penButtons: widget.owner._penButtons,
           onPenDown: reading ? null : widget.owner._preemptTouch,

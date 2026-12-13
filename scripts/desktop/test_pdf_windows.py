@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from pdf_windows import render_study
@@ -33,6 +33,26 @@ def write_pdf(source, text_lines):
 
 
 class PDFiumTests(unittest.TestCase):
+    def test_rotated_text_tracks_the_displayed_corner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = folder / "original.pdf"
+            write_pdf(original, ["First word"])
+            for turn, right, bottom in [(0, False, False), (90, True, False),
+                                        (180, True, True), (270, False, True)]:
+                writer = PdfWriter()
+                writer.add_page(PdfReader(original).pages[0]).rotate(turn)
+                source = folder / "turned.pdf"
+                writer.write(source)
+                render_study(source, folder, 1)
+                page = json.loads((folder / "page.json").read_text())
+                box = page["boxes"][0]
+                self.assertEqual(page["text"][box["start"]:box["end"]], "First")
+                self.assertEqual(box["x"] > .5, right)
+                self.assertEqual(box["y"] > .5, bottom)
+                self.assertLessEqual(box["x"] + box["w"], 1)
+                self.assertLessEqual(box["y"] + box["h"], 1)
+
     def test_dense_page_keeps_text_in_both_import_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

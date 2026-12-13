@@ -22,7 +22,9 @@ func (l *Library) renderPDF(ctx context.Context, source, output string) error {
 func (l *Library) renderPage(ctx context.Context, source, output string, page int, files ...*os.File) (StudyPDFPage, error) {
 	var result StudyPDFPage
 	if l.PDF == nil {
-		return renderStudyPage(ctx, source, output, page, files...)
+		result, err := renderStudyPage(ctx, source, output, page, files...)
+		result.normalizeBoxes()
+		return result, err
 	}
 	if page < 1 || page > 5000 {
 		return result, ErrStudyInvalid
@@ -42,5 +44,6 @@ func (l *Library) renderPage(ctx context.Context, source, output string, page in
 		return result, err
 	}
 	err = json.Unmarshal(b, &result)
+	result.normalizeBoxes()
 	return result, err
 }

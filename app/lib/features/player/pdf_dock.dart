@@ -209,6 +209,11 @@ class DockPDF {
     ) as Map;
   }
 
+  Future<Map> textBoxes(int page) {
+    if (_closing || page < 1 || page > sizes.length) throw StateError(l10n.pdfDockChanged);
+    return _mobile<Map>('textBoxes', snapshot, page: page);
+  }
+
   Future<Map> navigation(String query, int first) async {
     if (_closing) throw StateError(l10n.pdfDockChanged);
     final request = {'query': query, 'from': first};
@@ -438,6 +443,7 @@ class PDFDock extends StatefulWidget {
     super.key,
     required this.pdf,
     this.onClose,
+    this.textLayer,
     this.legacyInk,
     this.onEraseLegacy,
     this.allowMouseInk = true,
@@ -480,6 +486,7 @@ class PDFDock extends StatefulWidget {
   final ValueChanged<int>? onPage;
   final ValueChanged<bool>? onTool;
   final PDFEraseGesture? onEraseLegacy;
+  final Widget Function(int page)? textLayer;
   final CustomPainter? Function(int page, Size original)? legacyInk;
   @override
   State<PDFDock> createState() => PDFDockState();
@@ -681,6 +688,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     erasing: widget.erasing || _localErase,
     eraseMode: widget.eraseMode,
     eraseRadius: widget.eraseRadius,
+    textLayer: widget.freezeScroll || _mouseInk ? null : widget.textLayer?.call(i+1),
     legacyInk: widget.legacyInk?.call(i + 1, pdf.sizes[i]),
     onEraseLegacy: widget.onEraseLegacy,
     onChanged: _changed,
@@ -925,6 +933,7 @@ class _PDFSheet extends StatefulWidget {
     required this.pdf,
     required this.number,
     required this.sheets,
+    this.textLayer,
     required this.shapeAssist,
     required this.pressureThreshold,
     required this.brush,
@@ -943,6 +952,7 @@ class _PDFSheet extends StatefulWidget {
   });
   final DockPDF pdf;
   final int number;
+  final Widget? textLayer;
   final bool shapeAssist;
   final double? pressureThreshold;
   final StudyBrush? brush;
@@ -1283,6 +1293,8 @@ class _PDFSheetState extends State<_PDFSheet> {
                         ),
                       ],
                 ),
+                if (widget.textLayer case final layer?)
+                  Positioned(left: 0, top: 0, width: w, height: h, child: layer),
               ],
             ),
           );

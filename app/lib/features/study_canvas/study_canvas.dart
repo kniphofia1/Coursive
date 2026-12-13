@@ -74,6 +74,8 @@ import 'study_viewport_culling.dart';
 import 'study_canvas_papers.dart';
 import 'study_image_reader.dart';
 import 'study_paper_reader.dart';
+import 'pdf_selection.dart';
+import '../plugins/selection_context.dart';
 import '../player/recording_navigation.dart';
 import 'study_document.dart';
 import 'handout_lecture_links.dart';
@@ -104,6 +106,7 @@ import 'package:val_latex_flutter/val_latex_flutter.dart' hide Segment;
 
 part 'study_clip_transcript.dart';
 part 'study_paper_focus.dart';
+part 'study_pdf_selection.dart';
 part 'study_assistant.dart';
 part 'study_import.dart';
 part 'study_audio.dart';

@@ -98,6 +98,30 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @studyPdfAnnotate.
+  ///
+  /// In zh, this message translates to:
+  /// **'旁白批注'**
+  String get studyPdfAnnotate;
+
+  /// No description provided for @studyPdfAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'问小 C'**
+  String get studyPdfAsk;
+
+  /// No description provided for @studyPdfLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用连线'**
+  String get studyPdfLink;
+
+  /// No description provided for @studyPdfScanHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这页没有文字层。可框选截图问小 C，或将扫描页转为 Markdown。'**
+  String get studyPdfScanHint;
+
   /// No description provided for @workspaceModelVision.
   ///
   /// In zh, this message translates to:

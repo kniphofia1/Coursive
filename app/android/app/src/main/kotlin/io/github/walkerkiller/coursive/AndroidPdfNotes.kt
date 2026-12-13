@@ -20,6 +20,7 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionar
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDBorderStyleDictionary
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import io.flutter.plugin.common.MethodCall
@@ -191,13 +192,59 @@ internal object AndroidPdfNotes {
         return mapOf("items" to items, "next" to if (last < count) last+1 else 0)
     }
 
+    // The working copy can include a right margin. Text boxes refer to the
+    // original sheet, while PDFBox reports positions in the rotated crop.
+    private fun textBoxes(doc: PDDocument, number: Int): Map<String, Any> {
+        require(!doc.isEncrypted && number in 1..doc.numberOfPages)
+        val g = geometry(doc.getPage(number - 1))
+        val margin = doc.documentInformation.getCustomMetadataValue(MARGIN)?.toIntOrNull() ?: 0
+        val width = g.width / (1 + margin / 100.0)
+        val boxes = mutableListOf<Map<String, Any>>()
+        val reader = object : PDFTextStripper() {
+            override fun writeString(text: String, positions: MutableList<TextPosition>) {
+                for (glyph in positions) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    val value = glyph.unicode ?: continue
+                    if (value.isBlank()) continue
+                    require(boxes.size < 20000 && value.length <= 256)
+                    val x = glyph.x.toDouble()
+                    val y = glyph.y.toDouble()
+                    val w = glyph.widthDirAdj.toDouble()
+                    val h = glyph.heightDir.toDouble()
+                    val bounds = when (g.rotation) {
+                        90 -> doubleArrayOf(x, y, x + h, y + w)
+                        180 -> doubleArrayOf(x - w, y, x, y + h)
+                        270 -> doubleArrayOf(x - h, y - w, x, y)
+                        else -> doubleArrayOf(x, y - h, x + w, y)
+                    }
+                    val left = (bounds[0] / width).coerceIn(0.0, 1.0)
+                    val top = (bounds[1] / g.height).coerceIn(0.0, 1.0)
+                    val right = (bounds[2] / width).coerceIn(0.0, 1.0)
+                    val bottom = (bounds[3] / g.height).coerceIn(0.0, 1.0)
+                    if (right > left && bottom > top) {
+                        boxes.add(mapOf("text" to value, "x" to left, "y" to top,
+                            "w" to right - left, "h" to bottom - top))
+                    }
+                }
+            }
+        }
+        reader.startPage = number
+        reader.endPage = number
+        reader.getText(doc)
+        return mapOf("boxes" to boxes)
+    }
+
     fun run(context: Context, call: MethodCall): Any {
         PDFBoxResourceLoader.init(context.applicationContext)
         val source = File(call.argument<String>("source")!!).canonicalFile
         val op = call.argument<String>("op")
-        if (op == "navigation") {
+        if (op == "navigation" || op == "textBoxes") {
             require(source.name == "opening.pdf" && source.parentFile?.name?.startsWith("coursive-pdf-view-") == true
                 && source.toPath().startsWith(context.cacheDir.canonicalFile.toPath()))
+            if (op == "textBoxes") {
+                val page = requireNotNull(call.argument<Int>("page"))
+                return load(context, source).use { textBoxes(it, page) }
+            }
             val request = call.argument<Map<String, Any>>("edit").orEmpty()
             return load(context, source).use { navigation(it, request) }
         }

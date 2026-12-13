@@ -28,6 +28,12 @@ The macOS annotation helper requires `/usr/bin/python3` (Python 3.9 or later); p
 
 Independent notebooks are local documents. The course-folder exchange protocol does not yet publish their directory; synchronizing lecture canvases does not imply that independent notebooks are synchronized.
 
+### PDF text selection
+
+A mouse drag or touch hold in the selection tool addresses the original displayed page, excluding added writing space. The reader inverts its layout transform before matching words. A pen keeps the ink path. Pinching, region capture and writing suspend selection. Page text and boxes load on demand through the same authenticated page route used by search. Android glyphs may refine geometry only after alignment to the daemon text. A page without usable boxes offers image-based help.
+
+The [active selection](0042-learning-selections-and-plugin-services.md) can be copied locally. Before a question, annotation or linked excerpt, the host checks revision, object, page, UTF-16 offsets and exact quotation with the daemon. A question attaches the passage without an image. A text card with generation `pdf-annotation` stores the verified source in the existing aside model. Linked excerpts create the card and its edge in one undo entry. Returning to a source revalidates the passage against the target page.
+
 ## Plan
 
 Reuse the vector editor, rooted library boundary and existing settings for independent documents. Keep the native PDF working-copy model behind one Flutter adapter, retain upstream plugin rendering, and package desktop dependencies through the release build. Record independent identity and PDF storage alternatives in [ADR 0038](../decisions/0038-independent-canvas-documents.md) and [ADR 0039](../decisions/0039-docked-pdf-working-copy.md).
@@ -43,5 +49,7 @@ At zoom levels below 30%, the canvas displays card titles and restores detailed 
 Use authenticated server tests for independent identity, traversal rejection, stale revisions and lecture compatibility; model and widget tests for transforms, Markdown, selection, pointer isolation and PDF distant seeks; Go race tests for persistence; native helper tests for source preservation, other-reader annotations, rotated margin coordinates, reread and revision conflicts. Check the macOS helper package and Android compile path separately from Flutter widgets. Run the Windows package probe and the study, render and info commands against a synthetic PDF under a path with Unicode and spaces before including the helper in the installer. No live account or private course material belongs in a test fixture.
 
 ## Evidence
+
+[PDF selection regressions](../../app/test/pdf_text_selection_test.dart) cover page geometry, input ownership, stale selections, linked undo and reopening an annotation.
 
 [Notebook and canvas routes](../../daemon/internal/server/study_canvas_test.go), [rotation persistence](../../daemon/internal/library/study_selection_test.go), [notebook widgets](../../app/test/notebook_canvas_test.dart), [PDF gestures and bounded seeks](../../app/test/pdf_dock_test.dart) and [selection transforms](../../app/test/study_selection_geometry_test.dart) exercise these contracts. The [render-storm postmortem](../postmortems/0010-long-pdf-seek-render-storm.md) records the escaped Android memory failure. [Native PDF helper checks](../../scripts/desktop/test_pdf_notes.py) cover the packaged entry, revision conflicts, rotated margin geometry and preservation of other-reader annotations. The [PDFium tests](../../scripts/desktop/test_pdf_windows.py) cover dense page text extraction and provide the packaged helper smoke test.

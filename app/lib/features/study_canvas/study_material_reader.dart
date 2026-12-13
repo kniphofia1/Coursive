@@ -19,7 +19,8 @@ extension _StudyMaterialReader on StudyCanvasState {
         }
       }, icon: const Icon(Icons.open_in_new), label: Text(c.text, maxLines: 1, overflow: TextOverflow.ellipsis))),
     'pdf' when _pdfPageCard(c) => _cardMaterial(c),
-    'image' || 'pdf' => Image(
+    'pdf' => _flatPaper(c),
+    'image' => Image(
       image: ResizeImage(
         NetworkImage(widget.api.fileUrl(c.path)),
         width: 1500,
@@ -610,12 +611,32 @@ extension _StudyMaterialReader on StudyCanvasState {
       'pdfdoc' when _inlinePDF => _inlinePaper(card),
       'pdfdoc' => _PDFBody(owner: this, card: card),
       'pdf' when _pdfPageCard(card) => _inlinePaper(card, root: document!.cardById(card.pdfColumn)),
-      'pdf' => Image.network(
-        widget.api.fileUrl(card.path),
-        fit: BoxFit.contain,
-      ),
+      'pdf' => _flatPaper(card),
       _ => _textReadingBody(card),
     },
+  );
+
+  Widget _flatPaper(StudyCard card) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Image(
+        image: ResizeImage(
+          NetworkImage(widget.api.fileUrl(card.path)),
+          width: 1500,
+          height: 1500,
+          policy: ResizeImagePolicy.fit,
+        ),
+        fit: BoxFit.contain,
+        errorBuilder: (_, error, stack) => Center(child: Text(l10n.studyImageFailed)),
+      ),
+      if (card.pageAspect > 0 && _tool == StudyTool.select)
+        Center(
+          child: AspectRatio(
+            aspectRatio: card.pageAspect,
+            child: _pdfTextLayer(card, math.max(1, card.page)),
+          ),
+        ),
+    ],
   );
 
   Widget _inlinePaper(StudyCard card, {StudyCard? root}) => _CanvasPdf(

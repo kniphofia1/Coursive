@@ -205,7 +205,7 @@ class StudyCard {
   bool get canvasAside => passageAside || selectionAside;
   // For asides, a zero saved expanded height means fit the content.
   bool get fitsAsideHeight => derivedAsideCard && expandedH == 0;
-  bool get passageNote => type == 'text' && generation == 'markdown-annotation';
+  bool get passageNote => type == 'text' && (generation == 'markdown-annotation' || generation == 'pdf-annotation');
   bool get passageLinked => canvasAside || passageNote;
   bool get textPinnedAnswer => type == 'text' && pinnedAnswer;
   bool get derivedAsideCard => passageLinked || textPinnedAnswer;

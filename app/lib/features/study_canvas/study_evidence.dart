@@ -319,7 +319,10 @@ extension _StudyEvidence on StudyCanvasState {
       }
     }
     final upright = card.rotation == 0 && card.quarterTurns % 4 == 0;
-    if (card.type == 'pdfdoc' && a.page > 0 && card.page != a.page) {
+    if (card.type == 'pdfdoc' && a.page > 0 &&
+        (card.page != a.page || (a.end > a.start && (card.textBoxes.isEmpty ||
+            a.end > card.text.length || a.start < 0 ||
+            card.text.substring(a.start, a.end) != a.quote)))) {
       return _EvidenceView(card, const [], page: a.page);
     }
     if (evidence['kind'] == 'exact_text' && a.end > a.start) {
@@ -561,6 +564,13 @@ extension _StudyEvidence on StudyCanvasState {
         }
       });
       return;
+    }
+    if (a.kind == 'pdf' && card?.type == 'pdfdoc' && a.page > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && document == d && card!.page == a.page) {
+          _pdfBodies[card.id]?.currentState?._reader.currentState?.jumpToPage(a.page);
+        }
+      });
     }
     _flyToEvidence(view);
     _evidenceFocus.value = _locatedEvidence = Map.of(evidence);

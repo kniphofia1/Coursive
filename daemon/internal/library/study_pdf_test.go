@@ -286,3 +286,19 @@ func TestPagedCanvasRetainsTextAndAnchorsWithoutOriginal(t *testing.T) {
 		t.Fatal("canvas cannot save with omitted media", err)
 	}
 }
+
+func TestPDFSelectionBoxesPreserveQuoteAndClipToPaper(t *testing.T) {
+	p := StudyPDFPage{Text: "A🌱B", Boxes: []StudyTextBox{
+		{1, 3, -.1, .5, .35, .6}, {1, 2, .2, 0, .3, .2}, {2, 3, .2, 0, .3, .2},
+		{-1, 2, 0, 0, .1, .1}, {3, 5, 0, 0, .2, .2}, {3, 4, 1.1, 0, .1, .2}, {3, 4, 0, 0, math.NaN(), .2},
+	}}
+	p.normalizeBoxes()
+	if len(p.Boxes) != 1 {
+		t.Fatal(p.Boxes)
+	}
+	box := p.Boxes[0]
+	quote, err := studySlice(p.Text, box.Start, box.End)
+	if err != nil || quote != "🌱" || box.X != 0 || math.Abs(box.W-.25) > 1e-9 || box.Y != .5 || box.H != .5 {
+		t.Fatal(quote, box, err)
+	}
+}

@@ -83,6 +83,8 @@ def page_text(page, rendered, *, include_boxes):
             x1, y1 = position.to_bitmap(x1, y1)
             left, right = sorted((x0 / rendered.width, x1 / rendered.width))
             top, bottom = sorted((y0 / rendered.height, y1 / rendered.height))
+            left, top = max(0, left), max(0, top)
+            right, bottom = min(1, right), min(1, bottom)
             if left >= right or top >= bottom:
                 continue
             # CJK words do not always have spaces. Keep their selectable

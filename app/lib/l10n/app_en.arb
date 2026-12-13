@@ -1,4 +1,8 @@
 {
+  "studyPdfAnnotate": "Annotate",
+  "studyPdfAsk": "Ask C",
+  "studyPdfLink": "Link excerpt",
+  "studyPdfScanHint": "This page has no text layer. Ask C about a cropped image or convert the scan to Markdown.",
   "workspaceModelVision": "Image input",
   "workspaceAutomatic": "Detect automatically",
   "workspaceEnabled": "On",
