@@ -107,6 +107,7 @@ import 'package:val_latex_flutter/val_latex_flutter.dart' hide Segment;
 part 'study_clip_transcript.dart';
 part 'study_paper_focus.dart';
 part 'study_pdf_selection.dart';
+part 'study_document_parse.dart';
 part 'study_assistant.dart';
 part 'study_import.dart';
 part 'study_audio.dart';

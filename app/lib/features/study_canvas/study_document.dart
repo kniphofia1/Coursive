@@ -68,6 +68,7 @@ class StudyCard {
     this._rotation = 0,
     this.contentScale = 1,
     this.origin,
+    this.originAnchor,
     List<StudyBlock>? blocks,
     List<StudyAnchor>? sources,
     Map<String, String>? responses,
@@ -100,6 +101,7 @@ class StudyCard {
   bool pdfPaged;
   // Set on a card copied from another canvas.
   final StudyOrigin? origin;
+  final PdfOrigin? originAnchor;
   bool collapsed;
   bool positionLocked;
   /// Saved expanded height in canvas units, before quarter-turn rotation.
@@ -263,6 +265,7 @@ class StudyCard {
       contentScale: _n(m['content_scale'], 1),
       quarterTurns: (m['quarter_turns'] as num? ?? 0).toInt(),
       origin: StudyOrigin.fromJson(m['origin']),
+      originAnchor: PdfOrigin.read(m['origin_anchor']),
       responses: Map<String, String>.from(m['responses'] as Map? ?? {}),
       blocks: [
         for (final b in m['blocks'] as List? ?? [])
@@ -314,6 +317,7 @@ class StudyCard {
     rotation: rotation,
     contentScale: contentScale,
     origin: origin,
+    originAnchor: originAnchor,
     blocks: [for (final block in blocks) block.copy()],
     sources: List.of(sources),
     responses: Map.of(responses),
@@ -355,6 +359,7 @@ class StudyCard {
     if (contentScale != 1) 'content_scale': contentScale,
     if (quarterTurns != 0) 'quarter_turns': quarterTurns,
     if (origin != null) 'origin': origin!.json(),
+    if (originAnchor != null) 'origin_anchor': originAnchor!.json(),
     'responses': responses,
     'blocks': blocks.map((b) => b.json()).toList(),
     'sources': sources.map((a) => a.json()).toList(),
@@ -363,6 +368,25 @@ class StudyCard {
 }
 
 /// The card a copy was made from, at the source canvas's revision then.
+class PdfOrigin {
+  const PdfOrigin(this.cardId, this.source, this.first, this.last);
+  final String cardId, source;
+  final int first, last;
+
+  static PdfOrigin? read(Object? value) => switch (value) {
+    {'object_id': String id, 'source': String file, 'first_page': int a, 'last_page': int b}
+        when a > 0 && b >= a && b <= 5000 => PdfOrigin(id, file, a, b),
+    _ => null,
+  };
+
+  Map<String, dynamic> json() => {
+    'object_id': cardId,
+    'source': source,
+    'first_page': first,
+    'last_page': last,
+  };
+}
+
 class StudyOrigin {
   const StudyOrigin(this.canvasId, this.cardId, this.revision, this.forkedAt);
   final String canvasId, cardId;

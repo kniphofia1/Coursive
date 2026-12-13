@@ -273,6 +273,12 @@ extension _CanvasCards on StudyCanvasState {
 
     // Rare actions live in one menu so the header never runs out of room.
     final more = <(String, IconData, VoidCallback?)>[
+      if (c.type == 'pdfdoc' && c.source.isNotEmpty && c.pageCount > 0)
+        (
+          l10n.studyConvertMarkdown,
+          Icons.document_scanner_outlined,
+          () => _convertPDF(d, c),
+        ),
       if (c.type == 'video' || c.type == 'lecture')
         (
           l10n.studyTranscribeClip,
@@ -302,7 +308,7 @@ extension _CanvasCards on StudyCanvasState {
               source.page > 0 ? '${source.kind} · ${source.page}' : source.kind,
             ),
             Icons.link,
-            () => _focusSource(source),
+            () => c.originAnchor == null ? _focusSource(source) : _returnToPDF(c, source),
           ),
       if (c.derivedAsideCard &&
           !c.fitsAsideHeight &&
@@ -552,6 +558,9 @@ extension _CanvasCards on StudyCanvasState {
                                   Icons.open_in_full_rounded,
                                   () => _openMaterialReader(c),
                                 ),
+                                if (c.originAnchor != null)
+                                  _pageLinks(c),
+
                                 if (_inlinePDF && c.type == 'pdfdoc')
                                   PopupMenuButton<String>(
                                     tooltip: l10n.pdfCardView,

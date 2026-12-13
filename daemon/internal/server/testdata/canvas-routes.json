@@ -5,6 +5,8 @@
     "POST context",
     "POST assets",
     "GET pdf-page",
+    "POST document-parse",
+    "POST document-parse/{media}",
     "GET reading/{material}",
     "PUT reading/{material}",
     "GET conversations/{conversation}",

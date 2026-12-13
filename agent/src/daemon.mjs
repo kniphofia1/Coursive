@@ -237,3 +237,10 @@ export async function importNotebookAsset(id, name, bytes, {paged = false} = {})
 
 // Keep object metadata such as content_scale and position_locked when
 // forwarding the complete canvas document.
+
+// The assistant may report progress. Only the app presents a destination
+// challenge and approves uploads. Keep both the challenge and page text local.
+export async function documentParseProgress(canvas, task) {
+ const status = await get(`${canvasPath(canvas)}/media/${encodeURIComponent(task)}`);
+ return {state: status.state, awaitingReview: Boolean(status.review)};
+}

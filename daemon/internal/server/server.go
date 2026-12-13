@@ -36,6 +36,7 @@ import (
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 	"github.com/walkerkiller/coursive/daemon/internal/notify"
 	"github.com/walkerkiller/coursive/daemon/internal/pluginbridge"
+	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
@@ -44,7 +45,9 @@ import (
 var Version = "0.1.0"
 
 type Server struct {
-	Token string
+	// Returns currently enabled and granted local OCR bindings and user preference.
+	DocumentParsers func(context.Context) ([]pluginfabric.LocalDocumentParser, string)
+	Token           string
 	// HostKey is private to the supervised assistant process; see hostOnly.
 	HostKey        string
 	ScheduledToken string

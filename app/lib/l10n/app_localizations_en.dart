@@ -10,6 +10,30 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get studyConvertMarkdown => 'Convert to Markdown card';
+
+  @override
+  String get studyParseRange => 'Page or range, e.g. 2 or 2-5';
+
+  @override
+  String get studyParseFailed =>
+      'Could not parse these pages. Check the range and parser settings.';
+
+  @override
+  String get studyParseStart => 'Start conversion';
+
+  @override
+  String get studyParseApprove => 'Approve this request';
+
+  @override
+  String get studyParseCloud =>
+      'Cloud parsing was selected or local OCR is unavailable. Request an upload address from MinerU? You will review each page.';
+
+  @override
+  String get studyParseUpload =>
+      'Upload only this page image, excluding handwritten notes.';
+
+  @override
   String get studyPdfAnnotate => 'Annotate';
 
   @override

@@ -613,3 +613,25 @@ test("plugin storage retains overlapping writes and preserves unreadable state o
 	await assert.rejects(storage.set("stale", 1), /插件未安装/);
 	await assert.rejects(stat(file), { code: "ENOENT" });
 });
+
+test("an installed offline OCR provider receives one page and loses access when disabled", async t => {
+ const {host,root,write} = await fixture(t);
+ await host.setAllowThirdParty(true);
+ const src = join(root,"ocr");
+ await write(src,{
+  "package.json":{name:"p-ocr",version:"1.0.0",coursive:{
+   id:"ocr",title:"OCR",summary:"离线识别",api:"^3.0.0",runtime:[{kind:"pi",entry:"index.mjs"}],
+   permissions:["library.read"],provides:[{service:"document.parse",version:"1.0.0"}],
+   contributes:{actions:[{id:"parse_page",title:"解析",permission:"library.read"}]},
+  }},
+  "index.mjs":`export function activate(c) {
+   c.action("parse_page", async args => ({viewPatch:{patch:{page:args.page,markdown:Object.keys(args).sort().join(",")}}}));
+  }`,
+ });
+ await install(host, `path:${src}`);
+ const page = {page:3,png:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",version:"1.0.0"};
+ assert.deepEqual(await host.parsePage("ocr",{...page,source:"should not pass"}),{page:3,markdown:"page,png"});
+ await assert.rejects(host.parsePage("ocr",{...page,version:"2.0.0"}),{status:403});
+ await host.update("ocr",{enabled:false});
+ await assert.rejects(host.parsePage("ocr",page),/未启用/);
+});

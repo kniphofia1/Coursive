@@ -137,3 +137,24 @@ test('parallel scheduled and interactive requests use separate credentials', asy
     });
   }
 });
+
+test('document conversion progress excludes the upload challenge and source pages', async t => {
+ const calls = [];
+ const server = createServer((req,res) => {
+  calls.push([req.method, req.url]);
+  res.writeHead(200, {'Content-Type':'application/json'});
+  res.end(JSON.stringify({state:'running', review:{challenge:'example'}, result:{pages:[{markdown:'private'}]}}));
+ });
+ await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+ t.after(() => new Promise(resolve => server.close(resolve)));
+ const prior = process.env.COURSIVE_URL;
+ process.env.COURSIVE_URL = `http://127.0.0.1:${server.address().port}`;
+ try {
+  const {documentParseProgress} = await import('./daemon.mjs?document-progress');
+  assert.deepEqual(await documentParseProgress('nb:book','task'),{state:'running',awaitingReview:true});
+  assert.deepEqual(calls,[['GET','/api/canvases/nb%3Abook/media/task']]);
+ } finally {
+  if(prior===undefined) delete process.env.COURSIVE_URL;
+  else process.env.COURSIVE_URL=prior;
+ }
+});

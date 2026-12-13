@@ -1,4 +1,11 @@
 {
+  "studyConvertMarkdown": "Convert to Markdown card",
+  "studyParseRange": "Page or range, e.g. 2 or 2-5",
+  "studyParseFailed": "Could not parse these pages. Check the range and parser settings.",
+  "studyParseStart": "Start conversion",
+  "studyParseApprove": "Approve this request",
+  "studyParseCloud": "Cloud parsing was selected or local OCR is unavailable. Request an upload address from MinerU? You will review each page.",
+  "studyParseUpload": "Upload only this page image, excluding handwritten notes.",
   "studyPdfAnnotate": "Annotate",
   "studyPdfAsk": "Ask C",
   "studyPdfLink": "Link excerpt",

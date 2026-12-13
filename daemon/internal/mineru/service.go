@@ -25,10 +25,14 @@ type Use struct {
 }
 
 type saved struct {
-	Token string  `json:"token_sealed,omitempty"`
-	Opts  Options `json:"options"`
-	Auto  bool    `json:"auto"`
-	Uses  []Use   `json:"uses"`
+	// Preserve daily totals as individual page requests roll out of Recent.
+	EarlierDay   int64   `json:"earlier_day,omitempty"`
+	EarlierPages int     `json:"earlier_pages,omitempty"`
+	EarlierFiles int     `json:"earlier_files,omitempty"`
+	Token        string  `json:"token_sealed,omitempty"`
+	Opts         Options `json:"options"`
+	Auto         bool    `json:"auto"`
+	Uses         []Use   `json:"uses"`
 }
 
 // Status is what the settings screen shows. The token itself never leaves
@@ -113,6 +117,9 @@ func (s *Service) Status() Status {
 	}
 	y, m, d := time.Now().Date()
 	start := time.Date(y, m, d, 0, 0, 0, 0, time.Local).Unix()
+	if s.st.EarlierDay == start {
+		st.TodayPages, st.TodayFiles = s.st.EarlierPages, s.st.EarlierFiles
+	}
 	for _, u := range s.st.Uses {
 		if u.At >= start && u.OK && u.Mode == "precise" {
 			st.TodayPages += u.Pages
@@ -217,17 +224,37 @@ func (s *Service) Parse(ctx context.Context, file, out string, p Progress) (int,
 	if ctx.Err() != nil {
 		return pages, mode, ctx.Err()
 	}
+	if err == nil && pages == 0 && strings.HasSuffix(strings.ToLower(fi.Name()), ".png") {
+		pages = 1
+	}
 	u := Use{At: time.Now().Unix(), File: fi.Name(), Pages: pages, Mode: mode, OK: err == nil}
 	if err != nil {
 		u.Error = err.Error()
 		os.RemoveAll(out)
 	}
 	s.mu.Lock()
-	s.st.Uses = append(s.st.Uses, u)
-	if n := len(s.st.Uses); n > 200 {
-		s.st.Uses = s.st.Uses[n-200:]
-	}
+	s.recordLocked(u)
 	s.saveLocked()
 	s.mu.Unlock()
 	return pages, mode, err
+}
+
+func (s *Service) recordLocked(u Use) {
+	s.st.Uses = append(s.st.Uses, u)
+	if n := len(s.st.Uses); n > 200 {
+		y, m, d := time.Unix(u.At, 0).Date()
+		start := time.Date(y, m, d, 0, 0, 0, 0, time.Local).Unix()
+		if s.st.EarlierDay != start {
+			s.st.EarlierDay, s.st.EarlierPages, s.st.EarlierFiles = start, 0, 0
+		}
+		for _, old := range s.st.Uses[:n-200] {
+			if old.At >= start && old.OK {
+				s.st.EarlierFiles++
+				if old.Mode == "precise" {
+					s.st.EarlierPages += old.Pages
+				}
+			}
+		}
+		s.st.Uses = s.st.Uses[n-200:]
+	}
 }

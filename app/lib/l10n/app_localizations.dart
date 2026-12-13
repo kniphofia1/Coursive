@@ -98,6 +98,48 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @studyConvertMarkdown.
+  ///
+  /// In zh, this message translates to:
+  /// **'转为 Markdown 卡片'**
+  String get studyConvertMarkdown;
+
+  /// No description provided for @studyParseRange.
+  ///
+  /// In zh, this message translates to:
+  /// **'页码或范围，如 2 或 2-5'**
+  String get studyParseRange;
+
+  /// No description provided for @studyParseFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'解析未完成，请检查页码和解析设置。'**
+  String get studyParseFailed;
+
+  /// No description provided for @studyParseStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'开始解析'**
+  String get studyParseStart;
+
+  /// No description provided for @studyParseApprove.
+  ///
+  /// In zh, this message translates to:
+  /// **'同意本次请求'**
+  String get studyParseApprove;
+
+  /// No description provided for @studyParseCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地解析不可用或已选择云端。是否向 MinerU 申请上传地址？下一步会逐页确认。'**
+  String get studyParseCloud;
+
+  /// No description provided for @studyParseUpload.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅上传下列原始页图像，不含手写批注。'**
+  String get studyParseUpload;
+
   /// No description provided for @studyPdfAnnotate.
   ///
   /// In zh, this message translates to:

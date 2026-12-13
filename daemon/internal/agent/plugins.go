@@ -86,6 +86,10 @@ type Plugins struct{ Agent AgentTransport }
 
 // hostPlugin is the part of the host's plugin view the bridge reads.
 type hostPlugin struct {
+	Provides []struct {
+		Service string `json:"service"`
+		Version string `json:"version"`
+	} `json:"provides"`
 	ID          string `json:"id"`
 	Schema      int    `json:"schema"`
 	State       string `json:"state"`

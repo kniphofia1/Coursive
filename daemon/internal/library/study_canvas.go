@@ -41,6 +41,7 @@ type StudyCamera struct {
 	Z float64 `json:"z"`
 }
 type StudyObject struct {
+	OriginAnchor    *PDFOrigin        `json:"origin_anchor,omitempty"`
 	Format          string            `json:"format,omitempty"`
 	ContentScale    float64           `json:"content_scale,omitempty"`
 	Rotation        float64           `json:"rotation,omitempty"`
@@ -390,6 +391,9 @@ func validateStudy(d StudyDocument, root *os.Root, dir string, standalone bool) 
 		}
 		if a.PDFColumn != "" && !validStudyID(a.PDFColumn) {
 			return invalid("PDF 列标识")
+		}
+		if a.OriginAnchor != nil && (a.Type != "text" || !a.OriginAnchor.valid()) {
+			return ErrStudyInvalid
 		}
 		if a.Origin != nil && !a.Origin.valid() {
 			return invalid("卡片来源")

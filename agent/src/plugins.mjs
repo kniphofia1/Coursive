@@ -1185,6 +1185,21 @@ export class PluginHost {
 		return bridgeResult(await invoke(handler, object(args), extra, timeoutMs));
 	}
 
+	async parsePage(id, {page, png, version}) {
+		const m = this.enabled(id).manifest;
+		if (m.schema !== 3 || m.permissions.length !== 1 || m.permissions[0] !== "library.read" ||
+				!/^1(?:\.|$)/.test(version) || !m.provides.some(p => p.service === "document.parse" && p.version === version) ||
+				!m.contributes.actions.some(a => a.id === "parse_page" && !a.write && a.permission === "library.read")) {
+			throw bad("本地解析器不可用", 403);
+		}
+		if (!Number.isInteger(page) || page < 1 || page > 5000 || typeof png !== "string" ||
+				!png.startsWith("iVBORw0KGgo") || Buffer.byteLength(png, "base64") > (8 << 20)) throw bad("无效的页面", 400);
+		const result = await this.bridgeAction(id, "parse_page", { args: { page, png }, viewId: "document.parse" });
+		const patch = result.viewPatch?.patch;
+		if (patch?.page !== page || typeof patch.markdown !== "string") throw bad("无效的解析结果", 502);
+		return {page, markdown:patch.markdown};
+	}
+
 	/**
 	 * The resources of one web-ui page for the daemon, which builds the page
 	 * (`POST /api/plugin-web/sessions`). Every file is read and hashed again and

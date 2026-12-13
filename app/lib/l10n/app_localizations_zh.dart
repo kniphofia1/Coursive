@@ -10,6 +10,27 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get studyConvertMarkdown => '转为 Markdown 卡片';
+
+  @override
+  String get studyParseRange => '页码或范围，如 2 或 2-5';
+
+  @override
+  String get studyParseFailed => '解析未完成，请检查页码和解析设置。';
+
+  @override
+  String get studyParseStart => '开始解析';
+
+  @override
+  String get studyParseApprove => '同意本次请求';
+
+  @override
+  String get studyParseCloud => '本地解析不可用或已选择云端。是否向 MinerU 申请上传地址？下一步会逐页确认。';
+
+  @override
+  String get studyParseUpload => '仅上传下列原始页图像，不含手写批注。';
+
+  @override
   String get studyPdfAnnotate => '旁白批注';
 
   @override

@@ -20,7 +20,10 @@ type studyMediaTask struct {
 	notebook                    bool
 	owner                       *Server
 	lecture, id, state, message string
-	result                      library.StudyMediaClip
+	result                      any
+	review                      *documentReview
+	permit                      chan struct{}
+	document                    bool
 	cancel                      context.CancelFunc
 }
 
@@ -48,43 +51,22 @@ func (s *Server) studyMedia(w http.ResponseWriter, r *http.Request) (any, error)
 			j.cancel()
 			j.state = "cancelled"
 		}
-		return map[string]any{"id": j.id, "state": j.state, "message": j.message, "result": j.result}, nil
+		response := map[string]any{"id": j.id, "state": j.state, "message": j.message, "result": j.result}
+		if j.state == "running" && j.review != nil {
+			response["review"] = *j.review
+		}
+		return response, nil
 	}
 	if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q); e != nil || q.ObjectID == "" || q.From < 0 || q.To <= q.From || q.To-q.From > 180000 || q.To > 7*24*3600*1000 {
 		return nil, badRequest("请选择不超过 180 秒的视频区间")
 	}
 	studyMediaTasks.Lock()
 	defer studyMediaTasks.Unlock()
-	active := 0
-	for _, j := range studyMediaTasks.jobs {
-		if j.owner == s && j.state == "running" {
-			active++
-		}
-	}
-	if active >= 2 {
-		return nil, apiError{429, "已有两个片段正在处理"}
-	}
-	for id, j := range studyMediaTasks.jobs {
-		if len(studyMediaTasks.jobs) >= 16 && j.state != "running" {
-			delete(studyMediaTasks.jobs, id)
-		}
-	}
-	b := make([]byte, 16)
-	if _, e := rand.Read(b); e != nil {
+	job, ctx, e := s.newMediaJobLocked(r, 150*time.Second, "读取选定的短片段")
+	if e != nil {
 		return nil, e
 	}
-	id := hex.EncodeToString(b)
-	base := s.Ctx
-	if base == nil {
-		base = context.Background()
-	}
-	notebook := library.InNotebook(r.Context(), r.PathValue("id"))
-	if notebook {
-		base = library.WithNotebook(base, r.PathValue("id"))
-	}
-	ctx, cancel := context.WithTimeout(base, 150*time.Second)
-	job := &studyMediaTask{notebook: notebook, owner: s, lecture: r.PathValue("id"), id: id, state: "running", message: "读取选定的短片段", cancel: cancel}
-	studyMediaTasks.jobs[id] = job
+	id, cancel := job.id, job.cancel
 	s.studyMediaWorkers.Go(func() {
 		defer cancel()
 		result, e := s.Lib.PrepareStudyClip(ctx, job.lecture, q.ObjectID, q.From, q.To, q.Frame, q.Transcribe, func(ctx context.Context, f *os.File, temp string) (library.StudyMediaClip, error) {
@@ -209,3 +191,37 @@ func clipFFmpeg(ctx context.Context, f *os.File, from float64, args ...string) e
 
 // WaitStudyMedia waits after the HTTP server has stopped admitting new work.
 func (s *Server) WaitStudyMedia() { s.studyMediaWorkers.Wait() }
+
+func (s *Server) newMediaJobLocked(r *http.Request, timeout time.Duration, message string) (*studyMediaTask, context.Context, error) {
+	active := 0
+	for _, j := range studyMediaTasks.jobs {
+		if j.owner == s && j.state == "running" {
+			active++
+		}
+	}
+	if active >= 2 {
+		return nil, nil, apiError{429, "已有两个任务正在处理"}
+	}
+	for id, j := range studyMediaTasks.jobs {
+		if len(studyMediaTasks.jobs) >= 16 && j.state != "running" {
+			delete(studyMediaTasks.jobs, id)
+		}
+	}
+	b := make([]byte, 16)
+	if _, e := rand.Read(b); e != nil {
+		return nil, nil, e
+	}
+	id := hex.EncodeToString(b)
+	base := s.Ctx
+	if base == nil {
+		base = context.Background()
+	}
+	notebook := library.InNotebook(r.Context(), r.PathValue("id"))
+	if notebook {
+		base = library.WithNotebook(base, r.PathValue("id"))
+	}
+	ctx, cancel := context.WithTimeout(base, timeout)
+	job := &studyMediaTask{notebook: notebook, owner: s, lecture: r.PathValue("id"), id: id, state: "running", message: message, result: library.StudyMediaClip{}, cancel: cancel}
+	studyMediaTasks.jobs[id] = job
+	return job, ctx, nil
+}

@@ -117,3 +117,17 @@ func BuiltinProviders(f BuiltinFacts) []Provider {
 		},
 	}
 }
+
+// MinerUProvider describes the daemon-owned uploader. The server binds it to
+// the existing MinerU settings and per-destination review transaction.
+func MinerUProvider(available Availability) Provider {
+	return Provider{ID: "core/mineru", Service: Service{
+		ID: "document.parse", Version: "1", Owner: BuiltinOwner, Title: "MinerU", Scope: ScopeCanvas,
+		Input: Schema{Ref: "coursive/document.parse.input@1", Fields: []Field{
+			{Name: "object_id", Type: "string", Required: true}, {Name: "first_page", Type: "number", Required: true},
+			{Name: "last_page", Type: "number", Required: true}, {Name: "mode", Type: "string", Required: true}}},
+		Output:      Schema{Ref: "coursive/document.parse.output@1", Fields: []Field{{Name: "pages", Type: "array", Required: true, Note: "{page, markdown}"}}},
+		Permissions: []string{"library.read", "network"}, Cost: Cost{Tier: CostMetered, Detail: "按页计入解析用量"},
+		Availability: available, Boundary: BoundaryCloud, Priority: 10,
+	}}
+}
