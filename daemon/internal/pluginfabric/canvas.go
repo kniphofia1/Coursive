@@ -90,7 +90,8 @@ const (
 // kind uses may be set: a field belonging to another kind is a diagnostic, so a
 // wrong anchor cannot look right.
 type CanvasAnchor struct {
-	Kind CanvasAnchorKind `json:"kind"`
+	Selection json.RawMessage  `json:"selection,omitempty"`
+	Kind      CanvasAnchorKind `json:"kind"`
 	// LectureID is the lecture of a lecture interval, transcript segment or
 	// stroke set.
 	LectureID string `json:"lectureId,omitempty"`
@@ -161,6 +162,7 @@ type CanvasInteractionPolicy struct {
 // shape plugin output is stored in; a plugin extends the canvas through tools,
 // renderers, actions, overlays and edges, never with a document of its own.
 type CanvasObject struct {
+	SRS               *SRS                    `json:"srs,omitempty"`
 	ID                string                  `json:"id"`
 	Type              string                  `json:"type"`
 	SchemaVersion     int                     `json:"schemaVersion"`
@@ -198,6 +200,9 @@ func field(at, name string) string {
 }
 
 func validateCanvasObject(o CanvasObject, at string, p *problems) {
+	if !o.SRS.Valid() {
+		p.add("srs-invalid", field(at, "srs"), "复习状态无效")
+	}
 	switch {
 	case o.ID == "":
 		p.add("id-missing", field(at, "id"), "缺少对象 id")
@@ -313,7 +318,15 @@ func validateCanvasAnchor(a CanvasAnchor, at string, p *problems) {
 		}
 	}
 
+	if len(a.Selection) > 0 && a.Kind != "selection" {
+		p.add("anchor-invalid", field(at, "selection"), "只有选区锚点可以携带选区")
+	}
 	switch a.Kind {
+	case "selection":
+		reject("lectureId", "startMs", "endMs", "file", "page", "pageEnd", "strokeIds")
+		if _, err := ParseSelection(a.Selection); err != nil || len([]rune(a.Text)) > 8192 {
+			p.add("anchor-invalid", field(at, "selection"), "选区锚点无效")
+		}
 	case AnchorLecture:
 		if !canvasIDRE.MatchString(a.LectureID) {
 			p.add("anchor-invalid", field(at, "lectureId"), "课程视频锚点需要有效的 lectureId")
@@ -654,6 +667,16 @@ func canvasSourceText(anchors []CanvasAnchor) string {
 
 func canvasAnchorText(a CanvasAnchor) string {
 	switch a.Kind {
+	case "selection":
+		if s, err := ParseSelection(a.Selection); err == nil {
+			if s.Kind == "pdf" {
+				return fmt.Sprintf("PDF 第 %d 页", s.Page)
+			}
+			if s.Kind == "subtitle" {
+				return "字幕" + canvasSpanText(*s.StartMS, *s.EndMS)
+			}
+			return "Markdown"
+		}
 	case AnchorLecture:
 		return "课程视频" + canvasSpanText(a.StartMs, a.EndMs)
 	case AnchorTranscript:

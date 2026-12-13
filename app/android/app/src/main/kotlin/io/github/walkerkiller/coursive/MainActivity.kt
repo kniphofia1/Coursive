@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    private var speech: OfflineSpeech? = null
     private var stylus: StylusBridge? = null
     private lateinit var materials: CanvasMaterialPicker
     // Bound live PDF parsers and raster buffers across all canvas readers.
@@ -45,6 +46,7 @@ class MainActivity : FlutterActivity() {
         pdfJobs.clear()
         pdfNotesExecutor.shutdownNow()
         materials.dispose()
+        speech?.dispose(); speech = null
         stylus?.dispose(); stylus = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -64,6 +66,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         materials = CanvasMaterialPicker(this)
+        speech = OfflineSpeech(this, flutterEngine.dartExecutor.binaryMessenger)
         stylus = StylusBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         linkOf(intent)?.let { pending.add(it) }
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "coursive/links").apply {

@@ -36,3 +36,31 @@ func TestSelectionSlotClosedContextAndPermission(t *testing.T) {
 		t.Fatal("ungranted canvas patch")
 	}
 }
+
+func TestStudyPatchRequiresWriteAndExactSelection(t *testing.T) {
+	p := Plugin{Permissions: []string{"library.read", "library.write"}, Slots: map[string]string{"save": "selection.actions"}, Actions: []Action{{ID: "add", Write: true, Permission: "library.write"}}}
+	s := map[string]any{"quote": "page"}
+	req := Request{ViewID: "save", ActionID: "add", Args: map[string]any{"selection": s}}
+	merge := map[string]any{"selection": s}
+	r := Result{ViewPatch: &ViewPatch{Patch: map[string]any{"merge": merge}}}
+	if err := validateCanvasPatch(p, req, r); err != nil {
+		t.Fatal(err)
+	}
+	p.Actions[0].Write = false
+	if validateCanvasPatch(p, req, r) == nil {
+		t.Fatal("read wrote study data")
+	}
+	p.Actions[0].Write = true
+	merge["selection"] = map[string]any{"quote": "other"}
+	if validateCanvasPatch(p, req, r) == nil {
+		t.Fatal("wrong context")
+	}
+	r.ViewPatch.Patch = map[string]any{"speech": map[string]any{"text": "hello"}}
+	if validateCanvasPatch(p, req, r) == nil {
+		t.Fatal("no speech dependency")
+	}
+	p.Speech = true
+	if err := validateCanvasPatch(p, req, r); err != nil {
+		t.Fatal(err)
+	}
+}

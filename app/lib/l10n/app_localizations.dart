@@ -98,6 +98,30 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @studyInkMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'卡片范围内没有可用的笔迹，请缩小书写区域后再试。'**
+  String get studyInkMissing;
+
+  /// No description provided for @studyAskModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'允许将以下内容发送给所选模型？'**
+  String get studyAskModel;
+
+  /// No description provided for @studyAskContinue.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续审批'**
+  String get studyAskContinue;
+
+  /// No description provided for @studyVoiceUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'此设备没有可用的离线语音。'**
+  String get studyVoiceUnavailable;
+
   /// No description provided for @studyConvertMarkdown.
   ///
   /// In zh, this message translates to:

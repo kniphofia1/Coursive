@@ -39,11 +39,60 @@ extension _StudyPlugins on StudyCanvasState {
     }
   }
 
+  // Repaint only the visible strokes within the selected card. No source
+  // image, plugin content, adjacent card or desktop enters the preview.
+  Future<Uint8List?> _inkPreview(Rect rect) async {
+    final d = document;
+    if (d == null || rect.isEmpty) return null;
+    final strokes = d.inkIn(rect).where(d.strokeVisible).toList();
+    if (strokes.isEmpty) return null;
+    final scale = math.min(2.0, 800 / rect.longestSide);
+    final recorder = ui.PictureRecorder();
+    final c = Canvas(recorder)
+      ..drawColor(Colors.white, BlendMode.src)
+      ..scale(scale)
+      ..translate(-rect.left, -rect.top)
+      ..clipRect(rect);
+    for (final stroke in strokes) {
+      final path = Path()
+        ..moveTo(stroke.points.first.p.dx, stroke.points.first.p.dy);
+      for (final pt in stroke.points.skip(1)) {
+        path.lineTo(pt.p.dx, pt.p.dy);
+      }
+      final pen = Paint()
+        ..color = Colors.black
+        ..strokeWidth = stroke.width
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      if (stroke.points.length == 1) {
+        c.drawCircle(stroke.points.first.p, stroke.width / 2, pen);
+      } else {
+        c.drawPath(path, pen);
+      }
+    }
+    final picture = recorder.endRecording();
+    try {
+      final img = await picture.toImage(
+        (rect.width * scale).ceil(),
+        (rect.height * scale).ceil(),
+      );
+      try {
+        return (await img.toByteData(format: ui.ImageByteFormat.png))?.buffer
+            .asUint8List();
+      } finally {
+        img.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
+  }
+
   Iterable<Widget> _cardSlotItems(StudyCard card) sync* {
     final registry = context.read<UiSlotRegistry?>();
     if (registry == null) return;
     for (final c in registry.contributions('canvas.card.actions')) {
       yield PluginViewPatchScope(
+        inkPreview: () => _inkPreview(card.rect),
         onPatch: _pluginPatch,
         child: SizedBox(
           width: 240,
@@ -51,6 +100,34 @@ extension _StudyPlugins on StudyCanvasState {
             'card_id': card.id,
             'type': card.type,
             'title': _cardHeader(card),
+            'text': card.contentText.characters.take(2000).toString(),
+            'edit': document!.edit,
+            'srs': card.srs?.json(),
+            'sources': [for (final a in card.sources.take(32)) a.json()],
+            'canvas_revision': document!.pluginRevision,
+          }),
+        ),
+      );
+    }
+  }
+
+  Iterable<Widget> _pluginCardActions(StudyPluginObject card) sync* {
+    final registry = context.read<UiSlotRegistry?>();
+    if (registry == null) return;
+    for (final slot in registry.contributions('canvas.card.actions')) {
+      yield PluginViewPatchScope(
+        inkPreview: () => _inkPreview(card.rect),
+        onPatch: _pluginPatch,
+        child: SizedBox(
+          width: 240,
+          child: _CanvasSlot(slot, {
+            'card_id': card.id,
+            'type': card.type,
+            'title': card.title,
+            'text': card.text.characters.take(2000).toString(),
+            'edit': document!.edit,
+            'srs': card.srs?.json(),
+            'sources': card.anchors,
             'canvas_revision': document!.pluginRevision,
           }),
         ),
@@ -119,6 +196,8 @@ extension _StudyPlugins on StudyCanvasState {
                           }
                         },
                         itemBuilder: (_) => [
+                          for (final item in _pluginCardActions(o))
+                            PopupMenuItem<String>(child: item),
                           if (o.mode == 'edit')
                             PopupMenuItem(
                               value: 'rename',
@@ -169,6 +248,7 @@ extension _StudyPlugins on StudyCanvasState {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 40, 12, 12),
           child: PluginViewPatchScope(
+            inkPreview: () => _inkPreview(object.rect),
             onPatch: (id, patch) async {
               if (id != object.pluginId ||
                   document?.pluginById(object.id) != object) {
@@ -179,10 +259,31 @@ extension _StudyPlugins on StudyCanvasState {
               }
               await _pluginPatch(id, patch);
             },
-            child: _CanvasSlot(matches.single, {
-              'object': object.json(),
-              'canvas_revision': document!.pluginRevision,
-            }, fallback: fallback),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _CanvasSlot(matches.single, {
+                  'object': object.json(),
+                  'canvas_revision': document!.pluginRevision,
+                }, fallback: fallback),
+                for (final anchor in object.anchors)
+                  if (anchor['kind'] == 'selection')
+                    TextButton.icon(
+                      icon: const Icon(Icons.link, size: 16),
+                      onPressed: () => _jumpToSelection(anchor['selection']),
+                      label: Text(
+                        selectionLabel({
+                          ...anchor['selection'] as Map,
+                          if (anchor['text'] != null)
+                            'sentence': anchor['text'],
+                        }),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+              ],
+            ),
           ),
         ),
       ),
@@ -333,17 +434,136 @@ extension _StudyPlugins on StudyCanvasState {
   /// whole when the canvas changed in between.
   Future<void> _pluginPatch(String pluginId, PluginViewPatch patch) async {
     final d = document, raw = patch.patch['canvas'];
-    if (d == null || raw == null || !_enabledPlugins.contains(pluginId)) return;
+    if (!mounted || d == null || !_enabledPlugins.contains(pluginId)) return;
     try {
-      final batch = d.checkPluginBatch(pluginId, raw);
+      if (patch.patch['jump'] case final Map jump) {
+        if (jump['selection'] case final Map selected) {
+          await _jumpToSelection(selected);
+        } else if (jump['object_id'] is String) {
+          await _focusSource(StudyAnchor.fromJson(jump));
+        } else if (jump['card_id'] is String) {
+          final id = jump['card_id'] as String;
+          final card = d.cardById(id);
+          if (card != null) {
+            _showCanvasReference(card);
+          } else if (d.pluginById(id) case final obj?) {
+            _flyTo(
+              _viewport.center(Offset.zero) - obj.rect.center * d.zoom,
+              d.zoom,
+            );
+          }
+        }
+        return;
+      }
+      if (patch.patch['study'] case final Map study) {
+        if (study['card_id'] is! String ||
+            study['edit'] is! int ||
+            !study.containsKey('srs')) {
+          throw FormatException(l10n.studySelectionChanged);
+        }
+        d.setCardSrs(study['card_id'], study['srs'], study['edit']);
+        return;
+      }
+      final StudyPluginBatch? batch;
+      if (patch.patch['merge'] case final Map merge) {
+        batch = await _mergePassage(d, pluginId, merge);
+      } else if (raw != null) {
+        batch = d.checkPluginBatch(pluginId, raw);
+      } else {
+        return;
+      }
+      if (batch == null || !mounted || document != d) return;
       if (batch.needsApproval && !await _approvePluginBatch(batch)) return;
       if (!mounted || d != document || !_enabledPlugins.contains(pluginId)) {
         return;
       }
       d.commitPluginBatch(batch);
     } on FormatException catch (e) {
-      _toast(l10n.studyPluginBatchFailed(e.message));
+      if (mounted) _toast(l10n.studyPluginBatchFailed(e.message));
+    } catch (_) {
+      if (mounted) _toast(l10n.studySelectionChanged);
     }
+  }
+
+  Future<StudyPluginBatch?> _mergePassage(
+    StudyDocument d,
+    String owner,
+    Map request,
+  ) async {
+    final raw = request['selection'];
+    final sel = raw is Map
+        ? SelectionContext.parse(raw.cast<String, dynamic>())
+        : null;
+    final card = sel == null ? null : d.cardById(sel.cardId);
+    if (sel == null || card == null || !d.visible(card.layer)) {
+      throw FormatException(l10n.studySelectionChanged);
+    }
+    final data = sel.toJson();
+    String? sentence = data['sentence'] as String?;
+    if (sel.kind != 'subtitle') {
+      final edit = d.edit;
+      final text = sel.kind == 'pdf' && card.type == 'pdfdoc'
+          ? (await _loadPDFPage(card, data['page']))['text'] as String? ?? ''
+          : card.contentText;
+      final range = data['utf16_range'] as List;
+      final start = range.first as int, end = range.last as int;
+      if (!mounted ||
+          document != d ||
+          d.edit != edit ||
+          end > text.length ||
+          text.substring(start, end) != sel.quote) {
+        throw FormatException(l10n.studySelectionChanged);
+      }
+      int left = start, right = end;
+      final stops = RegExp(r'[。！？.!?\n]');
+      while (left > 0 &&
+          left > start - 240 &&
+          !stops.hasMatch(text[left - 1])) {
+        left--;
+      }
+      while (right < text.length &&
+          right < end + 240 &&
+          !stops.hasMatch(text[right])) {
+        right++;
+      }
+      if (right < text.length && stops.hasMatch(text[right])) right++;
+      if (right - left <= 8192) sentence = text.substring(left, right).trim();
+    }
+    return d.mergeSelection(
+      owner,
+      request,
+      _placeNear(card.visualBounds, const Size(340, 340)).topLeft,
+      sentence: sentence,
+    );
+  }
+
+  Future<void> _jumpToSelection(Map raw) async {
+    final selection = SelectionContext.parse(raw.cast<String, dynamic>());
+    if (selection == null) return;
+    final card = document?.cardById(selection.cardId);
+    if (card == null) {
+      _toast(l10n.studyEvidenceMissing);
+      return;
+    }
+    if (selection.kind == 'subtitle') {
+      _showCanvasRecording(raw['media_ref'], raw['start_ms'], play: true);
+      return;
+    }
+    final range = raw['utf16_range'] as List;
+    await _focusSource(
+      StudyAnchor(
+        id: studyId(),
+        objectId: card.id,
+        kind: selection.kind == 'pdf' ? 'pdf' : card.type,
+        fingerprint: selection.kind == 'markdown'
+            ? PassageRevision(card.text).hash
+            : '',
+        page: raw['page'] ?? 0,
+        start: range.first,
+        end: range.last,
+        quote: selection.quote,
+      ),
+    );
   }
 
   Future<bool> _approvePluginBatch(StudyPluginBatch batch) async {

@@ -8,6 +8,8 @@ import 'package:flutter/painting.dart' show HSLColor;
 import '../../l10n/l10n.dart';
 import '../../core/ink_erase.dart';
 import 'study_content.dart';
+import '../plugins/selection_context.dart';
+import '../plugins/srs.dart';
 import 'spatial_list.dart';
 import 'study_brush.dart';
 import 'study_plugin_objects.dart';
@@ -17,6 +19,7 @@ export 'study_plugin_objects.dart';
 
 part 'study_document_index.dart';
 part 'study_history.dart';
+part 'study_learning.dart';
 
 String studyId() =>
     '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_nextId++}';
@@ -69,6 +72,7 @@ class StudyCard {
     this.contentScale = 1,
     this.origin,
     this.originAnchor,
+    this.srs,
     List<StudyBlock>? blocks,
     List<StudyAnchor>? sources,
     Map<String, String>? responses,
@@ -102,6 +106,7 @@ class StudyCard {
   // Set on a card copied from another canvas.
   final StudyOrigin? origin;
   final PdfOrigin? originAnchor;
+  StudySrs? srs;
   bool collapsed;
   bool positionLocked;
   /// Saved expanded height in canvas units, before quarter-turn rotation.
@@ -266,6 +271,7 @@ class StudyCard {
       quarterTurns: (m['quarter_turns'] as num? ?? 0).toInt(),
       origin: StudyOrigin.fromJson(m['origin']),
       originAnchor: PdfOrigin.read(m['origin_anchor']),
+      srs: StudySrs.read(m['srs']),
       responses: Map<String, String>.from(m['responses'] as Map? ?? {}),
       blocks: [
         for (final b in m['blocks'] as List? ?? [])
@@ -318,6 +324,7 @@ class StudyCard {
     contentScale: contentScale,
     origin: origin,
     originAnchor: originAnchor,
+    srs: srs,
     blocks: [for (final block in blocks) block.copy()],
     sources: List.of(sources),
     responses: Map.of(responses),
@@ -360,6 +367,7 @@ class StudyCard {
     if (quarterTurns != 0) 'quarter_turns': quarterTurns,
     if (origin != null) 'origin': origin!.json(),
     if (originAnchor != null) 'origin_anchor': originAnchor!.json(),
+    if (srs != null) 'srs': srs!.json(),
     'responses': responses,
     'blocks': blocks.map((b) => b.json()).toList(),
     'sources': sources.map((a) => a.json()).toList(),

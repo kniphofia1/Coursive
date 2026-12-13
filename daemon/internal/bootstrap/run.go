@@ -213,6 +213,7 @@ func Run(ctx context.Context, opts Options, ready func(Ready)) error {
 	local.Publish = srv.OnLocalASR
 	// The assistant host is the plugin registry, the executor and the source
 	// of the approval mode until the Plugin Fabric store lands.
+	srv.Speech.System = pluginfabric.SystemVoice
 	hostPlugins := &agent.Plugins{Agent: sup, Builtins: srv.PluginProviders}
 	srv.PluginActions = &pluginbridge.Bridge{Registry: hostPlugins, Executor: hostPlugins, Approvals: hostPlugins}
 	srv.PluginWebPages = hostPlugins

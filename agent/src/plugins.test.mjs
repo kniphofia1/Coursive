@@ -707,3 +707,39 @@ test("indexed v3 package matches every file provided by the daemon before consen
 	await writeFile(join(dir,"index.mjs"),code+" ");
 	await assert.rejects(host.preview(source),/校验记录/);
 });
+
+test("study assist is one-shot, approval bound and unavailable to ordinary actions", async t => {
+	const {host, root, write}=await fixture(t);
+	await host.setAllowThirdParty(true);
+	const {studyAssist}=await import("./study-assist.mjs");
+	const requests=[];
+	const pipeline={
+		visionModel:async()=>({id:"test"}),
+		runtime:{completeSimple:async (_,ctx)=>{
+			requests.push(ctx.messages[0].content);
+			return {content:[{type:"text",text:"graded"}]};
+		}},
+	};
+	host.assist=(data,signal)=>studyAssist(pipeline,data,signal);
+	const manifest=JSON.parse(await readFile(join(bundledPluginsDir,"_template","package.json")));
+	manifest.coursive.permissions.push("library.write");
+	manifest.coursive.contributes.actions.push({id:"grade",title:"Grade",write:true,permission:"library.write"});
+	const dir=join(root,"study");
+	await write(dir,{"package.json":manifest,"index.mjs":`
+		export function activate(c){
+			c.action("hello",async (_,context)=>({notification:{text:typeof context.assist}}));
+			c.action("grade",async (_,context)=>{
+				const text=await context.assist();
+				try {await context.assist();} catch {return {notification:{text}};}
+				throw Error("unexpected second call");
+			});
+		}`});
+	await install(host,"path:"+dir);
+	const args={study_request:{prompt:"Read this sample",png:"iVBORw0KGgoAAA==",other:"ignored"}};
+	assert.equal((await host.bridgeAction("template","hello",{args})).notification.text,"undefined");
+	await assert.rejects(host.bridgeAction("template","grade",{args}), /批准/);
+	assert.equal(requests.length,0);
+	const result=await host.bridgeAction("template","grade",{args,approved:"test-approval"});
+	assert.equal(result.notification.text,"graded");
+	assert.deepEqual(requests,[[{type:"text",text:"Read this sample"},{type:"image",mimeType:"image/png",data:args.study_request.png}]]);
+});

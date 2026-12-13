@@ -13,6 +13,7 @@ import {
 import { chatGPTLogin } from "./chatgpt-login.mjs";
 import { DATA_DIR, ModelPipeline } from "./models.mjs";
 import { createTools, guard, TURN_TOOL_BUDGET } from "./tools.mjs";
+import { studyAssist } from "./study-assist.mjs";
 import { bundledPluginsDir, PluginHost } from "./plugins.mjs";
 import { generateTimeline } from "./timeline.mjs";
 import { TranscriptReviewer } from "./transcript-review.mjs";
@@ -163,6 +164,7 @@ async function refreshPrompt(conv) {
 const live = new Map();
 
 const plugins = new PluginHost({
+	assist: (request,signal) => studyAssist(pipeline,request,signal),
 	dataDir: DATA_DIR,
 	libraryRoot: CWD,
 	bundledDir: bundledPluginsDir,

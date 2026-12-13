@@ -545,13 +545,14 @@ export class PluginHost {
 	 * @param {Function} [o.fetch] for user catalogs
 	 * @param {number} [o.actionTimeoutMs] how long an action may run
 	 */
-	constructor({ dataDir, libraryRoot, bundledDir, daemon, hostDaemon = daemon, notify = () => {}, convOf = () => null, guard = (_c, t) => t, fetch = globalThis.fetch, actionTimeoutMs = ACTION_TIMEOUT_MS }) {
+	constructor({ dataDir, libraryRoot, bundledDir, daemon, assist, hostDaemon = daemon, notify = () => {}, convOf = () => null, guard = (_c, t) => t, fetch = globalThis.fetch, actionTimeoutMs = ACTION_TIMEOUT_MS }) {
 		this.root = join(dataDir, "plugins");
 		this.stateFile = join(dataDir, "plugins.json");
 		this.libraryRoot = libraryRoot;
 		this.bundledDir = bundledDir;
 		this.daemon = daemon;
 		this.hostDaemon = hostDaemon;
+		this.assist = assist;
 		this.notify = notify;
 		this.convOf = convOf;
 		this.guard = guard;
@@ -1224,7 +1225,22 @@ export class PluginHost {
 		// The daemon encodes an empty map as null; a handler always gets objects.
 		const object = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 		const extra = { state: object(state), viewId, instanceId, ...(approved ? { approved: String(approved) } : {}) };
-		return bridgeResult(await invoke(handler, object(args), extra, timeoutMs));
+		let active = true;
+		if (args?.study_request && approved && action.permission === "library.write" && rec.manifest.permissions.includes("library.read") && this.assist) {
+			const {prompt,png} = args.study_request;
+			let used = false;
+			extra.assist = async () => {
+				const signal = actionScope.getStore();
+				if (!active || used || !signal || signal.aborted || this.enabled(id) !== rec) throw bad("请求已失效",409);
+				used = true;
+				return this.assist({prompt,png},signal);
+			};
+		}
+		try {
+			return bridgeResult(await invoke(handler, object(args), extra, timeoutMs));
+		} finally {
+			active = false;
+		}
 	}
 
 	async emitCardInk(event) {

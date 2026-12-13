@@ -39,6 +39,19 @@ MinerU uses the daemon's precise or flash settings. A fallback to MinerU pauses 
 
 Only a complete ordered result creates a Markdown text card. Its optional `origin_anchor` records the object ID, original source and range. Standard page sources and one connection provide navigation and a single undo step. Older readers can still read the text and page sources. They may drop the optional range on save.
 
+### Learning metadata and host actions
+
+Native cards and plugin objects may carry an optional `srs` object. The wire fields are `algorithm: "fsrs"`, `state` (new, learning, review or relearning), `stability` in days, `difficulty`, `due_ms` and up to 4096 chronological `history` entries with `at_ms` and `rating` (1–4). Timestamps are Unix milliseconds. The host validates and persists the facet. Plugins own scheduling. Omit the field for a legacy card.
+
+An approved write can return a view patch with one of these keys.
+
+- `study: {card_id, edit, srs}` changes a native card if the canvas edit number still matches. The card menu provides these fields, title, a short text excerpt and sources.
+- `merge: {key, selection, content, srs?}` consumes the exact selection supplied in the action. Identity is per canvas and owner, using the trimmed, whitespace-collapsed lowercase key. The host creates an editable object or appends a new `{kind:"selection", selection, text?}` entry to `sourceAnchors`. It stores the key in `content.data.merge_key`. Distinct pages, ranges and timed media spans stay separate. A repeat is a no-op. The 32-anchor limit refuses overflow. The renderer includes host-managed links to these sources.
+
+Read actions may return `jump` with a selection anchor, native source or card id. A declared speech dependency enables `speech: {text, language?}`. On desktop the host calls `POST /api/speech/speak` and plays the resulting audio. The daemon holds up to 64 clips and 16 MiB in memory. Mobile uses an installed voice through the app. Unavailability never authorizes remote synthesis.
+
+A declarative button may include `study_request: {prompt, subject?, ink?}` in its arguments. The host previews the exact text and, for a card action with ink enabled, only the card's visible strokes clipped to its bounds on white. Cancel sends no action. After explicit approval of the write, the handler can call `await context.assist()` once to use the selected model. There are no tools in that call. Usage goes to the ordinary ledger. No ink event can invoke this callback. The plugin must cache reusable results locally and must not run requests from background activity.
+
 ### Optional source capabilities
 
 A source may advertise `capabilities` in its manifest. The provider must also announce a capability at initialization before the host calls it. Omission preserves the protocol 1 course flow. The optional methods use the existing JSON-RPC errors, vault and host restrictions.
@@ -59,3 +72,5 @@ Run the shared manifest and selection cases in Go, Node and Flutter, including a
 [Conversion](../../daemon/internal/server/document_parse_test.go) exercises a real two-page PDF, a local OCR failure and reviewed mock upload. [Canvas tests](../../app/test/document_parse_test.dart) exercise rejection, undo and reopening.
 
 [Manifest cases](../../daemon/internal/pluginfabric/testdata/cases.json) and [selection cases](../../daemon/internal/pluginfabric/testdata/selection/cases.json) exercise the wire boundaries. Runtime outlets, providers and RPC handlers require separate integration evidence.
+
+[Facet and merge tests](../../app/test/study_learning_test.dart), [speech tests](../../daemon/internal/pluginfabric/speech_test.go) and [approval tests](../../agent/src/plugins.test.mjs) cover persistence, idempotence, local replay and one-use model access.

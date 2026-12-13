@@ -2,6 +2,7 @@ package pluginbridge
 
 import (
 	"encoding/json"
+	"reflect"
 
 	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 )
@@ -32,7 +33,35 @@ func validateSlot(plugin Plugin, req Request) *Error {
 }
 
 func validateCanvasPatch(plugin Plugin, req Request, result Result) *Error {
-	if result.ViewPatch != nil && result.ViewPatch.Patch["canvas"] != nil && plugin.Slots[req.ViewID] != "" && plugin.Slots[req.ViewID] != "canvas.toolbar.tools" && !granted(plugin.Permissions, "library.write") {
+	if result.ViewPatch == nil {
+		return nil
+	}
+	patch := result.ViewPatch.Patch
+	if v := patch["speech"]; v != nil {
+		var u pluginfabric.Utterance
+		raw, err := json.Marshal(v)
+		if !plugin.Speech || err != nil || json.Unmarshal(raw, &u) != nil || !u.Valid() {
+			return invalid("未声明的发音服务或参数无效")
+		}
+	}
+	if patch["merge"] != nil || patch["study"] != nil {
+		write := false
+		for _, action := range plugin.Actions {
+			if action.ID == req.ActionID && action.Write && action.Permission == "library.write" {
+				write = true
+			}
+		}
+		if !write || !granted(plugin.Permissions, "library.write") || !granted(plugin.Permissions, "library.read") {
+			return &Error{Code: CodePermissionDenied, Message: "复习与来源修改需要读写授权"}
+		}
+		if value, ok := patch["merge"]; ok {
+			m, ok := value.(map[string]any)
+			if !ok || plugin.Slots[req.ViewID] != "selection.actions" || !reflect.DeepEqual(m["selection"], req.Args["selection"]) {
+				return invalid("来源与当前选区不一致")
+			}
+		}
+	}
+	if patch["canvas"] != nil && plugin.Slots[req.ViewID] != "" && plugin.Slots[req.ViewID] != "canvas.toolbar.tools" && !granted(plugin.Permissions, "library.write") {
 		return &Error{Code: CodePermissionDenied, Message: "画布写入需要 library.write"}
 	}
 	return nil

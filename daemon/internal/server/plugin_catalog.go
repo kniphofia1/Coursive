@@ -38,5 +38,5 @@ func (s *Server) PluginProviders() []pf.Provider {
 	if s.MinerU != nil {
 		parse = ready
 	}
-	return append(pf.BuiltinProviders(f), pf.MinerUProvider(parse))
+	return append(pf.BuiltinProviders(f), pf.MinerUProvider(parse), pf.SpeechProvider())
 }

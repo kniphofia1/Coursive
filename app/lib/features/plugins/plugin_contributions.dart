@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import 'declarative_renderer.dart';
 import 'plugin_actions.dart';
+import 'speech.dart';
 
 /// The slot targets this host renders and how contributions combine there. It
 /// matches `SLOT_TARGETS` in agent/src/plugins.mjs, which refuses any other
@@ -30,9 +34,11 @@ class PluginViewPatchScope extends InheritedWidget {
   const PluginViewPatchScope({
     super.key,
     required this.onPatch,
+    this.inkPreview,
     required super.child,
   });
 
+  final Future<Uint8List?> Function()? inkPreview;
   final Future<void> Function(String pluginId, PluginViewPatch patch) onPatch;
 
   static PluginViewPatchScope? maybeOf(BuildContext context) =>
@@ -241,6 +247,14 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
       },
       onNavigation: _open,
       onViewPatch: (patch) {
+        if (mounted && patch.patch['speech'] is Map) {
+          final voice = OfflineSpeech(
+            widget.call ?? context.read<AppState>().api.call,
+          );
+          voice.speak(patch.patch['speech']).then((ok) {
+            if (!ok && mounted) _say(l10n.studyVoiceUnavailable);
+          });
+        }
         if (mounted) {
           PluginViewPatchScope.maybeOf(context)
               ?.onPatch(widget.pluginId, patch);
@@ -263,10 +277,65 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
 
   Future<void> _act(String action, Map<String, dynamic> args) async {
     try {
+      if (args['study_request'] case final Map request) {
+        final instruction = request['prompt'], subject = request['subject'];
+        if (instruction is! String || subject != null && subject is! String) {
+          return;
+        }
+        final prompt = subject == null ? instruction : '$instruction\n$subject';
+        if (prompt.trim().isEmpty || prompt.length > 1500) {
+          return;
+        }
+        final image = request['ink'] == true
+            ? await PluginViewPatchScope.maybeOf(context)?.inkPreview?.call()
+            : null;
+        if (!mounted) return;
+        if (request['ink'] == true &&
+            (image == null || image.length > 150000)) {
+          _say(l10n.studyInkMissing);
+          return;
+        }
+        final allow = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: Text(l10n.studyAskModel),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(prompt),
+                  if (image != null) Image.memory(image, width: 320),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(l10n.commonCancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(l10n.studyAskContinue),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || allow != true) return;
+        args = {
+          ...args,
+          'study_request': {
+            'prompt': prompt,
+            if (image != null) 'png': base64Encode(image),
+          },
+        };
+      }
       final outcome = await _client.invoke(
         PluginActionRequest(
           pluginId: widget.pluginId,
           actionId: action,
+          deadlineMs: args.containsKey('study_request')
+              ? 60000
+              : PluginActionRequest.defaultDeadlineMs,
           viewId: widget.viewId,
           args: args,
           contextRevision: _client.revisionOf(widget.pluginId, widget.viewId),
@@ -329,8 +398,19 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
       );
       return;
     }
+    final scope = PluginViewPatchScope.maybeOf(context);
     final route = MaterialPageRoute<void>(
-      builder: (_) => PluginPageOutlet(page: page),
+      builder: (reader) => scope == null
+          ? PluginPageOutlet(page: page)
+          : PluginViewPatchScope(
+              onPatch: (id, patch) async {
+                if (patch.patch['jump'] != null && reader.mounted) {
+                  Navigator.of(reader).pop();
+                }
+                await scope.onPatch(id, patch);
+              },
+              child: PluginPageOutlet(page: page),
+            ),
     );
     final navigator = Navigator.of(context, rootNavigator: true);
     navigation.replace

@@ -221,6 +221,65 @@ void main() {
     },
   );
   testWidgets(
+    'merge action rechecks the page and commits a sentence and link',
+    (t) async {
+      final slots = UiSlotRegistry();
+      Map? sent;
+      slots.register(
+        UiSlotContribution(
+          target: 'selection.actions',
+          id: 'word',
+          pluginId: owner,
+          builder: (c, data) {
+            sent = data;
+            return TextButton(
+              onPressed: () => PluginViewPatchScope.maybeOf(c)!.onPatch(
+                owner,
+                PluginViewPatch(
+                  viewId: 'word',
+                  revision: 0,
+                  patch: {
+                    'merge': {
+                      'key': 'Page',
+                      'selection': data['selection'],
+                      'content': {'title': 'Page', 'text': '页'},
+                    },
+                  },
+                ),
+              ),
+              child: const Text('lookup'),
+            );
+          },
+        ),
+      );
+      final key = await fixture.open(
+        t,
+        _Api(),
+        wrap: (app) => _wrap(app, slots),
+      );
+      final box = t.renderObject<RenderBox>(
+        find.byKey(const ValueKey('pdf-selection/pdf/2')),
+      );
+      Offset at(double x) =>
+          box.localToGlobal(Offset(x * box.size.width, .35 * box.size.height));
+      final g = await t.startGesture(at(.21), kind: PointerDeviceKind.mouse);
+      await g.moveTo(at(.3));
+      await t.pump();
+      await g.moveTo(at(.38));
+      await g.up();
+      await t.pumpAndSettle();
+      expect(sent!['selection']['quote'], 'Page');
+      await t.tap(find.text('lookup'));
+      await t.pumpAndSettle();
+      final d = key.currentState!.document!;
+      expect(d.pluginObjects.last.title, 'Page');
+      expect(d.pluginObjects.last.anchors.single['text'], 'Page 2');
+      d.undo();
+      expect(d.pluginObjects.length, 1);
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
     'selection receives only the current PDF range and disappears on unload',
     (t) async {
       final slots = UiSlotRegistry();

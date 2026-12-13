@@ -10,6 +10,20 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get studyInkMissing =>
+      'No usable ink in this card. Try a smaller region.';
+
+  @override
+  String get studyAskModel => 'Send this content to the selected model?';
+
+  @override
+  String get studyAskContinue => 'Review request';
+
+  @override
+  String get studyVoiceUnavailable =>
+      'No offline voice is available on this device.';
+
+  @override
   String get studyConvertMarkdown => 'Convert to Markdown card';
 
   @override

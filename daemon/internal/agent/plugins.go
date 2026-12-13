@@ -138,6 +138,11 @@ func (p *Plugins) Plugin(ctx context.Context, id string) (pluginbridge.Plugin, b
 		}
 		out := pluginbridge.Plugin{ID: h.ID, State: state, Permissions: h.grants()}
 		if h.Schema == 3 {
+			for _, r := range h.Requires {
+				if r.Service == "speech.speak" {
+					out.Speech = true
+				}
+			}
 			out.Slots = map[string]string{}
 			for _, slot := range h.Contributes.Slots {
 				out.Slots[slot.ID] = slot.Target

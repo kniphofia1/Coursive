@@ -10,6 +10,18 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get studyInkMissing => '卡片范围内没有可用的笔迹，请缩小书写区域后再试。';
+
+  @override
+  String get studyAskModel => '允许将以下内容发送给所选模型？';
+
+  @override
+  String get studyAskContinue => '继续审批';
+
+  @override
+  String get studyVoiceUnavailable => '此设备没有可用的离线语音。';
+
+  @override
   String get studyConvertMarkdown => '转为 Markdown 卡片';
 
   @override

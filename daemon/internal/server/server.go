@@ -45,6 +45,7 @@ import (
 var Version = "0.1.0"
 
 type Server struct {
+	Speech pluginfabric.Speech
 	// Returns currently enabled and granted local OCR bindings and user preference.
 	DocumentParsers func(context.Context) ([]pluginfabric.LocalDocumentParser, string)
 	Token           string
@@ -120,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	h("GET /api/health", s.health)
+	h("POST /api/speech/speak", s.speak)
 	h("GET /api/plugins/resolved", s.pluginCatalog)
 	h("GET /api/profile", s.profile)
 	h("PUT /api/profile", s.profile)

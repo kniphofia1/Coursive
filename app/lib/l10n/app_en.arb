@@ -1,4 +1,8 @@
 {
+  "studyInkMissing": "No usable ink in this card. Try a smaller region.",
+  "studyAskModel": "Send this content to the selected model?",
+  "studyAskContinue": "Review request",
+  "studyVoiceUnavailable": "No offline voice is available on this device.",
   "studyConvertMarkdown": "Convert to Markdown card",
   "studyParseRange": "Page or range, e.g. 2 or 2-5",
   "studyParseFailed": "Could not parse these pages. Check the range and parser settings.",

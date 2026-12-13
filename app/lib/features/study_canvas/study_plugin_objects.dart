@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../plugins/canvas_fallback.dart';
+import '../plugins/selection_context.dart';
+import '../plugins/srs.dart';
 import 'study_content.dart';
 
 /// The object shape this build reads and writes
@@ -49,6 +51,9 @@ List<CanvasProblem> validateCanvasObject(Object? raw, [String at = '']) {
       out.add(CanvasProblem(code, at.isEmpty ? name : '$at.$name'));
   final o = raw is Map ? raw : const {};
 
+  if (o['srs'] != null && StudySrs.read(o['srs']) == null) {
+    add('srs-invalid', 'srs');
+  }
   final id = o['id'];
   if (id == null || id == '') {
     add('id-missing', 'id');
@@ -172,7 +177,30 @@ void _validateAnchor(Map a, void Function(String, String) add) {
 
   int page(String name) =>
       a[name] is int ? a[name] as int : (has(name) ? -1 : 0);
+  if (a.containsKey('selection') && a['kind'] != 'selection') {
+    add('anchor-invalid', 'selection');
+  }
   switch (a['kind']) {
+    case 'selection':
+      reject([
+        'file',
+        'page',
+        'pageEnd',
+
+        'strokeIds',
+        'lectureId',
+        'startMs',
+        'endMs',
+      ]);
+      if (a['text'] != null &&
+          (a['text'] is! String || (a['text'] as String).runes.length > 8192)) {
+        add('anchor-invalid', 'text');
+      }
+      final value = a['selection'];
+      if (value is! Map ||
+          SelectionContext.parse(value.cast<String, dynamic>()) == null) {
+        add('anchor-invalid', 'selection');
+      }
     case 'lecture':
       if (!validId(a['lectureId'])) add('anchor-invalid', 'lectureId');
       span(0);
@@ -260,6 +288,8 @@ class StudyPluginObject {
   String get type => _raw['type'] as String;
   String get mode => _raw['interactionPolicy']['mode'] as String;
   bool get movable => mode == 'move' || mode == 'edit';
+  StudySrs? get srs => StudySrs.read(_raw['srs']);
+  String get mergeKey => '${(_content['data'] as Map?)?['merge_key'] ?? ''}';
   String get rendererId =>
       '${(_content['data'] as Map?)?['renderer'] ?? type.split('.').last}';
   int get revision => _raw['revision'] as int;
@@ -333,6 +363,7 @@ String _anchorText(Map a) {
 
   final page = a['page'] as int? ?? 0, pageEnd = a['pageEnd'] as int? ?? 0;
   return switch (a['kind']) {
+    'selection' => selectionLabel(a['selection'] as Map),
     'lecture' => '课程视频${span()}',
     'transcript' => '字幕${span()}',
     'pdf' => pageEnd > page ? 'PDF 第 $page–$pageEnd 页' : 'PDF 第 $page 页',
@@ -514,4 +545,15 @@ class StudyPluginBatch {
       removedEdges: List.unmodifiable(drop),
     );
   }
+}
+
+String selectionLabel(Map selection) {
+  final start = selection['start_ms'] as int? ?? 0;
+  final prefix = switch (selection['kind']) {
+    'pdf' => 'PDF · 第 ${selection['page']} 页',
+    'subtitle' =>
+      '${(start ~/ 60000).toString().padLeft(2, '0')}:${(start ~/ 1000 % 60).toString().padLeft(2, '0')}',
+    _ => 'Markdown',
+  };
+  return '$prefix · ${selection['sentence'] ?? selection['quote']}';
 }

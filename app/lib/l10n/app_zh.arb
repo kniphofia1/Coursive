@@ -1,4 +1,8 @@
 {
+  "studyInkMissing": "卡片范围内没有可用的笔迹，请缩小书写区域后再试。",
+  "studyAskModel": "允许将以下内容发送给所选模型？",
+  "studyAskContinue": "继续审批",
+  "studyVoiceUnavailable": "此设备没有可用的离线语音。",
   "studyConvertMarkdown": "转为 Markdown 卡片",
   "studyParseRange": "页码或范围，如 2 或 2-5",
   "studyParseFailed": "解析未完成，请检查页码和解析设置。",

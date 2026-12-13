@@ -61,3 +61,33 @@ func TestStudyCanvasKeepsPluginObjects(t *testing.T) {
 		t.Fatalf("id shared with a card = %v", err)
 	}
 }
+
+func TestStudyLearningFacetsSurviveSaveAndRejectInvalidRating(t *testing.T) {
+	lib, _ := reviewFixture(t)
+	d, err := lib.StudyCanvas(t.Context(), "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Version = 5
+	facet := &pluginfabric.SRS{Algorithm: "fsrs", State: "review", Stability: 4.6, Difficulty: 5, Due: 990000, History: []pluginfabric.Review{{At: 90, Rating: 3}}}
+	d.Objects[0].SRS = facet
+	o := pluginCard("word")
+	o.SRS = facet
+	o.SourceAnchors = []pluginfabric.CanvasAnchor{{Kind: "selection", Selection: []byte(`{"kind":"subtitle","media_ref":"clip","card_id":"lecture","quote":"hello","sentence":"hello there","start_ms":258000,"end_ms":261000}`)}}
+	d.PluginObjects = []pluginfabric.CanvasObject{o}
+	if _, err = lib.SaveStudyCanvas(t.Context(), "one", d); err != nil {
+		t.Fatal(err)
+	}
+	again, err := lib.StudyCanvas(t.Context(), "one")
+	if err != nil || again.Objects[0].SRS.History[0].Rating != 3 || again.PluginObjects[0].SRS.Stability != 4.6 || len(again.PluginObjects[0].SourceAnchors[0].Selection) == 0 {
+		t.Fatal(err)
+	}
+	again.Objects[0].SRS.History[0].Rating = 0
+	if _, err = lib.SaveStudyCanvas(t.Context(), "one", again); !errors.Is(err, ErrStudyInvalid) {
+		t.Fatal("invalid grade", err)
+	}
+	o.SourceAnchors[0].Selection = []byte(`{"kind":"subtitle","quote":"hello"}`)
+	if o.Validate() == nil {
+		t.Fatal("dangling selection")
+	}
+}

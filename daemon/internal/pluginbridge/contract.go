@@ -194,6 +194,7 @@ type Proposal struct {
 // Plugin is the daemon-owned state of one plugin: its registry state, the
 // permissions the user granted and the actions its contributions declared.
 type Plugin struct {
+	Speech      bool
 	Slots       map[string]string
 	ID          string
 	State       string

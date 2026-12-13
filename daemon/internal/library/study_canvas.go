@@ -41,6 +41,7 @@ type StudyCamera struct {
 	Z float64 `json:"z"`
 }
 type StudyObject struct {
+	SRS             *pluginfabric.SRS `json:"srs,omitempty"`
 	OriginAnchor    *PDFOrigin        `json:"origin_anchor,omitempty"`
 	Format          string            `json:"format,omitempty"`
 	ContentScale    float64           `json:"content_scale,omitempty"`
@@ -391,6 +392,9 @@ func validateStudy(d StudyDocument, root *os.Root, dir string, standalone bool) 
 		}
 		if a.PDFColumn != "" && !validStudyID(a.PDFColumn) {
 			return invalid("PDF 列标识")
+		}
+		if !a.SRS.Valid() {
+			return invalid("复习状态")
 		}
 		if a.OriginAnchor != nil && (a.Type != "text" || !a.OriginAnchor.valid()) {
 			return ErrStudyInvalid
