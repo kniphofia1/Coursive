@@ -87,6 +87,14 @@ extension _StudyPlugins on StudyCanvasState {
     }
   }
 
+  // Matches the daemon's workspace digest on card-ink events.
+  String get _studyScope {
+    final ref = widget.standalone
+        ? 'nb:${widget.notebookId}'
+        : 'lec:${widget.workspaceId}';
+    return sha256.convert(utf8.encode(ref)).toString();
+  }
+
   Iterable<Widget> _cardSlotItems(StudyCard card) sync* {
     final registry = context.read<UiSlotRegistry?>();
     if (registry == null) return;
@@ -98,6 +106,7 @@ extension _StudyPlugins on StudyCanvasState {
           width: 240,
           child: _CanvasSlot(c, {
             'card_id': card.id,
+            'scope': _studyScope,
             'type': card.type,
             'title': _cardHeader(card),
             'text': card.contentText.characters.take(2000).toString(),
@@ -122,6 +131,7 @@ extension _StudyPlugins on StudyCanvasState {
           width: 240,
           child: _CanvasSlot(slot, {
             'card_id': card.id,
+            'scope': _studyScope,
             'type': card.type,
             'title': card.title,
             'text': card.text.characters.take(2000).toString(),
@@ -337,7 +347,8 @@ extension _StudyPlugins on StudyCanvasState {
   Map<String, dynamic> _pluginContext(String pluginId) {
     final d = document!, centre = _world(_viewport.center(Offset.zero));
     return {
-      'lecture_id': widget.ctl.lectureId,
+      'lecture_id': widget._player?.lectureId ?? '',
+      'scope': _studyScope,
       'canvas_revision': d.pluginRevision,
       'canvas_x': centre.dx,
       'canvas_y': centre.dy,
@@ -437,6 +448,10 @@ extension _StudyPlugins on StudyCanvasState {
     if (!mounted || d == null || !_enabledPlugins.contains(pluginId)) return;
     try {
       if (patch.patch['jump'] case final Map jump) {
+        if (jump['scope'] != null && jump['scope'] != _studyScope) {
+          _toast(l10n.studyEvidenceMissing);
+          return;
+        }
         if (jump['selection'] case final Map selected) {
           await _jumpToSelection(selected);
         } else if (jump['object_id'] is String) {

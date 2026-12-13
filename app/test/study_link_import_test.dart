@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:coursive/core/ui_slots.dart';
+import 'package:coursive/features/plugins/declarative_renderer.dart';
+import 'package:flutter/services.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +67,98 @@ Future<void> submit(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets(
+    'a review shortcut triggers its visible action and yields to text entry',
+    (t) async {
+      final calls = <String>[];
+      Widget page(String face) => MaterialApp(
+        home: Scaffold(
+          body: DeclarativeRenderer(
+            document: const {
+              'schemaVersion': 1,
+              'shortcuts': {'F': 'flip', '1': 'not-present'},
+              'body': {
+                'type': 'column',
+                'children': [
+                  {
+                    'type': 'card',
+                    'flipKey': {'ref': 'face'},
+                    'children': [
+                      {
+                        'type': 'text',
+                        'text': {'ref': 'face'},
+                      },
+                    ],
+                  },
+                  {
+                    'type': 'button',
+                    'shortcutId': 'flip',
+                    'text': 'Reveal',
+                    'action': 'reveal',
+                  },
+                  {'type': 'input', 'id': 'words'},
+                ],
+              },
+            },
+            state: {'face': face},
+            onAction: (a, args) => calls.add(a),
+          ),
+        ),
+      );
+      await t.pumpWidget(page('front'));
+      await t.pumpAndSettle();
+      await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await t.sendKeyEvent(LogicalKeyboardKey.digit1);
+      expect(calls, ['reveal']);
+      await t.pumpWidget(page('back'));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.text('front'), findsOneWidget);
+      expect(find.text('back'), findsOneWidget);
+      await t.pumpAndSettle();
+      expect(find.text('front'), findsNothing);
+      await t.tap(find.byType(TextField));
+      await t.pump();
+      await t.sendKeyEvent(LogicalKeyboardKey.keyF);
+      expect(calls, ['reveal']);
+    },
+  );
+
+  testWidgets(
+    'notebook review tools work without a lecture and use the ink scope',
+    (t) async {
+      Map? data;
+      final registry = UiSlotRegistry()
+        ..register(
+          UiSlotContribution(
+            target: 'canvas.toolbar.tools',
+            mode: UiSlotMode.list,
+            id: 'open',
+            pluginId: 'demo',
+            builder: (_, args) {
+              data = args;
+              return const Text('Review');
+            },
+          ),
+        );
+      await fixture.open(
+        t,
+        _Api(),
+        notebook: true,
+        wrap: (app) =>
+            ChangeNotifierProvider.value(value: registry, child: app),
+      );
+      await t.tap(find.byKey(const ValueKey('study-plugins')));
+      await t.pumpAndSettle();
+      expect(find.text('Review'), findsOneWidget);
+      expect(data!['lecture_id'], '');
+      expect(
+        data!['scope'],
+        'e6365663b3c633cbdba13c8f02ec45e68d38210ad49adc134a392496c03e6bc1',
+      );
+      await fixture.close(t);
+    },
+  );
+
   test('timed word has one sentence, no address, and rejects changed cues', () {
     final timeline = StudyTranscript.read(track)!;
     final cue = timeline.cues.single;

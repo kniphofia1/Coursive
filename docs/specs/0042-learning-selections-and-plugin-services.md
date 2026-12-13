@@ -52,6 +52,12 @@ Read actions may return `jump` with a selection anchor, native source or card id
 
 A declarative button may include `study_request: {prompt, subject?, ink?}` in its arguments. The host previews the exact text and, for a card action with ink enabled, only the card's visible strokes clipped to its bounds on white. Cancel sends no action. After explicit approval of the write, the handler can call `await context.assist()` once to use the selected model. There are no tools in that call. Usage goes to the ordinary ledger. No ink event can invoke this callback. The plugin must cache reusable results locally and must not run requests from background activity.
 
+### Reviewing linked material
+
+Card actions and toolbar tools expose the same opaque `scope` digest as the canvas ink summary. Notebook tools receive an empty `lecture_id`. Include `scope` on a jump to reject a target in a different active canvas. The selection slot continues to supply only one selection.
+
+A declarative page can opt in to card transitions with a bound `flipKey` on a card. Changing the face animates unless system animations are disabled. An optional document `shortcuts` map associates F or the digits 1 to 4 with button `shortcutId` values. Only rendered controls on the current route can handle a shortcut. Text input and modified platform shortcuts take precedence.
+
 ### Optional source capabilities
 
 A source may advertise `capabilities` in its manifest. The provider must also announce a capability at initialization before the host calls it. Omission preserves the protocol 1 course flow. The optional methods use the existing JSON-RPC errors, vault and host restrictions.

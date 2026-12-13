@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
@@ -62,7 +63,35 @@ class _DeclarativeRendererState extends State<DeclarativeRenderer> {
         values: _values,
         onChanged: () => setState(() {}),
       );
-      return renderer.build(context, body.cast<String, dynamic>(), 0);
+      final child = renderer.build(context, body.cast<String, dynamic>(), 0);
+      final keys = widget.document['shortcuts'];
+      if (keys is! Map) return child;
+      // Only explicit, visible buttons participate. Never intercept a key
+      // while typing, or on a different route.
+      return Focus(
+        autofocus: true,
+        onKeyEvent: (focus, event) {
+          final target = FocusManager.instance.primaryFocus?.context;
+          if (event is! KeyDownEvent ||
+              event.logicalKey.keyLabel.length != 1 ||
+              HardwareKeyboard.instance.isControlPressed ||
+              HardwareKeyboard.instance.isMetaPressed ||
+              HardwareKeyboard.instance.isAltPressed ||
+              ModalRoute.of(context)?.isCurrent != true ||
+              target?.findAncestorWidgetOfExactType<EditableText>() != null) {
+            return KeyEventResult.ignored;
+          }
+          final label = event.logicalKey.keyLabel;
+          if (!const {'1', '2', '3', '4', 'F'}.contains(label)) {
+            return KeyEventResult.ignored;
+          }
+          final handler = renderer.buttons[keys[label]];
+          if (handler == null) return KeyEventResult.ignored;
+          handler();
+          return KeyEventResult.handled;
+        },
+        child: child,
+      );
     } on DeclarativeError catch (e) {
       return widget.fallback ?? DeclarativeErrorView(message: e.message);
     } catch (_) {
@@ -138,6 +167,7 @@ class _NodeRenderer {
   });
 
   final Map<String, dynamic> state;
+  final buttons = <String, VoidCallback>{};
   final int maxDepth, maxText;
   final void Function(String action, Map<String, dynamic> args)? onAction;
   final Map<String, TextEditingController> controllers;
@@ -167,7 +197,9 @@ class _NodeRenderer {
           ],
         );
       case 'card':
-        return Card(
+        final face = _display(node['flipKey']);
+        final card = Card(
+          key: face.isEmpty ? null : ValueKey(face),
           margin: const EdgeInsets.symmetric(vertical: Space.xs),
           child: Padding(
             padding: const EdgeInsets.all(Space.lg),
@@ -175,6 +207,29 @@ class _NodeRenderer {
                 ? const SizedBox.shrink()
                 : build(context, children.first, depth + 1),
           ),
+        );
+        if (face.isEmpty || MediaQuery.disableAnimationsOf(context))
+          return card;
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          transitionBuilder: (child, animation) => AnimatedBuilder(
+            animation: animation,
+            child: child,
+            builder: (_, face) {
+              final angle = (1 - animation.value) * 3.141592653589793;
+              return Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, .001)
+                  ..rotateY(angle),
+                child: Opacity(
+                  opacity: animation.value < .5 ? 0 : 1,
+                  child: face,
+                ),
+              );
+            },
+          ),
+          child: card,
         );
       case 'text':
         return _text(context, node);
@@ -249,6 +304,7 @@ class _NodeRenderer {
       );
     }
 
+    if (node['shortcutId'] case final String id) buttons[id] = press;
     final child = Text(label);
     final style = '${node['variant'] ?? 'filled'}';
     return switch (style) {
