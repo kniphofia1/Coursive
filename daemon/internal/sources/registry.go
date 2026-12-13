@@ -50,11 +50,12 @@ type Manifest struct {
 
 // SourceDecl is one entry of contributes.sources.
 type SourceDecl struct {
-	ID         string            `json:"id"`
-	Title      string            `json:"title"`
-	Protocol   string            `json:"protocol"`
-	Executable map[string]string `json:"executable"`
-	Hosts      []string          `json:"hosts"`
+	Capabilities []string          `json:"capabilities,omitempty"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	Protocol     string            `json:"protocol"`
+	Executable   map[string]string `json:"executable"`
+	Hosts        []string          `json:"hosts"`
 }
 
 // ReadManifest reads and validates dir/package.json as a source plugin.
@@ -196,7 +197,7 @@ func (r *Registry) syncProvidersLocked() {
 				continue
 			}
 			data := filepath.Join(r.DataDir, id, s.ID)
-			p := &Provider{ID: key, Plugin: id, Title: s.Title, Exe: filepath.Join(r.Dir, id, filepath.FromSlash(rel)),
+			p := &Provider{declaration: s, ID: key, Plugin: id, Title: s.Title, Exe: filepath.Join(r.Dir, id, filepath.FromSlash(rel)),
 				DataDir: filepath.Join(data, "work"), Vault: &vault.Namespace{Path: filepath.Join(data, "vault.json")}}
 			p.Changed = r.changed
 			r.providers[key] = p

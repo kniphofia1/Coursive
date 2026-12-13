@@ -256,13 +256,19 @@ func (p *Pool) Status() (PoolConfig, []ChannelStatus, []Event) {
 // pick reserves a channel for a chunk of secs seconds, preferring channels
 // not yet tried for it. With nothing free it returns when to look again.
 func (p *Pool) pick(secs float64, tried map[string]bool) (c *channel, wake <-chan struct{}, retryAt time.Time, err error) {
+	return p.pickAllowed(secs, tried, false)
+}
+
+func (p *Pool) pickAllowed(secs float64, tried map[string]bool, localOnly bool) (*channel, <-chan struct{}, time.Time, error) {
+	var retryAt time.Time
+	var c *channel
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
 	var cands []*channel
 	enabled, overQuota := 0, 0
 	for _, c := range p.chans {
-		if !p.enabledLocked(c) {
+		if !p.enabledLocked(c) || localOnly && !c.local {
 			continue
 		}
 		enabled++
@@ -369,6 +375,15 @@ type chunk struct {
 // Transcribe splits audio into chunks and recognises them across channels.
 // It also returns the ids of the channels that contributed, e.g. "bcut+jianying".
 func (p *Pool) Transcribe(ctx context.Context, audio string, onStage Stage) ([]Utterance, string, error) {
+	return p.transcribe(ctx, audio, onStage, false)
+}
+
+// TranscribeLocal keeps retries, queueing and chunk reuse inside the local channel.
+func (p *Pool) TranscribeLocal(ctx context.Context, audio string, onStage Stage) ([]Utterance, string, error) {
+	return p.transcribe(ctx, audio, onStage, true)
+}
+
+func (p *Pool) transcribe(ctx context.Context, audio string, onStage Stage, localOnly bool) ([]Utterance, string, error) {
 	fi, err := os.Stat(audio)
 	if err != nil {
 		return nil, "", err
@@ -376,6 +391,9 @@ func (p *Pool) Transcribe(ctx context.Context, audio string, onStage Stage) ([]U
 	// Re-extracting the same lecture gives the same file, so a rerun job
 	// still finds the chunks an earlier run finished.
 	ident := fmt.Sprintf("%s|%d", audio, fi.Size())
+	if localOnly {
+		ident = "local|" + ident
+	}
 	var total float64
 	if p.Media != nil {
 		total, err = p.Media.Duration(ctx, audio, false)
@@ -498,7 +516,7 @@ func (p *Pool) Transcribe(ctx context.Context, audio string, onStage Stage) ([]U
 			var lastErr error
 			starved := time.Time{}
 			for attempt := 0; attempt < 6; {
-				c, wake, retryAt, err := p.pick(ck.secs, tried)
+				c, wake, retryAt, err := p.pickAllowed(ck.secs, tried, localOnly)
 				if err != nil {
 					cancel(err)
 					return

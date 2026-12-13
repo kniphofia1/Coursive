@@ -10,6 +10,32 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get studyPasteLink => 'Paste a link to import';
+
+  @override
+  String get studyNoLinkSource =>
+      'Enable a source that supports link import in Plugins.';
+
+  @override
+  String get studyLinkInput => 'Video URL or ID';
+
+  @override
+  String get studyLinkCloud =>
+      'Allow configured cloud transcription when captions are unavailable';
+
+  @override
+  String get studyLinkVideo => 'Cache full video on this device';
+
+  @override
+  String get studyReplayCue => 'Replay segment';
+
+  @override
+  String get studyLoopCue => 'Loop segment';
+
+  @override
+  String get studyLinkSubmit => 'Get captions';
+
+  @override
   String get studyInkMissing =>
       'No usable ink in this card. Try a smaller region.';
 

@@ -316,6 +316,8 @@ extension _StudyToolbars on StudyCanvasState {
       Icons.folder_open_outlined,
       _openMaterialFolder,
     ),
+    _topAction(l10n.studyPasteLink, Icons.add_link, _importMediaLink,
+        key: const ValueKey('study-paste-link')),
     _topAction(l10n.studyOpenAIConversation, Icons.forum_outlined, () {
       final archive = _threads
           .where((c) => !c.canvasAside && c.id == _activeConversation)

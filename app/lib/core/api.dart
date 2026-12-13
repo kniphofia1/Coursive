@@ -143,8 +143,9 @@ class Api {
     Map<String, String>? query,
     Duration? timeout,
     bool providerSettings = false,
+    Future<void>? abort,
   }) async {
-    final req = http.Request(method, uri(path, query))
+    final req = http.AbortableRequest(method, uri(path, query), abortTrigger: abort)
       ..headers.addAll(_headers);
     if (providerSettings && providerSettingsKey != null) {
       req.headers['X-Coursive-Settings'] = providerSettingsKey!;
@@ -192,6 +193,10 @@ class Api {
 
   Future<dynamic> get(String path, [Map<String, String>? query]) =>
       _send('GET', path, query: query);
+  Future<dynamic> importLink(Map data, Future<void> abort) =>
+      _send('POST', '/api/sources/links', body: data, abort: abort,
+          timeout: const Duration(minutes: 30));
+
   Future<dynamic> post(String path, [Object? body, Duration? timeout]) =>
       _send('POST', path, body: body ?? const {}, timeout: timeout);
   Future<dynamic> put(String path, Object body) =>

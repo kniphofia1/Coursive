@@ -500,7 +500,11 @@ extension _StudyPlugins on StudyCanvasState {
     }
     final data = sel.toJson();
     String? sentence = data['sentence'] as String?;
-    if (sel.kind != 'subtitle') {
+    if (sel.kind == 'subtitle') {
+      if (_selectedCue(card, data) == null) {
+        throw FormatException(l10n.studySelectionChanged);
+      }
+    } else {
       final edit = d.edit;
       final text = sel.kind == 'pdf' && card.type == 'pdfdoc'
           ? (await _loadPDFPage(card, data['page']))['text'] as String? ?? ''
@@ -546,7 +550,12 @@ extension _StudyPlugins on StudyCanvasState {
       return;
     }
     if (selection.kind == 'subtitle') {
-      _showCanvasRecording(raw['media_ref'], raw['start_ms'], play: true);
+      final cue = _selectedCue(card, raw);
+      if (cue == null) {
+        _toast(l10n.studySelectionChanged);
+      } else {
+        await _replaySubtitle(card, cue);
+      }
       return;
     }
     final range = raw['utf16_range'] as List;

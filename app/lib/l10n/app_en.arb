@@ -1,4 +1,12 @@
 {
+  "studyPasteLink": "Paste a link to import",
+  "studyNoLinkSource": "Enable a source that supports link import in Plugins.",
+  "studyLinkInput": "Video URL or ID",
+  "studyLinkCloud": "Allow configured cloud transcription when captions are unavailable",
+  "studyLinkVideo": "Cache full video on this device",
+  "studyReplayCue": "Replay segment",
+  "studyLoopCue": "Loop segment",
+  "studyLinkSubmit": "Get captions",
   "studyInkMissing": "No usable ink in this card. Try a smaller region.",
   "studyAskModel": "Send this content to the selected model?",
   "studyAskContinue": "Review request",

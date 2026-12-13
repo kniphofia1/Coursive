@@ -59,6 +59,20 @@ A source may advertise `capabilities` in its manifest. The provider must also an
 - `url_import` enables `url.match({url})` returning `matched` and `url.resolve({url})` returning a stable `media_ref`, title and optional audio and video descriptors. Only the daemon handles expiring media URLs.
 - `subtitles` enables `subtitles.list({media_ref})` returning tracks with ID, language and revision, and `subtitles.fetch({media_ref,track_id})` returning timed text cues. Cache per provider, media, track and revision. Prefer captions, then audio transcription. Full video caching requires explicit choice.
 
+### Import and replay
+
+Select an enabled source from `GET /api/sources/links`. Send `{provider,url,allow_cloud:false,cache_video:false}` to POST on the same path. The host calls only that provider and checks the manifest and initialize response. The returned title and `transcript` become a text card with generation `transcript`. Plain text stays available to search and older readers. Only the provider ID, stable media reference, ordered cues and optional video SHA-256 persist in the timeline. Native lecture excerpts can also carry a timeline on their existing note cards, with an empty provider ID.
+
+The RPC envelopes for a matched URL are as follows.
+
+| Method | Result |
+|---|---|
+| `url.resolve` | `{media_ref,title,audio?,video?}`. Each address uses the protocol 1 fields `url`, optional `headers` and Unix-second `expires_at`. On playback accept `{media_ref}` in place of `{url}` and return the same ID. Video is a playable stream with sound. |
+| `subtitles.list` | `{tracks:[{id,language,revision}]}`. An empty list permits pure audio fallback. A provider error stops the request. |
+| `subtitles.fetch` | `{revision?,cues:[{start_ms,end_ms,text}]}`. A different revision invalidates the result. |
+
+Use an English track if available. Re-list before using the ten-minute, one-entry provider cache. A missing revision disables reuse. The daemon refuses stale permissions, invalid timelines, redirects, and streams outside the declared HTTPS hosts. Declare a CDN suffix as `*.media.example`. URLs and request headers stay out of the card and plugin actions. Audio-only fallback uses temporary storage up to 256 MiB and the existing FFmpeg and ASR pipeline. Without explicit cloud consent all chunks must stay local. Only an affirmative video choice permits a full cache file, up to 2 GiB. Verify its SHA-256 before publishing and on reopening. For uncached replay, the authenticated range relay resolves a fresh address by ID. Playback stops on the first player position at or beyond the exclusive end unless the user requests looping.
+
 ## Plan
 
 Validate the additive manifest and context across all hosts first. Bind the consumers independently using the existing resolver, action bridge and source supervisor. Keep existing files readable throughout.
@@ -74,3 +88,5 @@ Run the shared manifest and selection cases in Go, Node and Flutter, including a
 [Manifest cases](../../daemon/internal/pluginfabric/testdata/cases.json) and [selection cases](../../daemon/internal/pluginfabric/testdata/selection/cases.json) exercise the wire boundaries. Runtime outlets, providers and RPC handlers require separate integration evidence.
 
 [Facet and merge tests](../../app/test/study_learning_test.dart), [speech tests](../../daemon/internal/pluginfabric/speech_test.go) and [approval tests](../../agent/src/plugins.test.mjs) cover persistence, idempotence, local replay and one-use model access.
+
+[Source and cache tests](../../daemon/internal/sources/link_test.go), [import route](../../daemon/internal/server/link_import_test.go) and [transcript widget tests](../../app/test/study_link_import_test.dart) cover provider selection, revisions, permission loss, cancellation, cue actions and playback.

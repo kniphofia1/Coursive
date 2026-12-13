@@ -2,6 +2,7 @@ part of 'study_canvas.dart';
 
 extension _StudyMaterialReader on StudyCanvasState {
   Widget _cardBody(StudyDocument d, StudyCard c) => switch (c.type) {
+    _ when c.transcript != null => _transcriptBody(c),
     _ when _textCard == c && _focusedMaterial != c => _textEditor(c),
     'lecture' || 'video' || 'pdfdoc' => _cardMaterial(c),
     _ when _readerHostsAside(c) => const SizedBox.shrink(),
@@ -265,7 +266,10 @@ extension _StudyMaterialReader on StudyCanvasState {
         ],
         title: Text(_cardHeader(card), maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
-      body: card.type == 'pdfdoc' || card.type == 'pdf' ? _paperReader(d, card, body) : body,
+      body: card.type == 'pdfdoc' || card.type == 'pdf' ? _paperReader(d, card, body)
+          : player != null && player.segments.isNotEmpty
+              ? Column(children: [Expanded(child: body), _liveCaption(card, player)])
+              : body,
     );
   }
 

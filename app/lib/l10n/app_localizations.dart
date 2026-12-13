@@ -98,6 +98,54 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @studyPasteLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'粘贴链接快速导入'**
+  String get studyPasteLink;
+
+  /// No description provided for @studyNoLinkSource.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先在插件中启用支持链接导入的来源。'**
+  String get studyNoLinkSource;
+
+  /// No description provided for @studyLinkInput.
+  ///
+  /// In zh, this message translates to:
+  /// **'视频链接或编号'**
+  String get studyLinkInput;
+
+  /// No description provided for @studyLinkCloud.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有字幕时允许使用已配置的云端转写'**
+  String get studyLinkCloud;
+
+  /// No description provided for @studyLinkVideo.
+  ///
+  /// In zh, this message translates to:
+  /// **'在本机缓存完整视频'**
+  String get studyLinkVideo;
+
+  /// No description provided for @studyReplayCue.
+  ///
+  /// In zh, this message translates to:
+  /// **'复读片段'**
+  String get studyReplayCue;
+
+  /// No description provided for @studyLoopCue.
+  ///
+  /// In zh, this message translates to:
+  /// **'循环播放片段'**
+  String get studyLoopCue;
+
+  /// No description provided for @studyLinkSubmit.
+  ///
+  /// In zh, this message translates to:
+  /// **'获取字幕'**
+  String get studyLinkSubmit;
+
   /// No description provided for @studyInkMissing.
   ///
   /// In zh, this message translates to:

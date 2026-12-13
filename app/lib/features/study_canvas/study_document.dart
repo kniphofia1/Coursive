@@ -20,6 +20,7 @@ export 'study_plugin_objects.dart';
 part 'study_document_index.dart';
 part 'study_history.dart';
 part 'study_learning.dart';
+part 'study_transcript.dart';
 
 String studyId() =>
     '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_nextId++}';
@@ -73,6 +74,7 @@ class StudyCard {
     this.origin,
     this.originAnchor,
     this.srs,
+    this.transcript,
     List<StudyBlock>? blocks,
     List<StudyAnchor>? sources,
     Map<String, String>? responses,
@@ -107,6 +109,7 @@ class StudyCard {
   final StudyOrigin? origin;
   final PdfOrigin? originAnchor;
   StudySrs? srs;
+  final StudyTranscript? transcript;
   bool collapsed;
   bool positionLocked;
   /// Saved expanded height in canvas units, before quarter-turn rotation.
@@ -200,7 +203,7 @@ class StudyCard {
   Map<String, String> responses;
   bool get lessonNote => type == 'text' && generation == 'lesson-note' && RegExp(r'^lesson-[0-9a-f]{32}$').hasMatch(documentId);
   bool get linkedNote => type == 'text' && generation == 'linked-note' && documentId.isNotEmpty;
-  bool get importControl => const {'import-pending', 'office-original', 'file-original', 'web-link', 'audio-recording'}.contains(generation);
+  bool get importControl => transcript != null || const {'import-pending', 'office-original', 'file-original', 'web-link', 'audio-recording'}.contains(generation);
   bool get assistantMarkdown => format == 'markdown' || lessonNote || pinnedAnswer;
   bool get markdownReader =>
       type == 'text' &&
@@ -272,6 +275,7 @@ class StudyCard {
       origin: StudyOrigin.fromJson(m['origin']),
       originAnchor: PdfOrigin.read(m['origin_anchor']),
       srs: StudySrs.read(m['srs']),
+      transcript: StudyTranscript.read(m['transcript']),
       responses: Map<String, String>.from(m['responses'] as Map? ?? {}),
       blocks: [
         for (final b in m['blocks'] as List? ?? [])
@@ -325,6 +329,7 @@ class StudyCard {
     origin: origin,
     originAnchor: originAnchor,
     srs: srs,
+    transcript: transcript,
     blocks: [for (final block in blocks) block.copy()],
     sources: List.of(sources),
     responses: Map.of(responses),
@@ -368,6 +373,7 @@ class StudyCard {
     if (origin != null) 'origin': origin!.json(),
     if (originAnchor != null) 'origin_anchor': originAnchor!.json(),
     if (srs != null) 'srs': srs!.json(),
+    if (transcript != null) 'transcript': transcript!.json(),
     'responses': responses,
     'blocks': blocks.map((b) => b.json()).toList(),
     'sources': sources.map((a) => a.json()).toList(),

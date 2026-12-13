@@ -83,7 +83,11 @@ func main() {
 			if mode == "oldproto" {
 				proto = "0"
 			}
-			reply(m.ID, map[string]any{"protocol": proto, "capabilities": []string{"slides"},
+			caps := []string{"slides"}
+			if mode == "links" {
+				caps = append(caps, "url_import", "subtitles")
+			}
+			reply(m.ID, map[string]any{"protocol": proto, "capabilities": caps,
 				"sign_in": map[string]any{"fields": []map[string]any{{"key": "user", "title": "账号", "kind": "text"}, {"key": "password", "title": "密码", "kind": "password"}}}})
 		case "auth.status":
 			var v struct {
@@ -109,6 +113,24 @@ func main() {
 		case "auth.signOut":
 			ask("vault.delete", map[string]any{"key": "session"})
 			reply(m.ID, map[string]any{})
+		case "url.match":
+			reply(m.ID, map[string]any{"matched": strings.HasSuffix(fmt.Sprint(p["url"]), "/demo")})
+		case "url.resolve":
+			reply(m.ID, map[string]any{"media_ref": "demo.1", "title": "Example", "audio": map[string]any{"url": "https://media.example/voice"}})
+		case "subtitles.list":
+			revision, _ := os.ReadFile("revision")
+			if string(revision) == "restricted" {
+				fail(m.ID, "auth_required", "无法读取")
+				continue
+			}
+			if string(revision) == "missing" {
+				reply(m.ID, map[string]any{"tracks": []string{}})
+				continue
+			}
+			reply(m.ID, map[string]any{"tracks": []any{map[string]any{"id": "de", "language": "de"}, map[string]any{"id": "en", "language": "en-US", "revision": string(revision)}}})
+		case "subtitles.fetch":
+			cue, _ := os.ReadFile("cue")
+			reply(m.ID, map[string]any{"cues": []any{map[string]any{"start_ms": 258000, "end_ms": 260000, "text": fmt.Sprint(p["track_id"]) + ":" + string(cue)}}})
 		case "courses.list":
 			if mode == "crash-after-init" {
 				os.Exit(3)

@@ -195,3 +195,21 @@ func TestLocalChannelHasNoQuota(t *testing.T) {
 		t.Fatalf("local channel not removed: %d", len(chans))
 	}
 }
+
+func TestLocalImportCannotSelectCloud(t *testing.T) {
+	cloud := &fake{}
+	p := testPool(t, cloud, cloud)
+	if _, _, _, err := p.pickAllowed(2, nil, true); err == nil {
+		t.Fatal("local fallback could upload")
+	}
+	p.SetLocal("Local", "", "demo", &fake{})
+	c, _, _, err := p.pickAllowed(2, nil, true)
+	if err != nil || c == nil || !c.local {
+		t.Fatal(c, err)
+	}
+	busy, wake, _, err := p.pickAllowed(2, nil, true)
+	if err != nil || busy != nil || wake == nil {
+		t.Fatal("busy local selected a cloud slot")
+	}
+	p.release(c)
+}

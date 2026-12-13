@@ -10,6 +10,30 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get studyPasteLink => '粘贴链接快速导入';
+
+  @override
+  String get studyNoLinkSource => '请先在插件中启用支持链接导入的来源。';
+
+  @override
+  String get studyLinkInput => '视频链接或编号';
+
+  @override
+  String get studyLinkCloud => '没有字幕时允许使用已配置的云端转写';
+
+  @override
+  String get studyLinkVideo => '在本机缓存完整视频';
+
+  @override
+  String get studyReplayCue => '复读片段';
+
+  @override
+  String get studyLoopCue => '循环播放片段';
+
+  @override
+  String get studyLinkSubmit => '获取字幕';
+
+  @override
   String get studyInkMissing => '卡片范围内没有可用的笔迹，请缩小书写区域后再试。';
 
   @override

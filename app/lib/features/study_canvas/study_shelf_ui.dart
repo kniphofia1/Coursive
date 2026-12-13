@@ -220,6 +220,12 @@ extension _StudyShelf on StudyCanvasState {
         '${fmtClock(first.startMs)}–${fmtClock(last.endMs)}',
       ),
       blocks: blocks,
+      transcript: StudyTranscript.recording(
+        source?.sourceLectureId.isNotEmpty == true
+            ? source!.sourceLectureId
+            : widget._player?.lectureId,
+        [for (final s in segments) StudyCue(s.startMs, s.endMs, s.text)],
+      ),
       sources: [
         StudyAnchor(
           id: studyId(),

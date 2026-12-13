@@ -148,6 +148,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/plugin-web/sessions/{id}/messages", s.pluginWebMessage)
 	mux.HandleFunc("DELETE /api/plugin-web/sessions/{id}", s.pluginWebClose)
 	s.sourceRoutes(h)
+	h("GET /api/sources/links", s.linkProviders)
+	h("POST /api/sources/links", s.importLink)
+	mux.HandleFunc("GET /api/sources/links/stream", s.linkStream)
 	s.lmsRoutes(h)
 
 	h("GET /api/courses", s.courses)

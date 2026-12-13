@@ -43,6 +43,10 @@ const (
 
 // Provider supervises one source's executable.
 type Provider struct {
+	declaration SourceDecl
+	captions    *captionCache
+	verified    *cachedFile
+	authEpoch   uint64
 	// ID is "<plugin>/<source>".
 	ID      string
 	Plugin  string
@@ -149,6 +153,8 @@ func (p *Provider) Stop() {
 
 func (p *Provider) stop(reset bool) {
 	p.mu.Lock()
+	p.authEpoch++
+	p.captions = nil
 	var child *os.Process
 	if p.run != nil {
 		child = p.run.process
@@ -272,6 +278,8 @@ func (p *Provider) start(ctx context.Context, run *providerRun) (*conn, error) {
 	current = p.run == run
 	if current {
 		p.init, p.state, p.lastErr, run.conn = &in, Ready, "", c
+		p.authEpoch++
+		p.captions = nil
 		if authErr == nil {
 			if a.State == "" {
 				a.State = SignedOut
@@ -334,6 +342,8 @@ func (p *Provider) setAuth(a Auth) {
 		a.State = SignedOut
 	}
 	p.mu.Lock()
+	p.authEpoch++
+	p.captions = nil
 	p.auth = a
 	p.mu.Unlock()
 	p.changed()

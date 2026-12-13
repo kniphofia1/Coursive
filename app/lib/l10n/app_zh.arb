@@ -1,4 +1,12 @@
 {
+  "studyPasteLink": "粘贴链接快速导入",
+  "studyNoLinkSource": "请先在插件中启用支持链接导入的来源。",
+  "studyLinkInput": "视频链接或编号",
+  "studyLinkCloud": "没有字幕时允许使用已配置的云端转写",
+  "studyLinkVideo": "在本机缓存完整视频",
+  "studyReplayCue": "复读片段",
+  "studyLoopCue": "循环播放片段",
+  "studyLinkSubmit": "获取字幕",
   "studyInkMissing": "卡片范围内没有可用的笔迹，请缩小书写区域后再试。",
   "studyAskModel": "允许将以下内容发送给所选模型？",
   "studyAskContinue": "继续审批",
