@@ -34,6 +34,7 @@ import '../../core/clipboard_files.dart';
 import '../../core/format.dart';
 import '../../core/models.dart' hide Source;
 import '../../core/plugins.dart';
+import '../../core/plugin_navigation.dart';
 import '../../core/profile.dart' show UserProfile;
 import '../../core/ui_slots.dart';
 import '../../theme/glass.dart';
@@ -54,7 +55,7 @@ import '../../core/reference_navigation.dart';
 import '../library/markdown_focus_reader.dart' show MarkdownFocusReader;
 import '../plugins/canvas_fallback.dart';
 import '../plugins/plugin_actions.dart' show PluginViewPatch;
-import '../plugins/plugin_contributions.dart' show PluginViewPatchScope;
+import '../plugins/plugin_contributions.dart' show PluginViewPatchScope, PluginRenderFallback;
 import '../player/pdf_dock.dart';
 import '../settings/models_page.dart' show AssistantModelButton, showModelPicker;
 import '../assistant/assistant_aurora.dart'
@@ -958,7 +959,7 @@ class StudyCanvasState extends State<StudyCanvas>
 
   @override
   Widget build(BuildContext context) {
-    final workspace = _buildWorkspace(context);
+    final workspace = PluginViewPatchScope(onPatch: _pluginPatch, child: _buildWorkspace(context));
     if (!widget.standalone) return workspace;
     return Focus(
       autofocus: true,

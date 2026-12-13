@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 	"io/fs"
 	"log"
 	"os"
@@ -36,12 +37,13 @@ type Templates struct {
 var DefaultTemplates = Templates{Course: "{title}", Lecture: "{date} {title}"}
 
 type Library struct {
-	Media media.MediaProvider
-	PDF   PDFProvider
-	Root  string
-	Store *store.Store
-	mu    sync.Mutex
-	tpl   Templates
+	PublishInk func(string, []pluginfabric.InkSummary)
+	Media      media.MediaProvider
+	PDF        PDFProvider
+	Root       string
+	Store      *store.Store
+	mu         sync.Mutex
+	tpl        Templates
 
 	// mirrorMu serializes mirrored writes, recovery and Reindex (mirror.go).
 	mirrorMu             sync.Mutex

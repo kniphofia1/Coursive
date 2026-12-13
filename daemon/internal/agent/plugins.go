@@ -100,6 +100,10 @@ type hostPlugin struct {
 		ID string `json:"id"`
 	} `json:"needs_permissions"`
 	Contributes struct {
+		Slots []struct {
+			ID     string `json:"id"`
+			Target string `json:"target"`
+		} `json:"slots"`
 		Actions []struct {
 			ID         string               `json:"id"`
 			Title      string               `json:"title"`
@@ -145,6 +149,10 @@ func (p *Plugins) Plugin(ctx context.Context, id string) (pluginbridge.Plugin, b
 			}
 		}
 		if h.Schema == 3 {
+			out.Slots = map[string]string{}
+			for _, slot := range h.Contributes.Slots {
+				out.Slots[slot.ID] = slot.Target
+			}
 			for _, a := range h.Contributes.Actions {
 				out.Actions = append(out.Actions, pluginbridge.Action{ID: a.ID, Title: a.Title,
 					Permission: a.Permission, Write: a.Write, Params: a.Params})

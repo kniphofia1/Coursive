@@ -94,6 +94,9 @@ func (b *Bridge) run(ctx context.Context, req Request) Response {
 	if err != nil {
 		return fail(resp, err)
 	}
+	if err := validateSlot(plugin, req); err != nil {
+		return fail(resp, err)
+	}
 	if err := req.validateArgs(action); err != nil {
 		return fail(resp, err)
 	}
@@ -129,6 +132,9 @@ func (b *Bridge) run(ctx context.Context, req Request) Response {
 	}
 	if xerr != nil {
 		return fail(resp, execErr(xerr))
+	}
+	if err := validateCanvasPatch(plugin, req, result); err != nil {
+		return fail(resp, err)
 	}
 	if err := b.checkResult(req, &result); err != nil {
 		return fail(resp, err)

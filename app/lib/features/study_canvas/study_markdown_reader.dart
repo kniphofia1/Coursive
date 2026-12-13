@@ -766,7 +766,7 @@ class _SelectableMarkdownPassageState
     return TapRegion(
       onTapOutside: (_) => _desktopMenu.remove(),
       child: _passageSelectionToolbar(
-        selection, anchors, [
+        context, selection, anchors, [
           if (p != null)
             ContextMenuButtonItem(
               label: note == null

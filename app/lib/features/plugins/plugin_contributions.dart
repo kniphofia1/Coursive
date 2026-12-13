@@ -43,6 +43,19 @@ class PluginViewPatchScope extends InheritedWidget {
       onPatch != oldWidget.onPatch;
 }
 
+/// Keeps a broken renderer from hiding the stored object.
+class PluginRenderFallback extends InheritedWidget {
+  const PluginRenderFallback({
+    super.key,
+    required this.fallback,
+    required super.child,
+  });
+  final Widget fallback;
+  @override
+  bool updateShouldNotify(PluginRenderFallback oldWidget) =>
+      fallback != oldWidget.fallback;
+}
+
 /// Feeds the pages and slots of active plugins from [store] into the host
 /// registries on every change of the plugin list, so disabling or removing a
 /// plugin revokes them. A plugin whose route or keyed slot collides with one
@@ -74,10 +87,11 @@ class PluginContributionBinder {
       final id = '${plugin['id']}';
       final ownPages = [
         for (final e in _entries(plugin, 'pages'))
-          if (e.raw['document'] is Map) PluginPageContribution.fromEntry(e),
+          if (e.raw['document'] is Map || e.renderer == 'web-ui')
+            PluginPageContribution.fromEntry(e),
       ];
       final ownSlots = [
-        for (final e in _entries(plugin, 'slots')) ?slotContribution(e),
+        for (final e in _entries(plugin, 'slots')) ?grantedSlotContribution(e),
       ];
       final ownRoutes = {for (final p in ownPages) p.routeId};
       final ownKeys = {
@@ -113,12 +127,37 @@ class PluginContributionBinder {
   }
 }
 
+/// The live binder additionally requires the host's granted permissions.
+/// Raw manifest validation alone cannot establish runtime consent.
+UiSlotContribution? grantedSlotContribution(PluginEntry e) {
+  if (const {
+    'canvas.card.renderer',
+    'canvas.card.actions',
+    'selection.actions',
+  }.contains(e.target)) {
+    final grants = jsonList(e.plugin['permissions'])
+        .whereType<Map>()
+        .map((p) => p['id']);
+    if (!grants.contains('library.read') ||
+        jsonList(e.plugin['needs_permissions']).isNotEmpty) {
+      return null;
+    }
+  }
+  return slotContribution(e);
+}
+
 /// A slot entry the host can render: a declarative document on a catalog
 /// target, in the target's mode. Anything else is left out.
 UiSlotContribution? slotContribution(PluginEntry e) {
   final mode = uiSlotCatalog[e.target];
   final document = e.raw['document'];
   if (mode == null || mode.name != e.mode || document is! Map) return null;
+  final renderer = e.target == 'canvas.card.renderer';
+  if (renderer &&
+      e.raw['key'] != null &&
+      e.slotKey != '${e.pluginId}/${e.id}') {
+    return null;
+  }
   return UiSlotContribution(
     target: e.target,
     id: e.id,
@@ -126,7 +165,11 @@ UiSlotContribution? slotContribution(PluginEntry e) {
     mode: mode,
     order: e.order,
     priority: e.priority,
-    key: e.raw['key'] == null ? null : e.slotKey,
+    key: renderer
+        ? '${e.pluginId}/${e.id}'
+        : e.raw['key'] == null
+        ? null
+        : e.slotKey,
     builder: (context, slotContext) => PluginDeclarativeView(
       key: ValueKey('${e.pluginId}/${e.id}'),
       pluginId: e.pluginId,
@@ -313,6 +356,9 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
   Widget build(BuildContext context) => DeclarativeRenderer(
     document: widget.document,
     state: {..._state, 'context': widget.hostContext},
+    fallback: context
+        .dependOnInheritedWidgetOfExactType<PluginRenderFallback>()
+        ?.fallback,
     onAction: _act,
   );
 }

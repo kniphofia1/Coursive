@@ -616,6 +616,15 @@ func (l *Library) saveStudyDecision(ctx context.Context, r *os.Root, dir, id str
 		return d, e
 	}
 	d.BaseHash = v.Token
+	if l.PublishInk != nil {
+		scope := "lec:" + id
+		if id == "" {
+			scope = "nb:" + path.Base(dir)
+		}
+		if delta := inkChanges(old, d); len(delta) > 0 {
+			l.PublishInk(studyHash(scope), delta)
+		}
+	}
 	return d, nil
 }
 

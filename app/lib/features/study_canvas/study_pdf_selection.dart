@@ -3,16 +3,50 @@ part of 'study_canvas.dart';
 enum _PaperAction { annotate, ask, link }
 
 Widget _passageSelectionToolbar(
+  BuildContext source,
   SelectionContext? selection,
   TextSelectionToolbarAnchors anchors,
   List<ContextMenuButtonItem> actions,
-) => AdaptiveTextSelectionToolbar.buttonItems(
-  key: selection == null
-      ? null
-      : ValueKey('selection-actions/${selection.cardId}'),
-  anchors: anchors,
-  buttonItems: actions,
-);
+) {
+  final scope = PluginViewPatchScope.maybeOf(source);
+  final registry = source.read<UiSlotRegistry?>();
+  Widget builtins() => AdaptiveTextSelectionToolbar.buttonItems(
+    key: selection == null
+        ? null
+        : ValueKey('selection-actions/${selection.cardId}'),
+    anchors: anchors,
+    buttonItems: actions,
+  );
+  if (selection == null || registry == null || scope == null) return builtins();
+  return ListenableBuilder(
+    listenable: registry,
+    builder: (context, _) {
+      final slots = registry.contributions('selection.actions');
+      if (slots.isEmpty) return builtins();
+      return PluginViewPatchScope(
+        onPatch: scope.onPatch,
+        child: AdaptiveTextSelectionToolbar(
+          key: ValueKey('selection-actions/${selection.cardId}'),
+          anchors: anchors,
+          children: [
+            ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(
+              context,
+              actions,
+            ),
+            for (final slot in slots)
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 240,
+                  maxHeight: 180,
+                ),
+                child: _CanvasSlot(slot, {'selection': selection.toJson()}),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
 
 extension _PaperSelection on StudyCanvasState {
   Widget _pdfTextLayer(
@@ -24,7 +58,7 @@ extension _PaperSelection on StudyCanvasState {
     final source = root ?? card;
     return ValueListenableBuilder<bool>(
       valueListenable: _pinching,
-      builder: (_, pinching, _) {
+      builder: (context, pinching, _) {
         if (pinching || _tool != StudyTool.select || _snapshotting) {
           return const SizedBox.shrink();
         }
@@ -64,6 +98,7 @@ extension _PaperSelection on StudyCanvasState {
                   },
                 );
             return _passageSelectionToolbar(
+              context,
               selection,
               TextSelectionToolbarAnchors(primaryAnchor: at),
               [

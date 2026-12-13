@@ -3,10 +3,8 @@ part of 'study_canvas.dart';
 /// The slot target plugin canvas tools render in (`uiSlotCatalog`).
 const _canvasTools = 'canvas.toolbar.tools';
 
-// Plugin objects on the study canvas (docs/specs/0032-ui-extension-protocol.md,
-// Canvas plugin objects). They are drawn between the cards and the ink and
-// never hit-tested, so a plugin cannot take a stroke or a selection; a tool
-// changes them only through a checked batch that is one undo entry.
+// Plugin controls are live only under the selection tool. A drag has a
+// transient preview and commits once on release.
 extension _StudyPlugins on StudyCanvasState {
   /// The enabled plugin ids, or none outside the app shell.
   Set<String> _activePlugins() {
@@ -41,6 +39,25 @@ extension _StudyPlugins on StudyCanvasState {
     }
   }
 
+  Iterable<Widget> _cardSlotItems(StudyCard card) sync* {
+    final registry = context.read<UiSlotRegistry?>();
+    if (registry == null) return;
+    for (final c in registry.contributions('canvas.card.actions')) {
+      yield PluginViewPatchScope(
+        onPatch: _pluginPatch,
+        child: SizedBox(
+          width: 240,
+          child: _CanvasSlot(c, {
+            'card_id': card.id,
+            'type': card.type,
+            'title': _cardHeader(card),
+            'canvas_revision': document!.pluginRevision,
+          }),
+        ),
+      );
+    }
+  }
+
   Widget _pluginObject(StudyPluginObject o, Rect stage, bool active) =>
       Positioned(
         key: ValueKey('study-plugin/${o.id}'),
@@ -48,76 +65,169 @@ extension _StudyPlugins on StudyCanvasState {
         top: o.rect.top - stage.top,
         width: o.rect.width,
         height: o.rect.height,
-        child: RepaintBoundary(
-          child: RotatedBox(
-            quarterTurns: o.quarterTurns,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                IgnorePointer(
-                  child: ClipRect(
-                    child: _pluginBody(o, active),
-                  ),
-                ),
-                Positioned(
-                  top: 0, right: 40,
-                  child: IconButton(
-                    tooltip: l10n.studyOpenMaterial,
-                    icon: const Icon(Icons.open_in_full_rounded, size: 16),
-                    onPressed: () => _openPluginReader(o.id),
-                  ),
-                ),
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: PopupMenuButton<String>(
-                    tooltip: l10n.commonMore,
-                    icon: const Icon(Icons.more_horiz, size: 16),
-                    onSelected: (value) async {
-                      final d = document!;
-                      if (value == 'delete') {
-                        d.removePluginObject(o.id);
-                        return;
-                      }
-                      final title = await _askCardTitle(o.title);
-                      if (mounted && document == d && title != null) {
-                        d.renamePluginObject(o, title);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'rename',
-                        child: Text(l10n.commonRename),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _pinching,
+          builder: (context, pinching, child) {
+            final enabled =
+                !pinching &&
+                _tool == StudyTool.select &&
+                !_snapshotting &&
+                o.mode != 'fixed';
+            return IgnorePointer(
+              ignoring: !enabled,
+              child: _PluginGesture(
+                object: o,
+                enabled: enabled,
+                document: document!,
+                open: () => _openPluginReader(o.id),
+                child: child!,
+              ),
+            );
+          },
+          child: RepaintBoundary(
+            child: RotatedBox(
+              quarterTurns: o.quarterTurns,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ClipRect(child: _pluginBody(o, active)),
+                  if (o.mode != 'fixed') ...[
+                    Positioned(
+                      top: 0,
+                      right: 40,
+                      child: IconButton(
+                        tooltip: l10n.studyOpenMaterial,
+                        icon: const Icon(Icons.open_in_full_rounded, size: 16),
+                        onPressed: () => _openPluginReader(o.id),
                       ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(l10n.studyCardDelete),
+                    ),
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: PopupMenuButton<String>(
+                        tooltip: l10n.commonMore,
+                        icon: const Icon(Icons.more_horiz, size: 16),
+                        onSelected: (value) async {
+                          final d = document!;
+                          if (value == 'delete') {
+                            d.removePluginObject(o.id);
+                            return;
+                          }
+                          final title = await _askCardTitle(o.title);
+                          if (mounted && document == d && title != null) {
+                            d.renamePluginObject(o, title);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (o.mode == 'edit')
+                            PopupMenuItem(
+                              value: 'rename',
+                              child: Text(l10n.commonRename),
+                            ),
+                          PopupMenuItem(
+                            value: 'delete',
+                            child: Text(l10n.studyCardDelete),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
       );
 
-  Widget _pluginBody(StudyPluginObject object, bool active) => active
-      ? _StudyPluginCard(object: object, plugin: _pluginTitle(object.pluginId))
-      : SingleChildScrollView(child: CanvasFallback(model: object.fallback));
+  Widget _pluginBody(StudyPluginObject object, bool active) {
+    final fallback = SingleChildScrollView(
+      child: CanvasFallback(model: object.fallback),
+    );
+    if (!active) return fallback;
+    final key = '${object.pluginId}/${object.rendererId}';
+    final registry = context.read<UiSlotRegistry?>();
+    final matches =
+        registry
+            ?.contributions('canvas.card.renderer')
+            .where((c) => c.slotKey == key && c.pluginId == object.pluginId)
+            .toList() ??
+        [];
+    if (matches.isEmpty &&
+        !(object.json()['content']['data'] as Map? ?? {}).containsKey(
+          'renderer',
+        )) {
+      return _StudyPluginCard(
+        object: object,
+        plugin: _pluginTitle(object.pluginId),
+      );
+    }
+    if (matches.length != 1) return fallback;
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: PluginRenderFallback(
+        fallback: fallback,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(12, 40, 12, 12),
+          child: PluginViewPatchScope(
+            onPatch: (id, patch) async {
+              if (id != object.pluginId ||
+                  document?.pluginById(object.id) != object) {
+                return;
+              }
+              if (patch.patch['canvas'] != null && object.mode != 'edit') {
+                return;
+              }
+              await _pluginPatch(id, patch);
+            },
+            child: _CanvasSlot(matches.single, {
+              'object': object.json(),
+              'canvas_revision': document!.pluginRevision,
+            }, fallback: fallback),
+          ),
+        ),
+      ),
+    );
+  }
 
   void _openPluginReader(String id) {
     final d = document!;
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (route) => ListenableBuilder(listenable: d, builder: (_, _) {
-        final object = d.pluginObjects.where((o) => o.id == id).firstOrNull;
-        return Scaffold(
-          appBar: AppBar(title: Text(object?.title ?? l10n.studyEvidenceMissing)),
-          body: object == null ? Center(child: Text(l10n.studyEvidenceMissing))
-              : _pluginBody(object, _enabledPlugins.contains(object.pluginId)),
-        );
-      }),
-    ));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (route) => PluginViewPatchScope(
+          onPatch: _pluginPatch,
+          child: ListenableBuilder(
+            listenable: d,
+            builder: (route, _) {
+              final object = d.pluginById(id);
+              final active =
+                  route.watch<PluginStore?>()?.active.any(
+                    (p) => p['id'] == object?.pluginId,
+                  ) ??
+                  false;
+              if (object != null && active) {
+                final page = route.watch<PluginNavigationRegistry?>()?.byRoute(
+                  'plugin:${object.pluginId}:${object.rendererId}',
+                );
+                if (page != null &&
+                    page.pluginId == object.pluginId &&
+                    page.renderer == 'web-ui' &&
+                    route.read<PluginPageBuilderRegistry?>() != null) {
+                  return PluginPageOutlet(page: page);
+                }
+              }
+              return Scaffold(
+                appBar: AppBar(
+                  title: Text(object?.title ?? l10n.studyEvidenceMissing),
+                ),
+                body: object == null
+                    ? Center(child: Text(l10n.studyEvidenceMissing))
+                    : _pluginBody(object, active),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   /// What a canvas tool may read as `context.*`: this lecture, the revision a
@@ -223,10 +333,13 @@ extension _StudyPlugins on StudyCanvasState {
   /// whole when the canvas changed in between.
   Future<void> _pluginPatch(String pluginId, PluginViewPatch patch) async {
     final d = document, raw = patch.patch['canvas'];
-    if (d == null || raw == null) return;
+    if (d == null || raw == null || !_enabledPlugins.contains(pluginId)) return;
     try {
       final batch = d.checkPluginBatch(pluginId, raw);
       if (batch.needsApproval && !await _approvePluginBatch(batch)) return;
+      if (!mounted || d != document || !_enabledPlugins.contains(pluginId)) {
+        return;
+      }
       d.commitPluginBatch(batch);
     } on FormatException catch (e) {
       _toast(l10n.studyPluginBatchFailed(e.message));
@@ -250,6 +363,10 @@ extension _StudyPlugins on StudyCanvasState {
                 Text(l10n.studyPluginBatchUpdate(o.title)),
               for (final o in batch.deleted)
                 Text(l10n.studyPluginBatchDelete(o.title)),
+              for (final edge in batch.edges)
+                Text('+ ${edge.from} → ${edge.to}  ${edge.label}'),
+              for (final edge in batch.removedEdges)
+                Text('− ${edge.from} → ${edge.to}  ${edge.label}'),
               const SizedBox(height: Space.sm),
               Text(l10n.studyPluginBatchUndo),
             ],
@@ -347,6 +464,98 @@ class _StudyPluginCard extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _CanvasSlot extends StatelessWidget {
+  const _CanvasSlot(
+    this.slot,
+    this.data, {
+    this.fallback = const SizedBox.shrink(),
+  });
+  final UiSlotContribution slot;
+  final Map<String, dynamic> data;
+  final Widget fallback;
+  @override
+  Widget build(BuildContext context) {
+    final registered = context.watch<UiSlotRegistry?>()?.contributions(
+      slot.target,
+    );
+    if (registered == null || !registered.contains(slot)) return fallback;
+    try {
+      return KeyedSubtree(
+        key: ValueKey(slot.registrationKey),
+        child: slot.builder(context, Map.unmodifiable(data)),
+      );
+    } catch (_) {
+      return fallback;
+    }
+  }
+}
+
+class _PluginGesture extends StatefulWidget {
+  const _PluginGesture({
+    required this.object,
+    required this.document,
+    required this.enabled,
+    required this.open,
+    required this.child,
+  });
+  final StudyPluginObject object;
+  final StudyDocument document;
+  final bool enabled;
+  final VoidCallback open;
+  final Widget child;
+  @override
+  State<_PluginGesture> createState() => _PluginGestureState();
+}
+
+class _PluginGestureState extends State<_PluginGesture> {
+  Offset delta = Offset.zero;
+  bool moving = false;
+  @override
+  void didUpdateWidget(_PluginGesture oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled ||
+        widget.object != oldWidget.object ||
+        widget.document != oldWidget.document) {
+      moving = false;
+      delta = Offset.zero;
+    }
+  }
+
+  void reset() => setState(() {
+    moving = false;
+    delta = Offset.zero;
+  });
+  @override
+  Widget build(BuildContext context) {
+    final canMove = widget.enabled && widget.object.movable;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      supportedDevices: const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+      },
+      onTap: widget.enabled ? widget.open : null,
+      onPanStart: canMove ? (_) => moving = true : null,
+      onPanUpdate: canMove
+          ? (e) {
+              if (moving) setState(() => delta += e.delta);
+            }
+          : null,
+      onPanCancel: reset,
+      onPanEnd: canMove
+          ? (_) {
+              if (moving) {
+                widget.document.movePluginObject(widget.object, delta);
+              }
+              reset();
+            }
+          : null,
+      child: Transform.translate(offset: delta, child: widget.child),
     );
   }
 }

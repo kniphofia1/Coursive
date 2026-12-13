@@ -1046,7 +1046,10 @@ class StudyDocument extends ChangeNotifier {
       raw,
       {for (final o in pluginObjects) o.id: o},
       pluginRevision,
-      taken: (id) => cards.any((c) => c.id == id),
+      taken: (id) => cardById(id) != null || strokeById(id) != null || connectionById(id) != null,
+      card: (id) => cardById(id) != null,
+      links: connections,
+      edit: edit,
     );
     if (cards.length +
             pluginObjects.length +
@@ -1060,7 +1063,7 @@ class StudyDocument extends ChangeNotifier {
   /// Commits a checked batch as one undo entry. A batch checked before
   /// another change to the plugin objects is refused whole.
   void commitPluginBatch(StudyPluginBatch batch) {
-    if (batch.revision != pluginRevision)
+    if (batch.revision != pluginRevision || batch.edit != edit)
       throw const FormatException('画布已改变，请重新读取后再试');
     final updated = {for (final o in batch.updated) o.id: o};
     final deleted = {for (final o in batch.deleted) o.id};
@@ -1070,11 +1073,25 @@ class StudyDocument extends ChangeNotifier {
         if (!deleted.contains(o.id)) updated[o.id] ?? o,
       ...batch.created,
     ];
+    final removed = batch.removedEdges.map((e) => e.id).toSet();
     connections.removeWhere(
-      (c) => deleted.contains(c.from) || deleted.contains(c.to),
+      (c) => deleted.contains(c.from) || deleted.contains(c.to) || removed.contains(c.id),
     );
+    connections.addAll(batch.edges);
     pluginRevision++;
     changed();
+  }
+
+  void movePluginObject(StudyPluginObject object, Offset delta) {
+    if (!object.movable || delta == Offset.zero || pluginById(object.id) != object) return;
+    final value = object.json();
+    value['geometry']['x'] = object.rect.left + delta.dx;
+    value['geometry']['y'] = object.rect.top + delta.dy;
+    value['revision'] = object.revision + 1;
+    commitPluginBatch(checkPluginBatch(object.pluginId, {
+      'objects': [value],
+      'revision': pluginRevision,
+    }));
   }
 
   void renamePluginObject(StudyPluginObject object, String title) {

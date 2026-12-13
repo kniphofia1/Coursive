@@ -635,3 +635,29 @@ test("an installed offline OCR provider receives one page and loses access when 
  await host.update("ocr",{enabled:false});
  await assert.rejects(host.parsePage("ocr",page),/未启用/);
 });
+
+test("card ink observers see only counts, lose access on revocation and stop on unload", async t => {
+ const {host,root,write} = await fixture(t);
+ await host.setAllowThirdParty(true);
+ const src = join(root,"observer");
+ await write(src,{
+  "package.json":{name:"p-observer",version:"1.0.0",coursive:{
+   id:"observer",title:"Ink",summary:"笔迹摘要",api:"^3.0.0",runtime:[{kind:"pi",entry:"index.mjs"}],
+   permissions:["library.read"],contributes:{actions:[{id:"on_card_ink",title:"活动",permission:"library.read"}]},
+  }},
+  "index.mjs":`export function activate(c) {
+   c.action("on_card_ink", async event => {globalThis.__lastInkEvent = event});
+  }`,
+ });
+ t.after(()=>delete globalThis.__lastInkEvent);
+ await install(host, `path:${src}`);
+ const event={schema:"canvas.card.ink@1",scope:"a".repeat(64),timeout_ms:200,traceId:"test",cards:[{card_id:"w1",added:2,erased:1,last_active_ms:10,points:[[0,0]]}]};
+ assert.equal((await host.emitCardInk(event)).observers,1);
+ assert.deepEqual(globalThis.__lastInkEvent.cards,[{card_id:"w1",added:2,erased:1,last_active_ms:10}]);
+ const granted=host.state.plugins.observer.granted;
+ host.state.plugins.observer.granted=[];
+ assert.equal((await host.emitCardInk(event)).observers,0);
+ host.state.plugins.observer.granted=granted;
+ await host.update("observer",{enabled:false});
+ assert.equal((await host.emitCardInk(event)).observers,0);
+});

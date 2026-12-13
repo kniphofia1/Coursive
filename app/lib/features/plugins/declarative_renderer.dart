@@ -12,12 +12,14 @@ class DeclarativeRenderer extends StatefulWidget {
     required this.document,
     this.state = const {},
     this.onAction,
+    this.fallback,
     this.maxDepth = 24,
     this.maxNodes = 2000,
     this.maxText = 20000,
   });
 
   final Map<String, dynamic> document;
+  final Widget? fallback;
   final Map<String, dynamic> state;
   final void Function(String action, Map<String, dynamic> args)? onAction;
   final int maxDepth, maxNodes, maxText;
@@ -62,7 +64,10 @@ class _DeclarativeRendererState extends State<DeclarativeRenderer> {
       );
       return renderer.build(context, body.cast<String, dynamic>(), 0);
     } on DeclarativeError catch (e) {
-      return DeclarativeErrorView(message: e.message);
+      return widget.fallback ?? DeclarativeErrorView(message: e.message);
+    } catch (_) {
+      return widget.fallback ??
+          const DeclarativeErrorView(message: 'invalid document');
     }
   }
 

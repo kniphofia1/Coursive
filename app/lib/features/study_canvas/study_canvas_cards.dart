@@ -382,6 +382,7 @@ extension _CanvasCards on StudyCanvasState {
     ];
     Widget moreButton() => MenuAnchor(
       menuChildren: [
+        ..._cardSlotItems(c),
         if (aside)
           Builder(
             builder: (context) {

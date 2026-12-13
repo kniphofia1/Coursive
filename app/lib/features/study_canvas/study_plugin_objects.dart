@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import '../plugins/canvas_fallback.dart';
+import 'study_content.dart';
 
 /// The object shape this build reads and writes
 /// (`pluginfabric.CanvasSchemaVersion`).
@@ -257,6 +258,10 @@ class StudyPluginObject {
 
   String get id => _raw['id'] as String;
   String get type => _raw['type'] as String;
+  String get mode => _raw['interactionPolicy']['mode'] as String;
+  bool get movable => mode == 'move' || mode == 'edit';
+  String get rendererId =>
+      '${(_content['data'] as Map?)?['renderer'] ?? type.split('.').last}';
   int get revision => _raw['revision'] as int;
   Map get _content => _raw['content'] as Map;
   String get title => (_content['title'] as String).trim();
@@ -348,15 +353,24 @@ class StudyPluginBatch {
     required this.created,
     required this.updated,
     required this.deleted,
+    required this.edit,
+    required this.edges,
+    required this.removedEdges,
   });
 
+  final int edit;
+  final List<StudyConnection> edges, removedEdges;
   final String pluginId, label;
   final int revision;
   final List<StudyPluginObject> created, updated, deleted;
 
   /// Overwriting or deleting what is already on the canvas needs the user's
   /// approval after a preview; a create is undoable and commits directly.
-  bool get needsApproval => updated.isNotEmpty || deleted.isNotEmpty;
+  bool get needsApproval =>
+      updated.isNotEmpty ||
+      deleted.isNotEmpty ||
+      edges.isNotEmpty ||
+      removedEdges.isNotEmpty;
 
   /// Reads [raw] for [pluginId] against the current [objects] and [revision].
   /// Any problem throws [FormatException] and nothing is staged.
@@ -366,6 +380,9 @@ class StudyPluginBatch {
     Map<String, StudyPluginObject> objects,
     int revision, {
     required bool Function(String id) taken,
+    required bool Function(String id) card,
+    required Iterable<StudyConnection> links,
+    required int edit,
   }) {
     if (raw is! Map) throw const FormatException('画布批次应为对象');
     final writes = raw['objects'] ?? const [],
@@ -373,7 +390,14 @@ class StudyPluginBatch {
     if (writes is! List || deletes is! List) {
       throw const FormatException('画布批次的 objects 和 delete 应为列表');
     }
-    if (writes.isEmpty && deletes.isEmpty) {
+    final add = raw['edges'] ?? const [],
+        remove = raw['remove_edges'] ?? const [];
+    if (add is! List ||
+        remove is! List ||
+        add.length + remove.length > canvasMaxBatch) {
+      throw const FormatException('画布连线批次无效');
+    }
+    if (writes.isEmpty && deletes.isEmpty && add.isEmpty && remove.isEmpty) {
       throw const FormatException('批次没有任何对象改动');
     }
     if (writes.length > canvasMaxBatch || deletes.length > canvasMaxBatch) {
@@ -421,14 +445,73 @@ class StudyPluginBatch {
       }
       deleted.add(old);
     }
+    final owners = {
+      for (final o in [...objects.values, ...created]) o.id: o.pluginId,
+    };
+    final gone = deleted.map((o) => o.id).toSet();
+    bool endpoint(String id) =>
+        !gone.contains(id) && (owners.containsKey(id) || card(id));
+    bool owns(StudyConnection e) =>
+        owners[e.from] == pluginId || owners[e.to] == pluginId;
+    final drop = <StudyConnection>[], insert = <StudyConnection>[];
+    final existing = {for (final e in links) e.id: e};
+    final removed = <String>{};
+    for (final id in remove) {
+      final edge = existing[id];
+      if (id is! String || edge == null || !owns(edge) || !removed.add(id)) {
+        throw const FormatException('只能移除关联自己对象的现有连线');
+      }
+      drop.add(edge);
+    }
+    final pairs = {
+      for (final e in links)
+        if (!removed.contains(e.id) &&
+            !gone.contains(e.from) &&
+            !gone.contains(e.to))
+          (e.from, e.to),
+    };
+    for (final item in add) {
+      if (item is! Map ||
+          item['id'] is! String ||
+          item['from'] is! String ||
+          item['to'] is! String ||
+          (item['label'] != null && item['label'] is! String)) {
+        throw const FormatException('连线格式无效');
+      }
+      final e = StudyConnection(
+        item['id'],
+        item['from'],
+        item['to'],
+        item['label'] ?? '',
+      );
+      if (!_idRE.hasMatch(e.id) ||
+          taken(e.id) ||
+          owners.containsKey(e.id) ||
+          !seen.add(e.id) ||
+          utf8.encode(e.label).length > 960 ||
+          e.from == e.to ||
+          !endpoint(e.from) ||
+          !endpoint(e.to) ||
+          !owns(e) ||
+          !pairs.add((e.from, e.to))) {
+        throw const FormatException('连线重复、未授权或端点不存在');
+      }
+      insert.add(e);
+    }
+    if (existing.length - removed.length + insert.length > 4000) {
+      throw const FormatException('画布连线超过限制');
+    }
     final label = raw['label'];
     return StudyPluginBatch._(
       pluginId: pluginId,
       revision: revision,
       label: label is String ? label : '',
-      created: created,
-      updated: updated,
-      deleted: deleted,
+      created: List.unmodifiable(created),
+      updated: List.unmodifiable(updated),
+      deleted: List.unmodifiable(deleted),
+      edit: edit,
+      edges: List.unmodifiable(insert),
+      removedEdges: List.unmodifiable(drop),
     );
   }
 }

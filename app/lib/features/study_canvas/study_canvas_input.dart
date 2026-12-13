@@ -195,6 +195,11 @@ extension _CanvasInput on StudyCanvasState {
       return;
     }
     if (!_routeContact(e)) return;
+    if (_tool == StudyTool.select && !isPen(e) && e.buttons == kPrimaryButton &&
+        d.pluginsIn(Rect.fromCircle(center: point, radius: .01))
+            .any((o) => o.mode != 'fixed' && o.rect.contains(point))) {
+      return;
+    }
     if (card == null &&
         !isPen(e) &&
         _drawerKey.currentState?.dismissible == true &&

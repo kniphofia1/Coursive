@@ -89,6 +89,9 @@ func (b *Bridge) applyWrite(ctx context.Context, rec *proposalRec) (Result, *Err
 	if err != nil {
 		return Result{}, err
 	}
+	if err := validateSlot(plugin, req); err != nil {
+		return Result{}, err
+	}
 	if !action.Write {
 		return Result{}, &Error{Code: CodeUnknownAction, Message: "动作 " + action.ID + " 已不再是写操作",
 			Details: map[string]any{"pluginId": req.PluginID, "actionId": action.ID}}
@@ -114,6 +117,9 @@ func (b *Bridge) applyWrite(ctx context.Context, rec *proposalRec) (Result, *Err
 	}
 	if xerr != nil {
 		return Result{}, execErr(xerr)
+	}
+	if err := validateCanvasPatch(plugin, req, result); err != nil {
+		return Result{}, err
 	}
 	if err := b.checkResult(req, &result); err != nil {
 		return Result{}, err

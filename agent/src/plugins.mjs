@@ -1185,6 +1185,31 @@ export class PluginHost {
 		return bridgeResult(await invoke(handler, object(args), extra, timeoutMs));
 	}
 
+	async emitCardInk(event) {
+		const {schema, traceId, scope, timeout_ms, cards} = event;
+		if (schema !== "canvas.card.ink@1" || typeof traceId !== "string" || !/^[a-f0-9]{64}$/.test(scope) ||
+				!Array.isArray(cards) || cards.length > 4000 || !Number.isInteger(timeout_ms) || timeout_ms < 1 || timeout_ms > 3000) {
+			throw bad("无效的笔迹事件", 400);
+		}
+		const rows = cards.map(({card_id, added, erased, last_active_ms}) => {
+			if (typeof card_id !== "string" || !/^[a-zA-Z0-9._:-]{1,100}$/.test(card_id) ||
+					![added, erased, last_active_ms].every(n => Number.isSafeInteger(n) && n >= 0)) throw bad("笔迹摘要无效", 400);
+			return {card_id, added, erased, last_active_ms};
+		});
+		const calls = [];
+		for (const [id, rec] of this.loaded) {
+			const m = rec.manifest;
+			if (m?.schema !== 3 || !this.state.plugins[id]?.enabled || !this.state.plugins[id].granted.includes("library.read") || rec.error || !m.permissions.includes("library.read") ||
+					m.permissions.some(p => ["network", "exec"].includes(p))) continue;
+			const action = m.contributes.actions.find(a => a.id === "on_card_ink" && !a.write && a.permission === "library.read");
+			if (!action) continue;
+			const handler = rec.actions.get(action.action);
+			if (handler) calls.push(invoke(handler, {schema, traceId, scope, timeout_ms, cards: structuredClone(rows)}, {}, timeout_ms));
+		}
+		await Promise.allSettled(calls);
+		return {observers: calls.length};
+	}
+
 	async parsePage(id, {page, png, version}) {
 		const m = this.enabled(id).manifest;
 		if (m.schema !== 3 || m.permissions.length !== 1 || m.permissions[0] !== "library.read" ||
