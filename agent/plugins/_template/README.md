@@ -2,7 +2,7 @@
 
 The full author guide, including slots, the action bridge, services, the simulator and migration from v1, is [plugin-v3-guide.md](../../../docs/plugin-v3-guide.md); [Review Lab](../_examples/review-lab/README.md) is a complete example.
 
-A copyable starting point for a Coursive plugin package: one declarative page, one course-detail slot, one action and one Pi runtime module, declaring only the permission it uses.
+A copyable starting point for a Coursive plugin package: one declarative page, course, selection, card, renderer and overlay slots, one action and one Pi runtime module, declaring only the permission it uses.
 
 It is not an installed plugin. The host installs official plugins listed in [catalog.json](../catalog.json) and third-party packages from a folder, an npm package or a Git tag, so this directory is inert until you copy it out and install the copy. Keep the `_` prefix if you add other examples here: the catalog, not the directory listing, decides what exists.
 
@@ -92,3 +92,7 @@ The full field map and the reasons are in [plugin-fabric-audit.md](../../../docs
 | `--help` | Usage |
 
 Exit codes: `0` valid, `1` problems, `2` usage or unreadable input. From `agent/`, `npm run validate:plugin -- plugins/_template --files` is the same check.
+
+## Learning slots
+
+Use `node agent/scripts/plugin.mjs init my-notes` from the repository root for a copy targeting API 3.1. Select text in a Markdown or PDF card and press Quote. Its action takes only the current selection. Card shows the active card title. An object created by this plugin with `content.data.renderer` set to `note` uses the keyed renderer. The overlay is passive. Remove unused contributions before publishing. Run `node agent/scripts/plugin.mjs sim my-notes` to exercise the selection example.

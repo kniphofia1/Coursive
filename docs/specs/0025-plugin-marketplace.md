@@ -172,3 +172,5 @@ Updates show the new version and any added permissions, and wait for the user. U
 - MCP Bundles format and CLI — https://github.com/modelcontextprotocol/mcpb and https://blog.modelcontextprotocol.io/posts/2025-11-20-adopting-mcpb/ (accessed 2026-11-06)
 - Raycast AI tool approval — https://aiagents.wiki/agents/raycast-ai (accessed 2026-11-06)
 - GitHub mirror availability tests — https://zachthinking.github.io/posts/github-proxy-mirror/ and https://www.chonglangbiji.com/security/github-release-download-mirror-speed-comparison-may-2026/ (accessed 2026-11-06)
+
+- For a v3 package, failed remote signature verification blocks staging even when the catalog displays the last verified list. The daemon returns the hashes of the regular files in the verified package to the host. The preview binds those files and the requested grant expansion. Confirmation must echo the exact additional permissions after a second user decision. A failed activation restores the previous installed package and grants. This does not reverse arbitrary side effects of trusted third-party code.

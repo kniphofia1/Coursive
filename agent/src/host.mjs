@@ -249,7 +249,7 @@ const opDeps = {
  * that go through the core guard like every other tool, so the approval mode,
  * the write guards and the turn budget are untouched.
  */
-const capabilities = createCapabilityInspector({ registry: pluginHostRegistry(plugins) });
+const capabilities = createCapabilityInspector({ registry: pluginHostRegistry(plugins, () => api("GET", "/api/plugins/resolved")) });
 
 /** The bot's and course agents' own tools for createTools; memory is the bot's alone. */
 function extraTools(conv) {
@@ -759,7 +759,10 @@ const changed = async (out) => {
 route("GET", "/plugins", async () => ({ plugins: await plugins.list(), allow_third_party: plugins.state.allow_third_party }));
 route("GET", "/plugins/catalog", async () => plugins.catalog());
 route("POST", "/plugins/install", async (req) => plugins.preview((await body(req)).source));
-route("POST", "/plugins/install/confirm", async (req) => changed(await plugins.confirm((await body(req)).token)));
+route("POST", "/plugins/install/confirm", async (req) => {
+	const {token, added_permissions} = await body(req);
+	return changed(await plugins.confirm(token, added_permissions));
+});
 route("PUT", "/plugins/third-party", async (req) => {
 	await plugins.setAllowThirdParty((await body(req)).allow === true);
 	return { allow_third_party: plugins.state.allow_third_party };

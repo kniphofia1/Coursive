@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	h("GET /api/health", s.health)
+	h("GET /api/plugins/resolved", s.pluginCatalog)
 	h("GET /api/profile", s.profile)
 	h("PUT /api/profile", s.profile)
 	h("GET /api/profile/avatar", s.profileAvatar)

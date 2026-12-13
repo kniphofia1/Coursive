@@ -1,0 +1,26 @@
+{
+  "cases": [
+    {
+      "name": "selection quote only",
+      "view": "quote",
+      "action": "hello",
+      "args": {
+        "selection": {
+          "kind": "markdown",
+          "card_id": "note",
+          "quote": "word",
+          "utf16_range": [
+            0,
+            4
+          ]
+        }
+      },
+      "expect": {
+        "notification": {
+          "text": "Hello from the template (word)"
+        }
+      },
+      "calls": []
+    }
+  ]
+}

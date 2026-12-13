@@ -15,24 +15,13 @@ import (
 func (p *Plugins) DocumentParsers(ctx context.Context) ([]pluginfabric.LocalDocumentParser, string) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	var list struct {
-		Plugins []hostPlugin `json:"plugins"`
-	}
-	if p.Agent.Call(ctx, http.MethodGet, "/plugins", nil, &list) != nil {
+	list, err := p.Resolved(ctx)
+	if err != nil {
 		return nil, ""
 	}
 	var bindings []pluginfabric.LocalDocumentParser
-	for _, h := range list.Plugins {
-		if h.Schema != 3 || h.State != "enabled" || len(h.NeedsPermissions) != 0 || len(h.Permissions) != 1 || h.Permissions[0].ID != "library.read" || h.ID == "core" {
-			continue
-		}
-		ready := false
-		for _, a := range h.Contributes.Actions {
-			if a.ID == "parse_page" && a.Permission == "library.read" && !a.Write {
-				ready = true
-			}
-		}
-		if !ready {
+	for _, h := range list.entries {
+		if !h.localParser() {
 			continue
 		}
 		for _, v := range h.Provides {

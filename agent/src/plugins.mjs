@@ -507,6 +507,22 @@ const publicManifest = (m) => ({
 	contributes: m.contributes,
 });
 
+// Package identity across preview and confirmation, including all executable
+// files, not just package.json. Reject symlinks and special files.
+async function packageIndex(dir, prefix = "", files = Object.create(null)) {
+	for (const item of await readdir(join(dir, prefix), { withFileTypes: true })) {
+		const path = prefix + item.name;
+		if (item.isDirectory()) await packageIndex(dir, path + "/", files);
+		else if (item.isFile()) files[path] = createHash("sha256").update(await readFile(join(dir, path))).digest("hex");
+		else throw bad("插件包包含链接或特殊文件");
+	}
+	return files;
+}
+function verifyFiles(expected, actual) {
+	if (!expected || Object.keys(expected).length !== Object.keys(actual).length ||
+			Object.keys(actual).some(path => expected[path] !== actual[path])) throw bad("插件包与校验记录不一致，请重新安装", 409);
+}
+
 // ---- the host ----
 
 const execFileP = promisify(execFile);
@@ -714,7 +730,7 @@ export class PluginHost {
 		if (!official && !listed && !this.state.allow_third_party) throw bad("第三方插件未开启：设置 → 插件 → 允许第三方插件", 403);
 		const token = randomBytes(12).toString("hex");
 		const dir = join(this.root, "staging", token);
-		let community = false;
+		let community = false, signedFiles;
 		await mkdir(dir, { recursive: true });
 		try {
 			if (official) {
@@ -726,6 +742,7 @@ export class PluginHost {
 				// package against the signed index before handing it over.
 				const staged = await this.hostDaemon("POST", `/api/plugins/index/${listed[1]}/stage`, { version: listed[2] });
 				community = staged.official !== true;
+				signedFiles = staged.files;
 				try {
 					await cp(staged.dir, dir, { recursive: true });
 				} finally {
@@ -757,7 +774,16 @@ export class PluginHost {
 			if (!official && (await this.isOfficialId(manifest.id))) throw bad(`id ${manifest.id} 属于官方插件`);
 			const web = await webIndex(dir, manifest.web);
 			const old = this.state.plugins[manifest.id];
-			this.staged.set(token, { dir, manifest, source, official, web, at: Date.now() });
+			const files = manifest.schema === 3 ? await packageIndex(dir) : null;
+			if (listed && (files || signedFiles)) verifyFiles(signedFiles, files ?? {});
+			const added = old ? manifest.permissions.filter(p => !old.granted.includes(p)) : [];
+			if (old && manifest.schema === 3) {
+				const prior = await this.readManifest(this.dirOf(manifest.id));
+				for (const [permission, names] of [["network", "hosts"], ["exec", "exec"]]) {
+					if (manifest.permissions.includes(permission) && manifest[names].some(x => !prior[names].includes(x)) && !added.includes(permission)) added.push(permission);
+				}
+			}
+			this.staged.set(token, { dir, manifest, source, official, web, files, old, added, at: Date.now() });
 			setTimeout(() => this.dropStaged(token), 10 * 60_000).unref?.();
 			return {
 				token,
@@ -766,7 +792,7 @@ export class PluginHost {
 				community,
 				source,
 				manifest: publicManifest(manifest),
-				update: old ? { from: old.version, added_permissions: manifest.permissions.filter((p) => !old.granted.includes(p)) } : null,
+				update: old ? { from: old.version, added_permissions: [...added] } : null,
 			};
 		} catch (e) {
 			await rm(dir, { recursive: true, force: true });
@@ -785,47 +811,62 @@ export class PluginHost {
 	}
 
 	/** Installs a previewed package with exactly the permissions shown. */
-	async confirm(token) {
+	async confirm(token, added = []) {
+		if (this.installing) throw bad("另一个插件正在安装", 409);
 		const s = this.staged.get(token);
 		if (!s) throw bad("安装预览已过期，请重新安装", 410);
+		const { manifest, dir, source, official, web, files, old } = s;
+		const id = manifest.id;
+		if (files && (!Array.isArray(added) || JSON.stringify(added) !== JSON.stringify(s.added))) throw bad("需要再次确认新增权限", 403);
 		this.staged.delete(token);
-		const { manifest, dir, source, official, web } = s;
+		this.installing = true;
+		const target = join(this.root, "pkgs", id);
+		const backup = target + ".old-" + token;
+		let saved = false, replaced = false, changed = false;
 		try {
+			if (old !== this.state.plugins[id]) throw bad("安装状态已变更，请重新预览", 409);
+			if (files) verifyFiles(files, await packageIndex(official ? join(this.bundledDir, source.slice(8)) : dir));
 			if (!official) {
 				const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
 				if (Object.keys(pkg.dependencies ?? {}).length) {
+					if (files && source.startsWith("index:")) throw bad("签名插件必须打包全部运行依赖");
 					await execFileP("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: dir, timeout: 300_000 });
 				}
-				const target = join(this.root, "pkgs", manifest.id);
-				await rm(`${target}.old`, { recursive: true, force: true });
-				if (existsSync(target)) await rename(target, `${target}.old`);
+				if (existsSync(target)) { await rename(target, backup); saved = true; }
 				await rename(dir, target);
-				await rm(`${target}.old`, { recursive: true, force: true });
-			} else {
-				await rm(dir, { recursive: true, force: true });
+				replaced = true;
+				if (files && source.startsWith("index:")) verifyFiles(files, await packageIndex(target));
 			}
-			const old = this.state.plugins[manifest.id];
-			this.state.plugins[manifest.id] = {
-				source,
-				version: manifest.version,
-				official,
-				enabled: true,
-				granted: manifest.permissions,
+			this.state.plugins[id] = {
+				source, version: manifest.version, official, enabled: true, granted: manifest.permissions,
 				settings: applySettings(manifest.settings, {}, old?.settings ?? {}),
 				...(web ? { web } : {}),
-				installed_at: old?.installed_at ?? Date.now(),
-				updated_at: Date.now(),
+				installed_at: old?.installed_at ?? Date.now(), updated_at: Date.now(),
 			};
-			await this.save();
+			changed = true;
 			await this.reload();
-			return this.view(manifest.id);
+			const view = await this.view(id);
+			if (files && view.state !== "enabled") throw bad(view.error || "插件启动失败");
+			await this.save();
+			if (saved) await rm(backup, { recursive: true, force: true }).catch(() => {});
+			return view;
 		} catch (e) {
-			await rm(dir, { recursive: true, force: true });
+			if (changed) {
+				if (old) this.state.plugins[id] = old;
+				else delete this.state.plugins[id];
+			}
+			if (replaced) await rm(target, { recursive: true, force: true });
+			if (saved) await rename(backup, target);
+			if (changed) { await this.reload(); await this.save(); }
 			throw e;
+		} finally {
+			this.installing = false;
+			await rm(dir, { recursive: true, force: true }).catch(() => {});
 		}
 	}
 
 	async update(id, { enabled, settings, grant } = {}) {
+		if (this.installing) throw bad("插件正在安装", 409);
 		const s = this.state.plugins[id];
 		if (!s) throw bad("插件未安装", 404);
 		const m = await this.readManifest(this.dirOf(id));
@@ -846,6 +887,7 @@ export class PluginHost {
 	}
 
 	async uninstall(id) {
+		if (this.installing) throw bad("插件正在安装", 409);
 		const s = this.state.plugins[id];
 		if (!s) throw bad("插件未安装", 404);
 		delete this.state.plugins[id];

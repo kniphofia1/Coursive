@@ -182,7 +182,7 @@ export function formatReport(report) {
 	return lines.join("\n");
 }
 
-async function main(argv) {
+export async function main(argv) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
 		console.log(USAGE);

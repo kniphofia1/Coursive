@@ -282,3 +282,18 @@ test("the plugin host registry reports a v3 plugin's services and slot entries",
 test("the inspector needs a registry with a snapshot", () => {
 	assert.throws(() => createCapabilityInspector({}), /snapshot/);
 });
+
+test("daemon resolution is authoritative and other grants cannot enable this plugin", async () => {
+	const host = {list(){throw Error("stale copy")},groups(){return {}}};
+	const registry = pluginHostRegistry(host, async () => ({
+		plugins: [
+			{id:"yes",state:"enabled",permissions:[{id:"library.read"}],granted:["library.read"],resolution:{results:[{provider:"yes/word.read"}]}},
+			{id:"no",state:"needs_consent",permissions:[{id:"library.read"}],granted:[]},
+		],
+		services:[{id:"word.read",owner:"yes",version:"1",providerId:"yes/word.read",availability:{state:"ready"}}],
+	}));
+	const snapshot = await registry.snapshot();
+	assert.equal(snapshot.services[0].selected,true);
+	const listing = await createCapabilityInspector({registry}).listCapabilities();
+	assert.match(listing.items.find(p=>p.id==="no").reason, /library.read/);
+});

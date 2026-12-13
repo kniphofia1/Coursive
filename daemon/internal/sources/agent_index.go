@@ -3,10 +3,13 @@ package sources
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -41,10 +44,11 @@ type HostVersion struct {
 
 // HostStaged is a verified, unpacked artifact the host copies from Dir.
 type HostStaged struct {
-	Token    string `json:"token"`
-	Dir      string `json:"dir"`
-	Version  string `json:"version"`
-	Official bool   `json:"official"`
+	Files    map[string]string `json:"files,omitempty"`
+	Token    string            `json:"token"`
+	Dir      string            `json:"dir"`
+	Version  string            `json:"version"`
+	Official bool              `json:"official"`
 }
 
 // hostArtifact is the platform-independent artifact of v.
@@ -87,9 +91,12 @@ func (m *Market) HostPlugins(ctx context.Context) ([]HostListing, string, error)
 // StageHost downloads id@version, checks its size and SHA-256 and unpacks
 // it. The package must name the same id and version as the index.
 func (m *Market) StageHost(ctx context.Context, id, version string) (HostStaged, error) {
-	ix, _, err := m.read(ctx)
+	ix, notice, err := m.read(ctx)
 	if err != nil {
 		return HostStaged{}, err
+	}
+	if notice == NoticeUnverified {
+		return HostStaged{}, errorf(KindInvalid, "插件目录签名未通过校验，请刷新后重试")
 	}
 	var entry *IndexEntry
 	for i := range ix.Plugins {
@@ -133,7 +140,8 @@ func (m *Market) StageHost(ctx context.Context, id, version string) (HostStaged,
 	var pkg struct {
 		Version  string `json:"version"`
 		Coursive struct {
-			ID string `json:"id"`
+			ID  string `json:"id"`
+			API string `json:"api"`
 		} `json:"coursive"`
 	}
 	b, err := os.ReadFile(filepath.Join(root, "package.json"))
@@ -147,6 +155,35 @@ func (m *Market) StageHost(ctx context.Context, id, version string) (HostStaged,
 		return fail(errorf(KindInvalid, "无法安装「%s」：插件包是 %s@%s，目录登记的是 %s@%s",
 			entry.Title, pkg.Coursive.ID, pkg.Version, id, version))
 	}
+	// Bind every v3 file copied across the host boundary to this verified
+	// archive. Neither staging nor the consent window is a trust boundary.
+	var files map[string]string
+	if pkg.Coursive.API != "" {
+		files = map[string]string{}
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			name, e := filepath.Rel(root, path)
+			if e != nil {
+				return e
+			}
+			name = filepath.ToSlash(name)
+			if !d.Type().IsRegular() || strings.Contains(name, "\\") {
+				return errorf(KindInvalid, "不支持的插件文件")
+			}
+			data, e := os.ReadFile(path)
+			if e != nil {
+				return e
+			}
+			hash := sha256.Sum256(data)
+			files[name] = hex.EncodeToString(hash[:])
+			return nil
+		})
+		if err != nil {
+			return fail(err)
+		}
+	}
 	var t [12]byte
 	rand.Read(t[:])
 	token := hex.EncodeToString(t[:])
@@ -156,7 +193,7 @@ func (m *Market) StageHost(ctx context.Context, id, version string) (HostStaged,
 	}
 	m.staged[token] = staged{dir: dir, root: root, id: id, at: time.Now(), host: true}
 	m.mu.Unlock()
-	return HostStaged{Token: token, Dir: root, Version: version, Official: entry.Official}, nil
+	return HostStaged{Files: files, Token: token, Dir: root, Version: version, Official: entry.Official}, nil
 }
 
 // DropHost removes a staged host artifact once the host has copied it.

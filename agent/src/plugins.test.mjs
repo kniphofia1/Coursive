@@ -418,7 +418,7 @@ test("a v3 package installs and publishes its page, slot and action", async (t) 
 	const [page] = v.contributes.pages;
 	assert.equal(page.renderer, "declarative");
 	assert.equal(page.document.body.type, "column");
-	assert.deepEqual(v.contributes.slots.map((s) => [s.id, s.target, s.mode]), [["course-summary", "course.detail.sections", "list"]]);
+	assert.deepEqual(v.contributes.slots.map((s) => [s.id, s.target, s.mode]), [["course-summary", "course.detail.sections", "list"], ["quote", "selection.actions", "list"], ["details", "canvas.card.actions", "list"], ["note", "canvas.card.renderer", "keyed"], ["badge", "canvas.overlay", "list"]]);
 	assert.deepEqual(v.contributes.navigation.map((n) => n.page), ["home"]);
 	// A v3 action has no v1 surface, so the v1 readers in the app skip it.
 	assert.deepEqual(v.contributes.actions.map((a) => [a.id, a.surface ?? null]), [["hello", null]]);
@@ -660,4 +660,50 @@ test("card ink observers see only counts, lose access on revocation and stop on 
  host.state.plugins.observer.granted=granted;
  await host.update("observer",{enabled:false});
  assert.equal((await host.emitCardInk(event)).observers,0);
+});
+
+test("v3 confirmation binds files and new grants, failed activation restores the previous runtime and disk", async t => {
+	const {host, root, write} = await fixture(t);
+	await host.setAllowThirdParty(true);
+	const dir = join(root,"upgrade");
+	const manifest = JSON.parse(await readFile(join(bundledPluginsDir,"_template","package.json")));
+	manifest.coursive.id = "upgrade";
+	const ok = 'export function activate(c){ c.action("hello", async()=>({notification:{text:"old"}})) }';
+	await write(dir, {"package.json":manifest,"index.mjs":ok});
+	const source = "path:" + dir;
+	await install(host, source);
+	manifest.version = "0.2.0";
+	manifest.coursive.permissions.push("library.write");
+	await write(dir, {"package.json":manifest, "index.mjs":'export function activate(){throw Error("blocked")} '});
+	const preview = await host.preview(source);
+	assert.deepEqual(preview.update.added_permissions, ["library.write"]);
+	await assert.rejects(host.confirm(preview.token), /再次确认/);
+	await assert.rejects(host.confirm(preview.token, ["library.write"]), /blocked/);
+	assert.equal((await host.view("upgrade")).version,"0.1.0");
+	assert.equal((await host.bridgeAction("upgrade","hello",{})).notification.text,"old");
+	const disk = JSON.parse(await readFile(join(root,"data","plugins.json")));
+	assert.deepEqual(disk.plugins.upgrade.granted,["library.read"]);
+	const next = await host.preview(source);
+	await writeFile(join(host.staged.get(next.token).dir,"index.mjs"),ok);
+	await assert.rejects(host.confirm(next.token, ["library.write"]), /校验记录/);
+	await write(dir, {"index.mjs":ok});
+	const approved = await host.preview(source);
+	assert.equal((await host.confirm(approved.token,["library.write"])).version, "0.2.0");
+});
+
+test("indexed v3 package matches every file provided by the daemon before consent", async t => {
+	const {createHash} = await import("node:crypto");
+	const {host, root, write} = await fixture(t);
+	const dir = join(root,"signed");
+	const pkg = JSON.parse(await readFile(join(bundledPluginsDir, "_template", "package.json")));
+	pkg.coursive.id = "signed";
+	const code = await readFile(join(bundledPluginsDir, "_template", "index.mjs"), "utf8");
+	await write(dir, {"package.json":pkg, "index.mjs":code});
+	const files = {};
+	for (const name of ["package.json","index.mjs"]) files[name] = createHash("sha256").update(await readFile(join(dir,name))).digest("hex");
+	host.hostDaemon = async method => method === "POST" ? {dir,files,token:"fixture",official:true} : {};
+	const source = "index:signed@0.1.0";
+	assert.equal((await install(host,source)).state,"enabled");
+	await writeFile(join(dir,"index.mjs"),code+" ");
+	await assert.rejects(host.preview(source),/校验记录/);
 });

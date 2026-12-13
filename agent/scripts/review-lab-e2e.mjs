@@ -92,6 +92,9 @@ async function run(base, token) {
 	const installed = await ok("POST", "/agent/plugins/install/confirm", { token: preview.token });
 	step("confirming grants them and enables the plugin", installed.state === "enabled" && installed.needs_permissions.length === 0, installed);
 
+	const resolved = await ok("GET", "/api/plugins/resolved");
+	const active = resolved.plugins.find(p => p.id === "review-lab");
+	step("daemon resolves the installed plugin and its own permissions", active?.state === "enabled" && active.granted.includes("library.read") && active.resolution.state === "ready", active?.resolution);
 	const listed = (await ok("GET", "/agent/plugins")).plugins.find((p) => p.id === "review-lab");
 	step("the page and the course slot are published", listed.contributes.pages[0]?.document?.schemaVersion === 1 && listed.contributes.slots[0]?.target === "course.detail.sections", listed.contributes);
 	step("the canvas tool is published", listed.contributes.slots[1]?.target === "canvas.toolbar.tools", listed.contributes);

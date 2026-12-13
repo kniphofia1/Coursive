@@ -2,6 +2,21 @@
 
 This guide takes a v3 plugin from an empty folder to a package that validates, runs in the simulated host, installs and works in the app. The contracts are [spec 0031](specs/0031-plugin-fabric-core.md) (manifest, identity, services) and [spec 0032](specs/0032-ui-extension-protocol.md) (pages, slots, declarative documents, the action bridge). The worked example is [Review Lab](../agent/plugins/_examples/review-lab/README.md); the smallest starting point is [_template](../agent/plugins/_template/README.md). v1 plugins keep [spec 0004](specs/0004-plugin-platform.md) and the [v1 guide](../agent/plugins/README.md).
 
+## Developer CLI
+
+From the repository root with the agent dependencies installed, choose a new directory and run
+
+```sh
+node agent/scripts/plugin.mjs init study-notes
+node agent/scripts/plugin.mjs validate study-notes --host 3.1.0
+node agent/scripts/plugin.mjs sim study-notes
+node agent/scripts/plugin.mjs pack study-notes --out dist
+```
+
+The CLI refuses to overwrite an existing directory. Validation checks entry files. Both simulation and packing load trusted Pi code and exercise `sim/cases.json`. Packing runs npm with lifecycle scripts disabled. Inspect the tarball before submission. Ship self-contained code for the signed index and keep downloaded resources outside the package.
+
+The daemon verifies the remote index signature, size and SHA-256. The host checks the unpacked file set before preview and confirmation. When an update widens grants, review the additional permissions in the second dialog. Activation failure restores the previous package and grants. A local development index or a `path:` install does not confer a signature.
+
 ## 1. The package
 
 A plugin is an npm-style folder whose `package.json` carries a `coursive` key:
@@ -64,7 +79,16 @@ A page is a declarative document the app renders natively; the plugin ships no U
 - Node types are the DSL v1 whitelist of spec 0032 (`column`, `row`, `card`, `text`, `button`, `input`, `list`, `table`, `tabs`, `timeline`, …). Limits: depth 24, 2000 nodes, 20 000 characters per text, 256 KB per document.
 - `"${path}"` binds a value of the view state (and, in a slot, `context.*`); a binding with no value renders empty.
 - Every `button.action` must name a declared action; the installer refuses one that does not.
-- A slot puts a document on a host surface. The host catalog is `course.detail.sections` (mode `list`), with `context.course_id`, and `canvas.toolbar.tools` (mode `list`), shown in the study canvas's 插件 sheet with `context.lecture_id`, `context.canvas_revision`, `context.canvas_x`/`canvas_y` (the view centre in canvas units) and `context.canvas_objects` (`[{id, revision}]` of this plugin's objects only). Other targets are refused at install until the app ships their outlet.
+- A slot puts a document on a host surface. The host catalog is `course.detail.sections` (mode `list`), with `context.course_id`, and `canvas.toolbar.tools` (mode `list`), shown in the study canvas's 插件 sheet with `context.lecture_id`, `context.canvas_revision`, `context.canvas_x`/`canvas_y` (the view centre in canvas units) and `context.canvas_objects` (`[{id, revision}]` of this plugin's objects only). The [template](../agent/plugins/_template/package.json) also demonstrates these learning slots.
+
+| Target | Mode | Host data and interaction |
+|---|---|---|
+| `selection.actions` | list | Send only `{"selection":{"ref":"context.selection"}}` in button args. The value is the current [selection](specs/0042-learning-selections-and-plugin-services.md). |
+| `canvas.card.actions` | list | Card id, type, title and canvas revision. |
+| `canvas.card.renderer` | keyed | Set the object's `content.data.renderer` to the slot id. The host adds the owner prefix. Bind to `context.object`. |
+| `canvas.overlay` | list | Passive status over the canvas. No action or pen handling. |
+
+The first three require `library.read`. Declare `library.write` for changes and use the proposal and canvas transaction paths. Read `GET /api/plugins/resolved` from a host client for effective state, grants, available providers and each plugin's resolution. A missing optional service leaves the contribution usable. A missing required service blocks it.
 - A button binds a context value as an argument with `{"ref": "context.canvas_revision"}`.
 
 Disabling or uninstalling the plugin removes its pages, navigation and slots, and an open page closes itself.

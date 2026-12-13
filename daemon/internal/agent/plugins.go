@@ -76,16 +76,16 @@ func callHost(ctx context.Context, send func(*http.Request) (*http.Response, err
 	return json.Unmarshal(data, out)
 }
 
-// Plugins backs the plugin action bridge with the assistant host until the
-// Plugin Fabric store owns plugin state (docs/decisions/0034): the host's
-// plugin list is the registry, its bridge route runs read actions and approved
-// writes, and its prefs give the approval mode. Only
-// v3 plugins declare bridge actions; a v1 plugin keeps its own action route.
-// Contract: docs/specs/0032-ui-extension-protocol.md (Action bridge and UI state).
-type Plugins struct{ Agent AgentTransport }
+// Plugins supplies the resolved catalog to the app, inspector and bridge.
+type Plugins struct {
+	Agent    AgentTransport
+	Builtins func() []pluginfabric.Provider
+}
 
 // hostPlugin is the part of the host's plugin view the bridge reads.
 type hostPlugin struct {
+	Title    string                     `json:"title"`
+	Requires []pluginfabric.Requirement `json:"requires"`
 	Provides []struct {
 		Service string `json:"service"`
 		Version string `json:"version"`
@@ -124,13 +124,11 @@ var hostStates = map[string]string{
 
 // Plugin reads one plugin's state, granted permissions and v3 actions.
 func (p *Plugins) Plugin(ctx context.Context, id string) (pluginbridge.Plugin, bool, error) {
-	var list struct {
-		Plugins []hostPlugin `json:"plugins"`
-	}
-	if err := p.Agent.Call(ctx, http.MethodGet, "/plugins", nil, &list); err != nil {
+	list, err := p.Resolved(ctx)
+	if err != nil {
 		return pluginbridge.Plugin{}, false, err
 	}
-	for _, h := range list.Plugins {
+	for _, h := range list.entries {
 		if h.ID != id {
 			continue
 		}
@@ -138,16 +136,7 @@ func (p *Plugins) Plugin(ctx context.Context, id string) (pluginbridge.Plugin, b
 		if !ok {
 			state = pluginbridge.StateFailed
 		}
-		missing := map[string]bool{}
-		for _, m := range h.NeedsPermissions {
-			missing[m.ID] = true
-		}
-		out := pluginbridge.Plugin{ID: h.ID, State: state}
-		for _, perm := range h.Permissions {
-			if !missing[perm.ID] {
-				out.Permissions = append(out.Permissions, perm.ID)
-			}
-		}
+		out := pluginbridge.Plugin{ID: h.ID, State: state, Permissions: h.grants()}
 		if h.Schema == 3 {
 			out.Slots = map[string]string{}
 			for _, slot := range h.Contributes.Slots {

@@ -66,7 +66,7 @@ function permissionsOf(list, granted) {
 
 function pluginEntry(raw, granted) {
 	const state = stateOf(raw?.state);
-	const { ids, missing } = permissionsOf(raw?.permissions, granted);
+	const { ids, missing } = permissionsOf(raw?.permissions, Array.isArray(raw?.granted) ? new Set(raw.granted) : granted);
 	return {
 		kind: "plugin",
 		id: token(raw?.id),
@@ -82,7 +82,7 @@ function pluginEntry(raw, granted) {
 
 function toolEntry(raw, granted) {
 	const state = stateOf(raw?.state);
-	const { ids, missing } = permissionsOf(raw?.permissions, granted);
+	const { ids, missing } = permissionsOf(raw?.permissions, Array.isArray(raw?.granted) ? new Set(raw.granted) : granted);
 	return {
 		kind: "tool",
 		id: token(raw?.name ?? raw?.id),
@@ -100,7 +100,7 @@ function toolEntry(raw, granted) {
 
 function serviceEntry(raw, granted) {
 	const state = stateOf(raw?.state);
-	const { ids, missing } = permissionsOf(raw?.permissions, granted);
+	const { ids, missing } = permissionsOf(raw?.permissions, Array.isArray(raw?.granted) ? new Set(raw.granted) : granted);
 	const name = token(raw?.id);
 	const version = token(raw?.version, 16);
 	return {
@@ -314,10 +314,11 @@ function schemaOf(raw) {
  * daemon exposes its catalog; wiring them is one more registry, not a change
  * here.
  */
-export function pluginHostRegistry(host) {
+export function pluginHostRegistry(host, resolved) {
 	return {
 		async snapshot() {
-			const plugins = await host.list();
+			const catalog = resolved ? await resolved() : null;
+			const plugins = catalog ? catalog.plugins : await host.list();
 			const groups = host.groups();
 			const granted = new Set();
 			const declared = new Map();
@@ -338,15 +339,20 @@ export function pluginHostRegistry(host) {
 						label: plugin?.title ?? g.label,
 						description: g.descriptions?.[name] ?? "",
 						state: plugin ? pluginState(plugin) : "failed",
-						permissions: declared.get(pluginId) ?? [],
+						permissions: declared.get(pluginId) ?? [], granted: plugin?.granted,
 					});
 				}
 			}
 			// A v3 plugin's provides are its services; its slot entries group by target.
-			const services = [];
+			const selected = new Set(plugins.flatMap(p => p.resolution?.results ?? []).filter(r => !r.consent).map(r => r.provider));
+			const services = (catalog?.services ?? []).map(s => ({
+				...s, state: s.availability.state, reason: s.availability.reason,
+				granted: plugins.find(p => p.id === s.owner)?.granted,
+				selected: selected.has(s.providerId),
+			}));
 			const slots = new Map();
 			for (const p of plugins) {
-				for (const x of p.provides ?? []) {
+				for (const x of catalog ? [] : p.provides ?? []) {
 					services.push({ id: x.service, version: x.version, providerId: p.id, owner: p.id, title: p.title, state: pluginState(p), permissions: declared.get(p.id) ?? [], reason: p.error ?? "" });
 				}
 				for (const e of p.contributes?.slots ?? []) {
@@ -363,7 +369,7 @@ export function pluginHostRegistry(host) {
 					version: p.version,
 					state: pluginState(p),
 					reason: p.error ?? "",
-					permissions: declared.get(p.id) ?? [],
+					permissions: declared.get(p.id) ?? [], granted: p.granted,
 				})),
 				tools,
 				services,

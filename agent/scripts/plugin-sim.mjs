@@ -184,7 +184,7 @@ async function packPackage(dir, dest, report) {
 	const outDir = isAbsolute(dest) ? dest : resolve(dest);
 	await mkdir(outDir, { recursive: true });
 	try {
-		const { stdout } = await promisify(execFile)("npm", ["pack", "--json", "--pack-destination", outDir], { cwd: dir });
+		const { stdout } = await promisify(execFile)("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", outDir], { cwd: dir });
 		// npm 10 and 11 print an array, npm 12 an object keyed by package name.
 		const parsed = JSON.parse(stdout);
 		const info = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
@@ -207,7 +207,7 @@ export function formatReport(r) {
 	return lines.join("\n");
 }
 
-async function main(argv) {
+export async function main(argv) {
 	const opts = parseArgs(argv);
 	if (opts.help) {
 		console.log(USAGE);

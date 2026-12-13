@@ -77,6 +77,7 @@ class PluginStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    ++_generation;
     app.removeListener(_onApp);
     _sub?.cancel();
     _notices.close();
@@ -103,13 +104,22 @@ class PluginStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  int _generation = 0;
+  List<Map<String, dynamic>> services = [];
+
   Future<void> load() async {
+    final generation = ++_generation;
     try {
-      final r = (await app.api.get('/agent/plugins') as Map).cast<String, dynamic>();
+      final r = (await app.api.get('/api/plugins/resolved') as Map).cast<String, dynamic>();
+      if (generation != _generation) return;
+      services = [for (final v in jsonList(r['services'])) (v as Map).cast<String, dynamic>()];
       installed = [for (final p in jsonList(r['plugins'])) (p as Map).cast<String, dynamic>()];
       allowThirdParty = r['allow_third_party'] == true;
       error = null;
     } catch (e) {
+      if (generation != _generation) return;
+      installed = [];
+      services = [];
       error = e;
     }
     loaded = true;
@@ -145,22 +155,21 @@ class PluginStore extends ChangeNotifier {
   Future<Map<String, dynamic>> preview(String source) async =>
       (await app.api.post('/agent/plugins/install', {'source': source}, const Duration(minutes: 5)) as Map).cast<String, dynamic>();
 
-  Future<Map<String, dynamic>> confirm(String token) async {
-    final r = (await app.api.post('/agent/plugins/install/confirm', {'token': token}, const Duration(minutes: 6)) as Map).cast<String, dynamic>();
-    _replace(r);
-    return r;
+  Future<Map<String, dynamic>> confirm(String token, {List<String> added = const []}) async {
+    final r = (await app.api.post('/agent/plugins/install/confirm', {'token': token, 'added_permissions': added}, const Duration(minutes: 6)) as Map).cast<String, dynamic>();
+    await load();
+    return byId('${r['id']}') ?? r;
   }
 
   Future<Map<String, dynamic>> update(String id, Map<String, dynamic> body) async {
     final r = (await app.api.put('/agent/plugins/$id', body) as Map).cast<String, dynamic>();
-    _replace(r);
-    return r;
+    await load();
+    return byId('${r['id']}') ?? r;
   }
 
   Future<void> uninstall(String id) async {
     await app.api.delete('/agent/plugins/$id');
-    installed.removeWhere((p) => p['id'] == id);
-    notifyListeners();
+    await load();
   }
 
   Future<void> setThirdParty(bool allow) async {
@@ -178,16 +187,6 @@ class PluginStore extends ChangeNotifier {
     final r = (await app.api.post('/agent/plugins/${e.pluginId}/actions/${e.action}', {'context': context}, const Duration(seconds: 75)) as Map).cast<String, dynamic>();
     if (r['state'] is Map) setStatus(e.pluginId, r['state']);
     return r;
-  }
-
-  void _replace(Map<String, dynamic> p) {
-    final i = installed.indexWhere((x) => x['id'] == p['id']);
-    if (i < 0) {
-      installed = [...installed, p];
-    } else {
-      installed[i] = p;
-    }
-    notifyListeners();
   }
 }
 

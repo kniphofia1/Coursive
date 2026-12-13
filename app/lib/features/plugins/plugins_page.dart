@@ -1124,9 +1124,29 @@ Future<bool> installPlugin(BuildContext context, String source) async {
   if (!context.mounted) return false;
   final ok = await showDialog<bool>(context: context, useRootNavigator: true, builder: (_) => ConsentDialog(preview: preview));
   if (ok != true || !context.mounted) return false;
+  final added = jsonList((preview['update'] as Map?)?['added_permissions']).cast<String>();
+  if (added.isNotEmpty) {
+    final permissions = jsonList((preview['manifest'] as Map)['permissions']).whereType<Map>();
+    final grant = await showDialog<bool>(
+      context: context, useRootNavigator: true,
+      builder: (dialog) => AlertDialog(
+        title: Text(l10n.pluginsUpdateTitle('${(preview['manifest'] as Map)['title']}')),
+        content: SingleChildScrollView(child: Text([
+          '${l10n.pluginsNewPermissions}${l10n.pluginsPermissions}',
+          for (final p in permissions)
+            if (added.contains(p['id'])) "${p['label']} ${p['detail'] ?? ''}".trim(),
+        ].join('\n'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.pluginsReviewGrant)),
+        ],
+      ),
+    );
+    if (grant != true || !context.mounted) return false;
+  }
   showDialog(context: context, barrierDismissible: false, useRootNavigator: true, builder: (_) => _Busy(label: l10n.pluginsInstalling));
   try {
-    final p = await store.confirm('${preview['token']}');
+    final p = await store.confirm('${preview['token']}', added: added);
     nav.pop();
     if (context.mounted) {
       showSnack(context, p['state'] == 'error' ? l10n.pluginsInstalledLoadFailed(p['error']) : l10n.pluginsInstalledToast(p['title']));

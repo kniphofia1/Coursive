@@ -8,8 +8,8 @@
 	"coursive": {
 		"id": "template",
 		"title": "Plugin template",
-		"summary": "A starting point with one page, one slot and one action",
-		"description": "Copy this directory to start a plugin. It declares a declarative page, a course-detail slot and one action, and asks only for the permissions it uses.",
+		"summary": "A starting point with a page, selection and canvas slots",
+		"description": "Copy this directory to start a plugin. It declares a declarative page, course, selection and canvas slots, and asks only for the permissions it uses.",
 		"icon": "extension",
 		"categories": ["review"],
 		"api": "^3.0.0",
@@ -55,7 +55,11 @@
 						"schemaVersion": 1,
 						"body": { "type": "card", "children": [{ "type": "text", "text": "Template slot: add your course summary here." }] }
 					}
-				}
+				},
+				{"id": "quote", "target": "selection.actions", "mode": "list", "document": {"schemaVersion": 1, "body": {"type": "button", "text": "Quote", "action": "hello", "args": {"selection": {"ref": "context.selection"}}}}},
+				{"id": "details", "target": "canvas.card.actions", "mode": "list", "document": {"schemaVersion": 1, "body": {"type": "button", "text": "Card", "action": "hello", "args": {"from": {"ref": "context.title"}}}}},
+				{"id": "note", "target": "canvas.card.renderer", "mode": "keyed", "document": {"schemaVersion": 1, "body": {"type": "text", "text": {"ref": "context.object.content.title"}}}},
+				{"id": "badge", "target": "canvas.overlay", "mode": "list", "document": {"schemaVersion": 1, "body": {"type": "text", "text": "Template"}}}
 			],
 			"actions": [{ "id": "hello", "title": "Say hello", "icon": "waving_hand", "action": "hello" }],
 			"settings": [{ "id": "template", "title": "Template" }]

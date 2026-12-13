@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // hostMarket writes a local index with a source plugin and a community
@@ -79,5 +81,42 @@ func TestHostStageRefusesMismatchedPackages(t *testing.T) {
 				t.Fatal("refused package left staging behind")
 			}
 		})
+	}
+}
+
+func TestV3SignedIndexAndTamperedArtifact(t *testing.T) {
+	art := tgz(t, map[string]string{"package/package.json": `{"version":"0.1.0","coursive":{"api":"^3.1.0","id":"tutor"}}`, "package/index.mjs": "export default ()=>{}"})
+	local := hostMarket(t, art)
+	body, err := os.ReadFile(local.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newSigner(t)
+	origin := &indexServer{}
+	ts := httptest.NewServer(origin)
+	defer ts.Close()
+	sig := key.sign(body, "fixture")
+	origin.set(body, sig, false)
+	remote := &Market{IndexURL: ts.URL + "/index.json", Keys: []string{key.key}, Cache: t.TempDir(), Staging: t.TempDir()}
+	ls, notice, err := remote.HostPlugins(t.Context())
+	if err != nil || notice != "" || len(ls) != 1 || ls[0].ID != "tutor" {
+		t.Fatal(ls, notice, err)
+	}
+	origin.set(append(body, ' '), sig, false)
+	remote.ixAt = time.Time{}
+	if _, err := remote.StageHost(t.Context(), "tutor", "0.1.0"); err == nil || !strings.Contains(err.Error(), "签名") {
+		t.Fatal("bad signature or stale cache allowed", err)
+	}
+	stage, err := local.StageHost(t.Context(), "tutor", "0.1.0")
+	if err != nil || len(stage.Files) != 2 || len(stage.Files["index.mjs"]) != 64 {
+		t.Fatal(stage, err)
+	}
+	local.DropHost(stage.Token)
+	art[len(art)/2] ^= 1
+	if err := os.WriteFile(filepath.Join(filepath.Dir(local.Index), "tutor.tgz"), art, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.StageHost(t.Context(), "tutor", "0.1.0"); err == nil {
+		t.Fatal("tampered v3 archive accepted")
 	}
 }
