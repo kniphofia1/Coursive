@@ -12,6 +12,10 @@ import '../../core/study_reference.dart';
 import '../../core/stylus_contact.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
+import 'widget_cover.dart';
+
+import 'dart:ui' show PointerDeviceKind;
+
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'study_document.dart';
@@ -19,205 +23,286 @@ import 'study_transform.dart';
 import 'study_ui_fabric_bridge.dart';
 import 'widget_sandbox.dart';
 
-// Capacity one. Keep only the token, never a canvas, view or controller.
-final _active = ValueNotifier<Object?>(null);
+// One live platform view per workspace. The canvas contains only a cover.
+// Its sibling owns the native view in untransformed logical screen pixels.
+class _Lease {
+  _Lease(this.id, {this.split = false});
+  final String id;
+  final bool split;
+}
+
+final _sessions = Expando<ValueNotifier<_Lease?>>();
+ValueNotifier<_Lease?> _session(CanvasScope owner) => _sessions[owner] ??= ValueNotifier<_Lease?>(null);
 
 void openWidgetFocus(BuildContext context, CanvasScope owner, StudyCard card) {
-  if (!canvasFabricEnabled(owner) ||
-      owner.document?.editable(card.layer) != true) {
+  if (!canvasFabricEnabled(owner) || owner.document?.editable(card.layer) != true) return;
+  owner.drawer.panelKey.currentState?.dismiss();
+  _session(owner).value = _Lease(card.id, split: true);
+}
+
+void _run(CanvasScope owner, StudyCard card) {
+  if (!canvasFabricEnabled(owner) || card.collapsed) return;
+  if (StudyCardTransform(card).angle != 0) {
+    openWidgetFocus(owner.context, owner, card);
     return;
   }
-  _active.value = null;
-  showDialog<void>(
-    context: context,
-    builder: (_) => Dialog.fullscreen(
-      child: Scaffold(
-        appBar: AppBar(title: Text(card.title), leading: const CloseButton()),
-        body: StudyWidgetCard(owner: owner, card: card, focus: true),
-      ),
-    ),
+  _session(owner).value = _Lease(card.id);
+}
+
+class WidgetHeaderActions extends StatelessWidget {
+  const WidgetHeaderActions(this.owner, this.card, {super.key});
+  final CanvasScope owner;
+  final StudyCard card;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _session(owner),
+    builder: (_, lease, _) {
+      final live = lease?.id == card.id;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: live ? l10n.widgetStop : l10n.widgetRun,
+            icon: Icon(live ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 18),
+            onPressed: live ? () => _session(owner).value = null : () => _run(owner, card),
+          ),
+          IconButton(
+            tooltip: l10n.widgetFocus,
+            icon: const Icon(Icons.vertical_split_outlined, size: 17),
+            onPressed: () => openWidgetFocus(context, owner, card),
+          ),
+        ],
+      );
+    },
   );
 }
 
-class StudyWidgetCard extends StatefulWidget {
-  const StudyWidgetCard({
-    super.key,
-    required this.owner,
-    required this.card,
-    this.focus = false,
-  });
+class WidgetWorkbench extends StatefulWidget {
+  const WidgetWorkbench({required this.owner, required this.child, super.key});
   final CanvasScope owner;
-  final StudyCard card;
-  final bool focus;
+  final Widget child;
   @override
-  State<StudyWidgetCard> createState() => _StudyWidgetCardState();
+  State<WidgetWorkbench> createState() => _WidgetWorkbenchState();
 }
 
-class _StudyWidgetCardState extends State<StudyWidgetCard> {
-  final _lease = Object();
-  late String _source = widget.card.text;
-  String? _vector;
-  bool _pen = false;
-  bool get live => _active.value == _lease;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.focus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _active.value = _lease;
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _release();
-    if (_pointers.isNotEmpty) {
-      widget.owner.input.contacts.controlPointers.removeAll(_pointers);
-    }
-    super.dispose();
-  }
-
-  void _release() {
-    if (live) {
-      scheduleMicrotask(() {
-        if (live) _active.value = null;
-      });
-    }
-  }
-
-  void _expand() {
-    if (!_pen) openWidgetFocus(context, widget.owner, widget.card);
-  }
-
-  final _pointers = <int>{};
-  void _releasePointer(PointerEvent e) {
-    if (_pointers.remove(e.pointer)) {
-      widget.owner.input.contacts.controlPointers.remove(e.pointer);
-    }
-  }
-
-  Widget _svg() {
-    try {
-      return SvgPicture.string(
-        _vector ??= cleanWidgetSvg(widget.card.text),
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => Center(child: Text(l10n.widgetInvalid)),
-      );
-    } on FormatException {
-      return Center(child: Text(l10n.widgetInvalid));
-    }
-  }
-
+class _WidgetWorkbenchState extends State<WidgetWorkbench> {
+  double ratio = .43;
+  bool full = false;
   @override
   Widget build(BuildContext context) {
-    final c = widget.card;
     final owner = widget.owner;
-    if (c.type == 'widget' && c.format == 'svg') {
-      if (_source != c.text) {
-        _source = c.text;
-        _vector = null;
-      }
-      return IgnorePointer(child: SizedBox.expand(child: _svg()));
-    }
-    if (c.format != 'html') return Center(child: Text(l10n.widgetInvalid));
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        _active,
-        owner.viewport.cameraRevision,
-        owner.input.pinching,
-      ]),
-      builder: (context, _) {
-        final available = widget.focus || canvasFabricScale(owner, c) >= .45;
-        final enabled =
-            owner.mounted &&
-            owner.document?.cardById(c.id) == c &&
-            owner.document!.editable(c.layer) &&
-            !c.collapsed &&
-            canvasFabricEnabled(owner);
-        final running = live && enabled && available && _source == c.text;
-        if (!running) _release();
-        _source = c.text;
-        final colors = Theme.of(context).colorScheme;
-        return IgnorePointer(
-          ignoring: !enabled,
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (e) {
-              _pen = isPen(e);
-              if (_pen) _release();
-              if (!_pen && running && !widget.focus) {
-                _pointers.add(e.pointer);
-                owner.input.contacts.controlPointers.add(e.pointer);
-              }
-            },
-            onPointerUp: _releasePointer,
-            onPointerCancel: _releasePointer,
-            child: Stack(
-              fit: StackFit.expand,
+    return ValueListenableBuilder(
+      valueListenable: _session(owner),
+      child: widget.child,
+      builder: (context, lease, child) {
+        final card = owner.document?.cardById(lease?.id ?? '');
+        final visible =
+            lease?.split == true &&
+            card != null &&
+            card.format == 'html' &&
+            owner.document!.visible(card.layer);
+        return LayoutBuilder(
+          builder: (_, box) {
+            final width = box.maxWidth;
+            final expanded = full || width < 560;
+            final side = expanded ? width : width * ratio;
+            return Row(
               children: [
-                if (running)
-                  _LiveDemo(
-                    owner: owner,
-                    card: c,
-                    lease: _lease,
-                    focus: widget.focus,
-                    source: c.text,
-                  )
-                else
-                  ColoredBox(
-                    color: colors.surfaceContainerLow,
-                    child: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Padding(
-                          padding: const EdgeInsets.all(Space.md),
-                          child: FilledButton.tonalIcon(
-                            icon: const Icon(Icons.play_arrow_rounded),
-                            label: Text(l10n.widgetRun),
-                            onPressed: available
-                                ? () {
-                                    if (!_pen) _active.value = _lease;
-                                  }
-                                : _expand,
-                          ),
+                Expanded(
+                  child: Offstage(offstage: visible && expanded, child: child!),
+                ),
+                if (visible) ...[
+                  if (!expanded)
+                    MouseRegion(
+                      cursor: SystemMouseCursors.resizeColumn,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate: (e) =>
+                            setState(() => ratio = (ratio - e.delta.dx / width).clamp(.28, .72)),
+                        child: const SizedBox(width: 10, child: VerticalDivider(width: 1)),
+                      ),
+                    ),
+                  SizedBox(
+                    width: side,
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: SafeArea(
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Text(
+                                    card.title,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.titleSmall,
+                                  ),
+                                ),
+                                if (width >= 560)
+                                  IconButton(
+                                    onPressed: () => setState(() => full = !full),
+                                    icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen),
+                                  ),
+                                CloseButton(
+                                  onPressed: () {
+                                    full = false;
+                                    _session(owner).value = null;
+                                  },
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 1),
+                            Expanded(
+                              child: _LiveDemo(
+                                key: ObjectKey(card),
+                                owner: owner,
+                                card: card,
+                                lease: lease!,
+                                focus: true,
+                                source: card.text,
+                                scale: 1,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                Positioned(
-                  right: Space.xs,
-                  top: Space.xs,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (running)
-                        IconButton.filledTonal(
-                          icon: const Icon(Icons.stop_rounded),
-                          tooltip: l10n.widgetStop,
-                          onPressed: () => _active.value = null,
-                        ),
-                      if (!widget.focus)
-                        IconButton.filledTonal(
-                          icon: const Icon(Icons.open_in_full),
-                          tooltip: l10n.widgetFocus,
-                          onPressed: _expand,
-                        ),
-                    ],
-                  ),
-                ),
+                ],
               ],
-            ),
-          ),
+            );
+          },
         );
       },
     );
   }
 }
 
+Rect widgetScreenRect(StudyCard card, Offset Function(Offset) project, double zoom) {
+  final t = StudyCardTransform(card);
+  final size = t.layoutSize;
+  return project(t.toWorld(const Offset(0, cardHeaderHeight))) &
+      Size(size.width * zoom, (size.height - cardHeaderHeight) * zoom);
+}
+
+class WidgetScreenLayer extends StatelessWidget {
+  const WidgetScreenLayer(this.owner, {super.key});
+  final CanvasScope owner;
+  @override
+  Widget build(BuildContext context) {
+    final session = _session(owner);
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        session,
+        owner.viewport.cameraRevision,
+        owner.input.pinching,
+        owner.scene.revision,
+        owner.edits.selectionTransform.controls,
+      ]),
+      builder: (_, _) {
+        final lease = session.value;
+        if (lease == null || lease.split) return const SizedBox.shrink();
+        final doc = owner.document;
+        final card = doc?.cardById(lease.id);
+        if (card == null ||
+            !doc!.editable(card.layer) ||
+            !doc.visible(card.layer) ||
+            !card.onCanvas ||
+            card.collapsed ||
+            card.format != 'html' ||
+            StudyCardTransform(card).angle != 0 ||
+            !canvasFabricEnabled(owner)) {
+          if (!owner.input.pinching.value && !owner.transfer.snapshotting) {
+            scheduleMicrotask(() {
+              if (session.value == lease) session.value = null;
+            });
+          }
+          return const SizedBox.shrink();
+        }
+        final scale = canvasFabricScale(owner, card);
+        final rect = widgetScreenRect(card, owner.viewport.toScreen, scale);
+        if (rect.isEmpty ||
+            !rect.overlaps(Offset.zero & owner.viewport.size) ||
+            owner.edits.selectionTransform.transformSession != null) {
+          return const SizedBox.shrink();
+        }
+        return Stack(
+          children: [
+            Positioned.fromRect(
+              rect: rect,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerSignal: owner.viewport.scroll,
+                onPointerDown: (event) {
+                  if (isPen(event)) session.value = null;
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(10 * scale)),
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: _LiveDemo(
+                      key: ObjectKey(card),
+                      owner: owner,
+                      card: card,
+                      lease: lease,
+                      focus: false,
+                      source: card.text,
+                      scale: scale,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class StudyWidgetCard extends StatelessWidget {
+  const StudyWidgetCard({super.key, required this.owner, required this.card});
+  final CanvasScope owner;
+  final StudyCard card;
+  @override
+  Widget build(BuildContext context) {
+    if (card.format == 'svg') {
+      try {
+        return IgnorePointer(
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: SvgPicture.string(
+              cleanWidgetSvg(card.text),
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => Center(child: Text(l10n.widgetInvalid)),
+            ),
+          ),
+        );
+      } on FormatException {
+        return Center(child: Text(l10n.widgetInvalid));
+      }
+    }
+    if (card.format != 'html') return Center(child: Text(l10n.widgetInvalid));
+    return ValueListenableBuilder(
+      valueListenable: _session(owner),
+      builder: (_, lease, _) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) {
+          if (details.kind != PointerDeviceKind.stylus && details.kind != PointerDeviceKind.invertedStylus) {
+            _run(owner, card);
+          }
+        },
+        child: WidgetCover(card: card, showRun: lease?.id != card.id),
+      ),
+    );
+  }
+}
+
 class _LiveDemo extends StatefulWidget {
   const _LiveDemo({
+    super.key,
+    required this.scale,
     required this.owner,
     required this.card,
     required this.lease,
@@ -226,7 +311,8 @@ class _LiveDemo extends StatefulWidget {
   });
   final CanvasScope owner;
   final StudyCard card;
-  final Object lease;
+  final _Lease lease;
+  final double scale;
   final bool focus;
   final String source;
   @override
@@ -251,8 +337,7 @@ class _LiveDemoState extends State<_LiveDemo> {
       _doc.cardById(_card.id) == _card &&
       _card.text == _source &&
       _doc.editable(_card.layer);
-  bool get active =>
-      mounted && current && _active.value == widget.lease && !_failed;
+  bool get active => mounted && current && _session(_owner).value == widget.lease && !_failed;
 
   @override
   void didChangeDependencies() {
@@ -265,6 +350,21 @@ class _LiveDemoState extends State<_LiveDemo> {
     } else if (!mapEquals(_theme, next)) {
       _theme = next;
       if (_loaded) unawaited(_sendTheme());
+    }
+  }
+
+  @override
+  void didUpdateWidget(_LiveDemo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_loaded && widget.scale != oldWidget.scale) unawaited(_scale());
+  }
+
+  Future<void> _scale() async {
+    if (!active) return;
+    try {
+      await _controller?.runJavaScript("document.querySelector('iframe').style.zoom='${widget.scale}'");
+    } catch (_) {
+      if (active) setState(() => _failed = true);
     }
   }
 
@@ -286,10 +386,9 @@ class _LiveDemoState extends State<_LiveDemo> {
         widget.source,
         _card.responses['widget_state'] ?? '{}',
         _theme,
+        title: _card.title,
       );
-      final controller = WebViewController(
-        onPermissionRequest: (r) => r.deny(),
-      );
+      final controller = WebViewController(onPermissionRequest: (r) => r.deny());
       _controller = controller;
       final platform = controller.platform;
       if (platform is AndroidWebViewController) {
@@ -304,13 +403,13 @@ class _LiveDemoState extends State<_LiveDemo> {
       }
       await controller.setNavigationDelegate(
         NavigationDelegate(
-          onNavigationRequest: (r) =>
-              !_loaded && (r.url == 'about:blank' || r.url == 'about:srcdoc')
+          onNavigationRequest: (r) => !_loaded && (r.url == 'about:blank' || r.url == 'about:srcdoc')
               ? NavigationDecision.navigate
               : NavigationDecision.prevent,
           onPageFinished: (_) {
             if (!active) return;
             _loaded = true;
+            unawaited(_scale());
             unawaited(_sendTheme());
           },
           onWebResourceError: (e) {
@@ -323,10 +422,7 @@ class _LiveDemoState extends State<_LiveDemo> {
       if (!active) return;
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       if (!active) return;
-      await controller.addJavaScriptChannel(
-        'WidgetBridge',
-        onMessageReceived: (m) => _receive(m.message),
-      );
+      await controller.addJavaScriptChannel('WidgetBridge', onMessageReceived: (m) => _receive(m.message));
       if (!active) return;
       await controller.loadHtmlString(html);
       if (active) setState(() {});
@@ -343,8 +439,7 @@ class _LiveDemoState extends State<_LiveDemo> {
       final packet = jsonDecode(raw);
       if (packet is! Map || packet.length != 1) return;
       if (packet['jump'] case String link) {
-        if (link.length <= 256 &&
-            (!_jumps.isRunning || _jumps.elapsedMilliseconds >= 500)) {
+        if (link.length <= 256 && (!_jumps.isRunning || _jumps.elapsedMilliseconds >= 500)) {
           _jump(link);
         }
         return;
@@ -407,10 +502,7 @@ class _LiveDemoState extends State<_LiveDemo> {
       if (ref.lectureId.isNotEmpty &&
           ref.lectureId != id &&
           !_doc.cards.any(
-            (c) =>
-                c.type == 'lecture' &&
-                _doc.visible(c.layer) &&
-                c.sourceLectureId == ref.lectureId,
+            (c) => c.type == 'lecture' && _doc.visible(c.layer) && c.sourceLectureId == ref.lectureId,
           )) {
         return;
       }
@@ -427,21 +519,13 @@ class _LiveDemoState extends State<_LiveDemo> {
     if (target == null || !_doc.visible(target.layer) || !target.onCanvas) {
       return;
     }
-    final page =
-        int.tryParse(Uri.parse(raw).queryParameters['page'] ?? '') ?? 0;
-    if (page > 0 &&
-        (target.type != 'pdfdoc' && target.type != 'pdf' ||
-            page > target.pageCount)) {
+    final page = int.tryParse(Uri.parse(raw).queryParameters['page'] ?? '') ?? 0;
+    if (page > 0 && (target.type != 'pdfdoc' && target.type != 'pdf' || page > target.pageCount)) {
       return;
     }
     unawaited(
       _owner.evidence.focusSource(
-        StudyAnchor(
-          id: studyId(),
-          objectId: id,
-          kind: page > 0 ? 'pdf' : 'text',
-          page: page,
-        ),
+        StudyAnchor(id: studyId(), objectId: id, kind: page > 0 ? 'pdf' : 'text', page: page),
       ),
     );
   }
@@ -467,7 +551,13 @@ class _LiveDemoState extends State<_LiveDemo> {
   Widget build(BuildContext context) {
     if (_failed) return Center(child: Text(l10n.widgetInvalid));
     final controller = _controller;
-    if (controller == null) return Center(child: Text(l10n.widgetUnsupported));
+    if (controller == null) {
+      return WidgetCover(
+        card: widget.card,
+        showRun: false,
+        unsupported: !Platform.isAndroid && !Platform.isMacOS && !Platform.isIOS,
+      );
+    }
     return WebViewWidget(controller: controller);
   }
 }

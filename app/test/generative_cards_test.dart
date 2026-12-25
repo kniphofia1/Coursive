@@ -3,6 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:coursive/features/export/export_snapshot.dart';
 import 'package:coursive/features/study_canvas/drawer_shortcuts.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_widget_card.dart';
+import 'package:coursive/features/study_canvas/canvas_config.dart' show cardHeaderHeight;
 import 'package:coursive/features/study_canvas/study_drawer.dart';
 import 'package:coursive/l10n/l10n.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +26,36 @@ StudyCard demo(String id, double x) => StudyCard(
 );
 
 void main() {
+  test('inline viewport follows fractional camera and preserves header', () {
+    final card = demo('live', 140);
+    for (final zoom in [.8, 1.21, 1.5]) {
+      Offset project(Offset v) => v * zoom + const Offset(-67.5, 32);
+      final box = widgetScreenRect(card, project, zoom);
+      expect(box.topLeft, project(card.rect.topLeft + const Offset(0, cardHeaderHeight)));
+      expect((box.bottomRight - project(card.rect.bottomRight)).distance, lessThan(.001));
+    }
+  });
+
+  testWidgets('workbench resizes and closes without replacing canvas state', (t) async {
+    final doc = board()..cards.clear()..cards.add(demo('live', 140));
+    final surface = await fixture.open(t, DrawerApi(doc.json()));
+    await t.tap(byKey('study-tool-select'));
+    await t.pumpAndSettle();
+    final current = surface.currentState!.document!;
+    await t.tap(find.byTooltip(l10n.widgetFocus));
+    await t.pumpAndSettle();
+    final grip = find.byType(VerticalDivider);
+    final x = t.getCenter(grip).dx;
+    await t.drag(grip, const Offset(-90, 0));
+    await t.pumpAndSettle();
+    expect(t.getCenter(grip).dx, lessThan(x));
+    await t.tap(find.byType(CloseButton).last);
+    await t.pumpAndSettle();
+    expect(grip, findsNothing);
+    expect(surface.currentState!.document, same(current));
+    expect(current.cards.single.responses['widget_state'], '{"private":42}');
+    await fixture.close(t);
+  });
   testWidgets(
     'a managed shortcut retries locally without exposing its template in chat',
     (t) async {
