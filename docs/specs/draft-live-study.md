@@ -41,6 +41,8 @@ Exercise empty and damaged structures, concurrent saves, interrupted transfers, 
 
 ## Evidence
 
+The [drawer screenshot](../images/canvas-reviewed-drafts.png) uses a sample passage from the Flutter fixture. Attaching the passage exposes the interactive card shortcut. The controls above it show draft permission, visual access and the review step.
+
 [Generation tests](../../daemon/internal/bootstrap/adopt_test.go) cover switch rollback. [Join tests](../../daemon/internal/datasync/live_test.go) exercise pinned transport and foreign archives. [Recording tests](../../daemon/internal/server/video_recovery_test.go) check completeness and cancellation. [Card tests](../../app/test/generative_cards_test.dart) cover projection and the workbench. [Registry tests](../../agent/src/desk-mcp.test.mjs) exercise live schema replacement.
 
 [Replica tests](../../daemon/internal/datasync/cloud_delta_test.go) cover the publication protocol. [Append tests](../../daemon/internal/datasync/inline_test.go) check early refresh, tampering, stale generations, local writes and acknowledgement order.
