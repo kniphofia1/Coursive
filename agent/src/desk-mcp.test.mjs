@@ -74,3 +74,28 @@ test("a departed parent does not strand a bridge on inherited pipes", {
 	parent.send("exit");
 	await done;
 });
+
+test("replace a running registry and validator without replacing stdio", {timeout:15000}, async t=>{
+ const {cp,mkdtemp,rm,appendFile}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ const {join,dirname}=await import("node:path");
+ const dir=await mkdtemp(join(tmpdir(),"desk-live-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ for(const f of ["desk-mcp.mjs","desk-modules.mjs","desk-guidance.mjs","desk-tools.mjs","desk-app.mjs","desk-connection.mjs","tool-registry"])
+  await cp(join(dirname(entry),f),join(dir,f),{recursive:true});
+ const child=spawn(process.execPath,[join(dir,"desk-mcp.mjs")],{env:{...process.env,COURSIVE_DESK_URL:"http://127.0.0.1:1",COURSIVE_DESK_KEY:"fixture"}});
+ t.after(()=>child.kill());
+ const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+ const read=async()=>JSON.parse((await lines.next()).value);
+ const send=(id,method,params)=>child.stdin.write(JSON.stringify({jsonrpc:"2.0",id,method,params})+"\n");
+ send(1,"initialize");
+ assert.equal((await read()).result.capabilities.tools.listChanged,true);
+ await appendFile(join(dir,"tool-registry/scoped.mjs"),'\ndeskTools.push({name:"fresh",inputSchema:{type:"object",properties:{added:{type:"string"}},required:["added"]}});\n');
+ await appendFile(join(dir,"desk-guidance.mjs"),'\nvalidateArguments = () => {throw Error("new validator")};\n');
+ assert.equal((await read()).method,"notifications/tools/list_changed");
+ send(2,"tools/list");
+ assert.equal((await read()).result.tools.find(t=>t.name==="fresh").inputSchema.properties.added.type,"string");
+ send(3,"tools/call",{name:"fresh",arguments:{added:"ok"}});
+ assert.equal((await read()).result.content[0].text,"new validator");
+ child.stdin.end();
+});

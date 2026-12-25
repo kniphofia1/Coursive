@@ -1,26 +1,26 @@
-import {instructions,validateArguments,toolFailure} from "./desk-guidance.mjs";
-import {ExecutionContext,ToolRegistry} from "./tool-registry/index.mjs";
+import {watchRegistry} from "./desk-modules.mjs";
 // Local stdio MCP transport. The process never receives the application's owner token.
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { deskClient } from "./desk-tools.mjs";
-import { appDeskClient } from "./desk-app.mjs";
 const parent = process.ppid;
 const grant = process.argv[2] ? JSON.parse(await readFile(process.argv[2], "utf8")) :
   {url:process.env.COURSIVE_DESK_URL, key:process.env.COURSIVE_DESK_KEY};
-const client = grant.key ? deskClient(grant.url, grant.key) : appDeskClient();
-const registry = new ToolRegistry(new ExecutionContext(grant.key?"scoped":"app",{identity:"stdio",receiptScope:"session"}),[],client);
 const running = new Map();
 let closed = false;
 const send = response => !closed && process.stdout.write(JSON.stringify({jsonrpc:"2.0",...response})+"\n");
 const versions = ["2025-11-25","2025-06-18","2025-03-26","2024-11-05"];
+let initialized=false;
+const modules=await watchRegistry(grant,()=>{
+ if(initialized)send({method:"notifications/tools/list_changed"});
+});
 async function dispatch(req){
+ const {registry,client,validateArguments,instructions,toolFailure}=modules.read();
  if(req.jsonrpc!=="2.0" || typeof req.method!=="string")return;
  if(req.method==="notifications/cancelled"){running.get(req.params?.requestId)?.abort();return;}
  if(req.id==null)return;
  const reply = result=>send({id:req.id,result});
  switch(req.method){
- case "initialize":return reply({protocolVersion:versions.includes(req.params?.protocolVersion)?req.params.protocolVersion:versions[0],capabilities:{tools:{}},instructions:instructions(!!grant.key),serverInfo:{name:"coursive",version:"2.0"}});
+ case "initialize":initialized=true;return reply({protocolVersion:versions.includes(req.params?.protocolVersion)?req.params.protocolVersion:versions[0],capabilities:{tools:{listChanged:true}},instructions:instructions(!!grant.key),serverInfo:{name:"coursive",version:"2.0"}});
  case "ping":return reply({});
  case "tools/list":return reply({tools:registry.list()});
  case "tools/call":{
@@ -57,6 +57,7 @@ function shutdown(){
  if(closed) return;
  closed = true;
  clearInterval(parentWatch);
+ modules.close();
  for(const controller of running.values())controller.abort();
  running.clear();
  input.close();
