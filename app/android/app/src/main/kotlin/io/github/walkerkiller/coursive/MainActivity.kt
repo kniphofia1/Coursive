@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerCovers(this, flutterEngine.dartExecutor.binaryMessenger)
         materials = CanvasMaterialPicker(this)
         speech = OfflineSpeech(this, flutterEngine.dartExecutor.binaryMessenger)
         stylus = StylusBridge(this, flutterEngine.dartExecutor.binaryMessenger)

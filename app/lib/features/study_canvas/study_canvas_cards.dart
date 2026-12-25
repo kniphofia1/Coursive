@@ -16,6 +16,7 @@ import 'study_card.dart';
 import 'study_document.dart';
 import 'study_pdf_column.dart';
 import 'study_transform.dart';
+import 'study_widget_card.dart';
 
 enum _AsideAction { center, reader, source, fold, more }
 
@@ -529,7 +530,9 @@ mixin CanvasCards on SceneBase {
                                   Icons.center_focus_strong_rounded,
                                   () => canvasScope.viewport.centerCard(c),
                                 ),
-                                action(
+                                if(c.type=='widget'&&c.format=='html')
+                                  WidgetHeaderActions(canvasScope,c)
+                                else action(
                                   l10n.studyOpenMaterial,
                                   Icons.open_in_full_rounded,
                                   () => canvasScope.reader.openMaterialReader(c),
