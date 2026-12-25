@@ -124,7 +124,14 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			if s.Data != nil && r.Method != "GET" && pattern != "POST /api/desk/{kind}/{id}/focus/{view}/{action}" && pattern != "POST /api/courses/{id}/material-files/batches" && !strings.HasPrefix(r.URL.Path, "/api/sync") && !strings.HasPrefix(r.URL.Path, "/api/data") {
-				s.Data.Soon(s.Ctx)
+				var dir string
+				if pattern == "PUT /api/canvases/{id}/document" && s.Lib != nil && s.Lib.Native != nil {
+					graph := s.Lib.Native.Snapshot()
+					if board, ok := graph.Canvases[r.PathValue("id")]; ok {
+						dir = board.Dir(graph.Spaces[board.SpaceID])
+					}
+				}
+				s.Data.CanvasSaved(s.Ctx, dir)
 			}
 			if v != nil {
 				writeJSON(w, http.StatusOK, v)
@@ -453,6 +460,20 @@ func (s *Server) Handler() http.Handler {
 	})
 	h("GET /api/sync", func(http.ResponseWriter, *http.Request) (any, error) { return s.Data.Status(), nil })
 	h("PUT /api/sync", s.syncConfigure)
+	h("POST /api/sync/host", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			USB bool `json:"usb"`
+		}
+		if e := decode(r, &in); e != nil {
+			return nil, e
+		}
+		codes, e := s.Data.Host(r.Context(), in.USB)
+		if e != nil {
+			return nil, badRequest(e.Error())
+		}
+		s.Data.Soon(s.Ctx)
+		return map[string]any{"invites": codes}, nil
+	})
 	h("POST /api/sync/auto", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in struct {
 			Auto bool `json:"auto"`

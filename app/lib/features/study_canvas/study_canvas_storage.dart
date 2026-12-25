@@ -99,7 +99,7 @@ class DocumentRepository extends DocumentRepositoryBase {
   }
 
   @override
-  Future<void> loadDocument({Map? synced, int? replacingSeed, bool adoptingRemote = false}) async {
+  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false}) async {
     try {
       final rawDraft = !adoptingRemote && synced == null && document == null
           ? await persistence.recoveryDraft.read()
@@ -149,18 +149,20 @@ class DocumentRepository extends DocumentRepositoryBase {
       }
       canvasScope.viewport.motion.interrupt();
       canvasScope.viewport.visibility.reset();
-      canvasScope.evidence.closeAnchor();
-      canvasScope.evidence.resetMastery();
-      canvasScope.evidence.bookmarks.clear();
-      canvasScope.reader.readerEvidence.value = null;
-      canvasScope.evidence.evidenceFocus.value = canvasScope.evidence.locatedEvidence = null;
-      final oldControllers = canvasScope.reader.markdownScroll.values.toList();
-      canvasScope.reader.markdownScroll.clear();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        for (final controller in oldControllers) {
-          controller.dispose();
-        }
-      });
+      if (!targeted) {
+        canvasScope.evidence.closeAnchor();
+        canvasScope.evidence.resetMastery();
+        canvasScope.evidence.bookmarks.clear();
+        canvasScope.reader.readerEvidence.value = null;
+        canvasScope.evidence.evidenceFocus.value = canvasScope.evidence.locatedEvidence = null;
+        final oldControllers = canvasScope.reader.markdownScroll.values.toList();
+        canvasScope.reader.markdownScroll.clear();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          for (final controller in oldControllers) {
+            controller.dispose();
+          }
+        });
+      }
       canvasScope.edits.attach(d);
       canvasScope.viewport.motion.syncZoom(d);
       if (previous == null) unawaited(canvasScope.desk.restoreFolderUndo());
@@ -194,7 +196,7 @@ class DocumentRepository extends DocumentRepositoryBase {
         });
       }
       final initial = widget.initialCardId;
-      if (initial != null) {
+      if (initial != null && synced == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || document != d) return;
           canvasScope.transfer.showExportTarget(initial);
@@ -216,11 +218,21 @@ class DocumentRepository extends DocumentRepositoryBase {
   }
 
   @override
-  Future<void> refreshFromSync({bool refreshNotes = false}) async {
+  Future<void> refreshFromSync({bool refreshNotes = false, bool targeted = false}) async {
+    if (!mounted || persistence.remotePending) return;
+    void retry() {
+      if (!mounted || persistence.syncRetry?.isActive == true) return;
+      persistence.syncRetry = Timer(const Duration(milliseconds: 80), () {
+        if (mounted) unawaited(refreshFromSync(refreshNotes: refreshNotes, targeted: targeted));
+      });
+    }
+
     if (persistence.refreshing ||
-        !mounted ||
+        hasUnsavedEdits ||
+        persistence.saving != null ||
         canvasScope.edits.editingCanvas ||
         canvasScope.input.contacts.active) {
+      retry();
       return;
     }
     persistence.refreshing = true;
@@ -233,7 +245,12 @@ class DocumentRepository extends DocumentRepositoryBase {
                   ? await widget.api.get(path, {'known': d.baseHash})
                   : await widget.load())
               as Map;
-      if (!mounted || document != d || canvasScope.edits.editingCanvas || canvasScope.input.contacts.active) {
+      if (!mounted ||
+          document != d ||
+          hasUnsavedEdits ||
+          canvasScope.edits.editingCanvas ||
+          canvasScope.input.contacts.active) {
+        retry();
         return;
       }
       if ((remote['base_hash'] as String? ?? '') == d.baseHash) {
@@ -242,7 +259,7 @@ class DocumentRepository extends DocumentRepositoryBase {
         }
         return;
       }
-      await loadDocument(synced: remote);
+      await loadDocument(synced: remote, targeted: targeted);
     } catch (_) {
       // Leave the local document intact. The next sync retries the remote comparison.
     } finally {

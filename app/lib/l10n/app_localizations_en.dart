@@ -10,6 +10,44 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get restoreVideo => 'Restore video locally';
+
+  @override
+  String get drawerSee => 'Images';
+
+  @override
+  String get drawerReview => 'Review drafts';
+
+  @override
+  String get drawerApply => 'Auto-apply';
+
+  @override
+  String get syncHostStart => 'Start live host';
+
+  @override
+  String get syncHostPair => 'Wireless pairing';
+
+  @override
+  String get syncHostUsb => 'USB link';
+
+  @override
+  String get syncJoin => 'Enter pairing code';
+
+  @override
+  String get syncHostHint =>
+      'Select a reachable address. Each invite works once within five minutes.';
+
+  @override
+  String get syncAdopt => 'Back up and join';
+
+  @override
+  String get syncForeign =>
+      'Keep this library in a sibling folder and switch to the spaces and canvases in the backup. Device preferences stay local.';
+
+  @override
+  String get syncPin => 'TLS certificate fingerprint (optional)';
+
+  @override
   String get bundleShare => 'Share learning results';
 
   @override
@@ -9776,9 +9814,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get drawerPaste => '贴到画布';
-
-  @override
-  String get drawerReview => '预览待确认草稿';
 
   @override
   String get drawerContinue => '在右侧小 C 继续';

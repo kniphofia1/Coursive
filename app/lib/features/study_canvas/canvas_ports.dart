@@ -102,8 +102,8 @@ abstract class DocumentRepositoryBase extends CanvasComponent {
   bool get externalAttached; set externalAttached(bool value);
   Map<String, Object>? get externalViewport;
   Future<void> touchExternalDesk();
-  Future<void> loadDocument({Map? synced, int? replacingSeed, bool adoptingRemote = false});
-  Future<void> refreshFromSync({bool refreshNotes = false});
+  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false});
+  Future<void> refreshFromSync({bool refreshNotes = false, bool targeted = false});
   Future<void> resolveRemote(bool keepLocal);
   Future<bool> checkpointRecoveryDraft(StudyDocument d);
   void showSaveError(Object error);

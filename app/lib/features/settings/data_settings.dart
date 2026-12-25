@@ -519,29 +519,33 @@ class _RestoreDialogState extends State<_RestoreDialog> {
               if (n('skipped') > 0)
                 row(Icons.block_rounded, l10n.restoreSkipped, n('skipped')),
               const SizedBox(height: Space.lg),
-              SegmentedButton<String>(
-                segments: [
-                  ButtonSegment(
-                    value: 'merge',
-                    label: Text(l10n.restoreMerge),
-                    icon: Icon(Icons.merge_rounded),
-                  ),
-                  ButtonSegment(
-                    value: 'overwrite',
-                    label: Text(l10n.restoreOverwrite),
-                    icon: Icon(Icons.restore_rounded),
-                  ),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (s) => setState(() => _mode = s.first),
-              ),
-              const SizedBox(height: Space.sm),
-              Text(
-                _mode == 'merge'
-                    ? l10n.restoreMergeHint
-                    : l10n.restoreOverwriteHint,
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
+              if (p['foreign'] == true)
+                Text(l10n.syncForeign)
+              else ...[
+                SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'merge',
+                      label: Text(l10n.restoreMerge),
+                      icon: Icon(Icons.merge_rounded),
+                    ),
+                    ButtonSegment(
+                      value: 'overwrite',
+                      label: Text(l10n.restoreOverwrite),
+                      icon: Icon(Icons.restore_rounded),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (s) => setState(() => _mode = s.first),
+                ),
+                const SizedBox(height: Space.sm),
+                Text(
+                  _mode == 'merge'
+                      ? l10n.restoreMergeHint
+                      : l10n.restoreOverwriteHint,
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
             ],
           ),
         ),
@@ -554,7 +558,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
         FilledButton(
           onPressed: n('files') == 0
               ? null
-              : () => Navigator.pop(context, _mode),
+              : () => Navigator.pop(context, p['foreign'] == true ? 'adopt' : _mode),
           child: Text(l10n.commonRestore),
         ),
       ],

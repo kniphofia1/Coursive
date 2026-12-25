@@ -10,6 +10,42 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get restoreVideo => '恢复视频到本地';
+
+  @override
+  String get drawerSee => '看图';
+
+  @override
+  String get drawerReview => '预览待确认草稿';
+
+  @override
+  String get drawerApply => '自动落盘';
+
+  @override
+  String get syncHostStart => '开启实时主机';
+
+  @override
+  String get syncHostPair => '无线配对';
+
+  @override
+  String get syncHostUsb => 'USB 直连';
+
+  @override
+  String get syncJoin => '输入配对码';
+
+  @override
+  String get syncHostHint => '选择本机与另一设备能互通的地址。配对码仅可使用一次，5 分钟内有效。';
+
+  @override
+  String get syncAdopt => '备份并加入';
+
+  @override
+  String get syncForeign => '资料库不同。将本机原库保留在同级目录，切换至备份中的空间和画布。设备设置保留在本机。';
+
+  @override
+  String get syncPin => 'TLS 证书指纹（可选）';
+
+  @override
   String get bundleShare => '分享学习成果';
 
   @override
@@ -273,13 +309,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get skillHandout => '讲义草稿';
 
   @override
-  String get skillPropose => '提议画布修改';
+  String get skillPropose => '可提画布草稿';
 
   @override
   String get skillQuiz => '创建练习';
 
   @override
-  String get skillChat => '仅对话';
+  String get skillChat => '仅问答';
 
   @override
   String get skillGentle => '温和';
@@ -9664,9 +9700,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get drawerPaste => '贴到画布';
 
   @override
-  String get drawerReview => '预览待确认草稿';
-
-  @override
   String get drawerContinue => '在右侧小 C 继续';
 
   @override
@@ -11180,7 +11213,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get widgetRun => '运行演示';
 
   @override
-  String get widgetFocus => '放大交互';
+  String get widgetFocus => '右侧分屏实验台';
 
   @override
   String get widgetStop => '停止演示';
@@ -11198,7 +11231,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get widgetHtmlSummary => 'HTML 交互演示，请在 Coursive 中打开并运行。';
 
   @override
-  String get drawerDemo => '生成交互演示';
+  String get drawerDemo => '✨ 生成交互图卡';
 
   @override
   String get drawerManageShortcuts => '管理快捷指令';

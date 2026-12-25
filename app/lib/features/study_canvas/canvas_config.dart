@@ -67,11 +67,10 @@ Uri? webAddress(String? raw) {
 }
 
 class CanvasPersistence {
-  CanvasPersistence(String key, Api api)
-    : recoveryDraft = StudyRecoveryDraft(key, api.encodeCanvasText);
+  CanvasPersistence(String key, Api api) : recoveryDraft = StudyRecoveryDraft(key, api.encodeCanvasText);
   Object? loadError, saveError;
   Timer? _saveTimer;
-  Timer? syncCheck;
+  Timer? syncCheck, syncRetry;
   StreamSubscription? syncSubscription;
   bool remotePending = false, refreshing = false;
   Map? remoteDocument;
@@ -81,7 +80,7 @@ class CanvasPersistence {
   Future<bool>? saving;
   int savedEdit = 0;
 
-  void scheduleSave(VoidCallback save, {Duration delay = const Duration(seconds: 1)}) {
+  void scheduleSave(VoidCallback save, {Duration delay = const Duration(milliseconds: 240)}) {
     cancelSave();
     _saveTimer = Timer(delay, save);
   }

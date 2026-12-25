@@ -283,3 +283,6 @@ export async function replicationStatus() {
   if (status.folderVersion !== folderVersion) throw new Error("Unsupported replication format");
   return status;
 }
+
+// UI-only owner action. Pairing invitations must never enter a model tool result.
+export const startSyncHost = (usb = false) => api("POST", "/api/sync/host", {usb});

@@ -93,7 +93,7 @@ func (s *Service) folderScope(c config, local *LocalFolder) (folderScope, bool) 
 		name string
 		id   *fileID
 	}{
-		{nil, r.Library, &scope.Working}, {nil, r.Data, &scope.Private}, {local.root, ".", &scope.Exchange},
+		{nil, r.Library, &scope.Working}, {nil, r.Data, &scope.Private},
 	} {
 		stat := os.Stat
 		if dir.root != nil {
@@ -109,6 +109,15 @@ func (s *Service) folderScope(c config, local *LocalFolder) (folderScope, bool) 
 		if dir.id.Inode == 0 {
 			return scope, false
 		}
+	}
+	if local != nil {
+		info, err := local.root.Stat(".")
+		if err != nil || !info.IsDir() {
+			return scope, false
+		}
+		v := versionOf(local.root, ".", info)
+		scope.Exchange = v.ID
+		probes = append(probes, v)
 	}
 	name := filepath.Join(r.Library, spaces.Marker)
 	info, err := os.Lstat(name)

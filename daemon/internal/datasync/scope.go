@@ -8,6 +8,7 @@ import (
 	"fmt"
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
 	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"golang.org/x/text/unicode/norm"
 	"io/fs"
 	"os"
@@ -204,11 +205,15 @@ func (r Roots) checkLibraryBaseline(base map[string]folderEntry, local map[strin
 
 // ScanLibrary lists the library's files, sorted by path.
 func (r Roots) ScanLibrary(withMedia bool) ([]File, error) {
+	return r.scanLibrary(r.Library, withMedia)
+}
+
+func (r Roots) scanLibrary(start string, withMedia bool) ([]File, error) {
 	if err := checkScanRoot(r.Library); err != nil {
 		return nil, err
 	}
 	var out []File
-	err := filepath.WalkDir(r.Library, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -472,6 +477,25 @@ func writableOperation(dst string, commit func() error) error {
 	}
 	return err
 }
-func removeWorkingFile(dst string) error {
-	return writableOperation(dst, func() error { return os.Remove(dst) })
+func removeWorkingFile(dst, base string) error {
+	rel, err := filepath.Rel(base, dst)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return fs.ErrInvalid
+	}
+	if err = safeWorkingPath(dst, base); err != nil {
+		return err
+	}
+	if err = writableOperation(dst, func() error { return os.Remove(dst) }); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	root, openErr := os.OpenRoot(base)
+	if openErr == nil {
+		defer root.Close()
+		for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "spaces"; dir = path.Dir(dir) {
+			if !vault.PruneEmpty(root, dir) {
+				break
+			}
+		}
+	}
+	return err
 }

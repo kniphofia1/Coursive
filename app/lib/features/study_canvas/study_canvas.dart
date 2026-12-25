@@ -28,26 +28,6 @@ export 'study_edge_dock.dart'
     show StudyDockEdge, studyDockMargin, StudyDockPlacement, StudyEdgeDock, studyDockRect;
 export 'study_theme.dart' show StudyChrome;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class StudyCanvas extends StatefulWidget implements StudyCanvasConfig {
   const StudyCanvas({
     super.key,
@@ -234,7 +214,11 @@ class StudyCanvasState extends State<StudyCanvas>
           unawaited(_canvasScope.drawer.refreshLinkedNotes(d, noteId: data!['id'] as String));
         }
       }
-      if (e['type'] == 'sync_done' && (data?['downloaded'] as num? ?? 0) > 0) {
+      if (e['type'] == 'canvas_changed' &&
+          data?['reason'] == 'sync' &&
+          (data?['canvasIds'] as List?)?.contains(widget.canvasId) == true) {
+        unawaited(_canvasScope.repository.refreshFromSync(refreshNotes: true, targeted: true));
+      } else if (e['type'] == 'sync_done' && data?['targeted'] != true && (data?['downloaded'] as num? ?? 0) > 0) {
         unawaited(_canvasScope.repository.refreshFromSync(refreshNotes: true));
       }
     }, onError: (_) {});
@@ -334,6 +318,7 @@ class StudyCanvasState extends State<StudyCanvas>
     }
     _canvasScope.desk.deskPoll?.cancel();
     _canvasScope.repository.persistence.syncCheck?.cancel();
+    _canvasScope.repository.persistence.syncRetry?.cancel();
     if (_canvasScope.viewport.viewportTimer?.isActive ?? false) _canvasScope.viewport.saveViewport();
     for (final timer in _canvasScope.desk.deskReadTimers.values) {
       timer.cancel();

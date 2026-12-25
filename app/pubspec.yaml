@@ -7,6 +7,7 @@ environment:
   sdk: ^3.13.5
 
 dependencies:
+  qr: ^3.0.3
   crypto: ^3.0.7
   animations: ^3.0.0
   dynamic_color: ^2.1.0

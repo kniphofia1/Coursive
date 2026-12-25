@@ -63,6 +63,9 @@ func (h *DaemonHost) start() error {
 	if err := os.MkdirAll(filepath.Dir(h.root), 0700); err != nil {
 		return err
 	}
+	if err := h.recoverJoin(); err != nil {
+		return err
+	}
 	if err := upgrade.Recover(h.root); err != nil {
 		return err
 	}

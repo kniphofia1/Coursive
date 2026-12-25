@@ -3,6 +3,7 @@
 package cloudsync
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -108,6 +109,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("ETag", etag(b))
+		if len(b) > 1024 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			defer gz.Close()
+			gz.Write(b)
+			return
+		}
 		w.Write(b)
 		return
 	}
@@ -123,7 +131,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.object(w, r, file)
 		return
 	}
-	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+	body := http.MaxBytesReader(w, r.Body, 34<<20)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		gz, e := gzip.NewReader(body)
+		if e != nil {
+			w.WriteHeader(400)
+			return
+		}
+		defer gz.Close()
+		body = gz
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(w, body, 32<<20))
 	if err != nil || !json.Valid(b) {
 		w.WriteHeader(400)
 		return

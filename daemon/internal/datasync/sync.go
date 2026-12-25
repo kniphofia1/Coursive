@@ -54,7 +54,10 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 		// A completion observer may immediately disconnect or start another
 		// round. Release the old round before delivering the event.
 		if completed != nil {
-			s.publish("sync_done", *completed)
+			s.publish("sync_done", struct {
+				Result
+				Targeted bool `json:"targeted"`
+			}{*completed, true})
 		}
 	}()
 	s.mu.Lock()
@@ -87,6 +90,9 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 	}
 	// A manual recovery must allow one subsequent automatic admission.
 	recovering := s.indexPausedLocked()
+	if admit != nil && s.cfg.Kind == "cloud" && s.cfg.PendingSave && s.dirtyCanvas != "" && !recovering {
+		ctx = context.WithValue(ctx, scanHint{}, s.dirtyCanvas)
+	}
 	generation := s.saveGeneration
 	epoch := s.epoch
 	ctx, cancel := context.WithCancel(ctx)
@@ -102,6 +108,9 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 	s.control.Unlock()
 	s.setProgress(&Progress{Step: "连接同步资料库"})
 	res, err := s.transfer(ctx, admit != nil)
+	if err != nil || res.Downloaded != 0 || res.Deleted != 0 || res.Partial || res.ConflictDir != "" {
+		s.burst = nil
+	}
 	res.At = time.Now().UnixMilli()
 	if err != nil {
 		res.Error = err.Error()

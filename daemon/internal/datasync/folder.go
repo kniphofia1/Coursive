@@ -36,6 +36,14 @@ func (s *Service) folderVideo(requested *bool) *bool {
 }
 
 func (s *Service) configureFolder(ctx context.Context, in Settings, epoch uint64) (Status, error) {
+	if in.Pair != "" {
+		if in.Kind != "cloud" {
+			return Status{}, errLineage
+		}
+		if err := redeem(ctx, &in); err != nil {
+			return Status{}, err
+		}
+	}
 	kind := "folder"
 	if in.URL != "" {
 		kind = "webdav"
@@ -46,7 +54,7 @@ func (s *Service) configureFolder(ctx context.Context, in Settings, epoch uint64
 	if in.Kind == "cloud" && strings.TrimSpace(in.URL) == "" {
 		return Status{}, errors.New("请填写云服务地址")
 	}
-	c := config{FullLibrary: true, Kind: kind, BridgeURL: in.BridgeURL, Auto: in.Auto, Video: s.folderVideo(in.Video)}
+	c := config{TLSPin: in.TLSPin, Embedded: in.embedded, FullLibrary: true, Kind: kind, BridgeURL: in.BridgeURL, Auto: in.Auto, Video: s.folderVideo(in.Video)}
 	pass := ""
 	// Verify the destination before replacing the active configuration.
 	if addr := strings.TrimSpace(in.URL); addr != "" {
@@ -55,6 +63,9 @@ func (s *Service) configureFolder(ctx context.Context, in Settings, epoch uint64
 			return Status{}, err
 		}
 		c.URL, c.Folder, c.User = norm, folder, strings.TrimSpace(in.User)
+		if in.Pass == nil && kind == "cloud" && c.TLSPin != s.Status().TLSPin {
+			return Status{}, errors.New("更改证书指纹需要重新配对")
+		}
 		if in.Pass == nil && s.Status().Kind != kind {
 			in.Pass = new(string)
 		}
@@ -114,6 +125,17 @@ func (s *Service) configureFolder(ctx context.Context, in Settings, epoch uint64
 			return Status{}, e
 		}
 	} else if e = s.preflight(ctx, f, c); e != nil {
+		if s.Adopt != nil && errors.Is(e, errLineage) && in.Switch {
+			if e = s.stageJoin(ctx, f, c, in, epoch); errors.Is(e, ErrConfirmJoin) && in.Pair != "" {
+				s.mu.Lock()
+				if epoch == s.epoch {
+					s.pairRetry = &in
+				}
+				s.mu.Unlock()
+			} else if e == nil {
+				return s.Status(), nil
+			}
+		}
 		return Status{}, e
 	}
 	if dav, ok := f.Transport.(*WebDAV); ok {
@@ -205,8 +227,17 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	// Only real directory grants need the marker to select a digest cache.
 	var snapshot *roundSnapshot
 	var profileErr error
+	var cache *folderCache
 	if !c.localExchange() || s.seed != nil {
-		snapshot, profileErr = s.snapshot(ctx, c.Video, nil)
+		if s.seed == nil {
+			if scope, ok := s.folderScope(c, nil); ok {
+				if id, e := s.Roots.archiveLibraryID(); e == nil && id != "" {
+					scope.Library = id
+					cache = scope.load(s.Roots.Data)
+				}
+			}
+		}
+		snapshot, profileErr = s.snapshot(ctx, c.Video, cache)
 		if snapshot == nil {
 			return result, profileErr
 		}
@@ -228,7 +259,6 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	var scope folderScope
 	var controls map[string]fileVersion
 	var localFolder *LocalFolder
-	var cache *folderCache
 	var reusable bool
 	if c.localExchange() && s.seed == nil {
 		localFolder = f.localFolder()
@@ -282,7 +312,11 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 			return result, e
 		}
 	}
-	manifests, mapping, e := s.roundBootstrap(ctx, f, marker, cache)
+	var exchangeCache *folderCache
+	if localFolder != nil {
+		exchangeCache = cache
+	}
+	manifests, mapping, e := s.roundBootstrap(ctx, f, marker, exchangeCache)
 	if errors.Is(e, os.ErrNotExist) {
 		return Result{Partial: true, Waiting: 1}, nil
 	}
@@ -318,7 +352,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	}
 	var listed map[string]bool
 	if saf, ok := f.Transport.(*AndroidSAF); ok {
-		listed, e = saf.objects(ctx)
+		listed, e = saf.probeBatch(ctx, local, hashes)
 		if e != nil {
 			return result, e
 		}
@@ -339,7 +373,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	}
 	defer lease.close()
 	stage := filepath.Join(s.Roots.Data, lease.name)
-	inventory := &objectInventory{listed: listed, snapshot: snapshot, local: localFolder, cache: cache, stage: stage}
+	inventory := &objectInventory{listed: listed, snapshot: snapshot, local: localFolder, cache: exchangeCache, stage: stage}
 	checked := 0
 	for p := range paths {
 		if checked%50 == 0 {
@@ -353,7 +387,13 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		old, known := base.Files[p]
 		h := hashes[p]
 		if present && !verified[h] {
-			uploaded, err := s.ensureObject(ctx, f, lf, h, inventory)
+			var uploaded bool
+			var err error
+			if c.Embedded && s.cloneObject(ctx, lf, h) {
+				uploaded = true
+			} else {
+				uploaded, err = s.ensureObject(ctx, f, lf, h, inventory)
+			}
 			if err != nil {
 				return result, fmt.Errorf("%s (%s): %w", p, hashPrefix(h), err)
 			}
@@ -737,7 +777,11 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		}
 	}
 	if cache != nil && !result.Partial && result.Waiting == 0 && failed == (RefreshScope{}) {
-		s.finishFolder(ctx, f, c, cache, controls, marker, mapping, own, out, next, enabled)
+		if localFolder != nil {
+			s.finishFolder(ctx, f, c, cache, controls, marker, mapping, own, out, next, enabled)
+		} else {
+			cache.save(s.Roots.Data)
+		}
 	}
 	return result, nil
 }

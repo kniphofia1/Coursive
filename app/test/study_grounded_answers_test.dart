@@ -224,6 +224,32 @@ void main() {
   );
 
   testWidgets(
+    'targeted refresh retains the reader and only applies its own canvas', (t) async {
+      final doc = canvas();
+      final api = fixture.FixtureApi(doc.json());
+      final key = await openWith(t, [], doc: doc, api: api);
+      final local = key.currentState!.document!;
+      final camera = local.camera;
+      final zoom = local.zoom;
+      final replacement = StudyDocument.fromJson(api.doc)..baseHash = 'updated';
+      api.doc = replacement.json();
+      void notify(String id) => api.syncEvents.add({
+        'type': 'canvas_changed',
+        'data': {'reason':'sync','canvasIds':[id]},
+      });
+      notify('elsewhere');
+      await t.pumpAndSettle();
+      expect(key.currentState!.document, same(local));
+      notify(key.currentState!.widget.canvasId);
+      await t.pumpAndSettle();
+      final updated = key.currentState!.document!;
+      expect(updated.baseHash, 'updated');
+      expect(updated.camera, camera);
+      expect(updated.zoom, zoom);
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
     'document replacement discards prior navigation and card scroll positions',
     (t) async {
       final doc = canvas();

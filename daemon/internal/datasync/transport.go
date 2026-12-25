@@ -504,3 +504,63 @@ func (f *LocalFolder) version(name string) (fileVersion, error) {
 	}
 	return versionOf(f.root, name, fi), nil
 }
+
+// SAF names are hints only. Positive hits are still read and verified by
+// objectInventory because a document provider can replace files externally.
+func (f *AndroidSAF) probeBatch(ctx context.Context, files map[string]File, hashes map[string]string) (map[string]bool, error) {
+	present := map[string]bool{}
+	batch := map[string]int64{}
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		data, _ := json.Marshal(batch)
+		req, e := http.NewRequestWithContext(ctx, "POST", f.remote+"/missing", bytes.NewReader(data))
+		if e != nil {
+			return e
+		}
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		resp, e := f.request(req)
+		if e != nil {
+			return e
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == 400 || resp.StatusCode == 404 || resp.StatusCode == 405 {
+			return errors.ErrUnsupported
+		}
+		if resp.StatusCode != 200 {
+			return errBridge
+		}
+		var missing []string
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&missing) != nil || missing == nil {
+			return errObjectMismatch
+		}
+		for _, h := range missing {
+			if _, ok := batch[h]; !ok {
+				return errObjectMismatch
+			}
+			delete(batch, h)
+		}
+		for h := range batch {
+			present[h] = true
+		}
+		clear(batch)
+		return nil
+	}
+	for p, v := range files {
+		batch[hashes[p]] = v.Size
+		if len(batch) == 4096 {
+			if e := flush(); errors.Is(e, errors.ErrUnsupported) {
+				return f.objects(ctx)
+			} else if e != nil {
+				return nil, e
+			}
+		}
+	}
+	if e := flush(); errors.Is(e, errors.ErrUnsupported) {
+		return f.objects(ctx)
+	} else if e != nil {
+		return nil, e
+	}
+	return present, nil
+}
