@@ -47,11 +47,16 @@ func (s *Service) Run(ctx context.Context) {
 		} else {
 			delay = pollInterval
 		}
-		deadline, cancel := context.WithTimeout(ctx, delay)
-		if delay != pollInterval || !s.waitCloud(deadline) {
-			<-deadline.Done()
+		// The folder polling interval limits retries, not the lifetime of
+		// a healthy change request. The host holds that request for 20s.
+		started := time.Now()
+		if delay != pollInterval || !s.waitCloud(ctx) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay - time.Since(started)):
+			}
 		}
-		cancel()
 		if ctx.Err() != nil {
 			return
 		}
@@ -100,13 +105,22 @@ func (s *Service) cancelPendingSyncLocked() {
 	}
 }
 
+func (s *Service) cancelWatchLocked() {
+	if s.watchCancel != nil {
+		s.watchCancel()
+	}
+}
+
 func (s *Service) resetAutomaticSyncLocked() {
+	s.cancelWatchLocked()
 	s.cancelPendingSyncLocked()
 	s.idle = nil
 	s.restoreIdle = false
 	s.lastPoll = time.Time{}
 	s.lastResume = time.Time{}
 	s.cloudHeads = nil
+	s.cloudBoot = cloudBootstrap{}
+	s.cloudHint = verifiedHead{}
 }
 
 func (s *Service) scheduleSyncLocked(ctx context.Context, pending *pendingSync, delay time.Duration) {

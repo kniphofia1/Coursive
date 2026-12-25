@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -149,5 +150,20 @@ func TestLinkOriginRedirectAndDownloadBounds(t *testing.T) {
 	size = 5
 	if _, err := p.download(t.Context(), a, io.Discard, 5); err == nil {
 		t.Fatal("accepted truncated transfer")
+	}
+}
+
+func TestVideoRateLimitSurvivesLinkSelection(t *testing.T) {
+	r, _ := newRegistry(t)
+	p := install(t, r, "links")
+	p.declaration.Capabilities = []string{CapURLImport, CapSubtitles}
+	_, _, err := r.ResolveVideo(t.Context(), "", p.ID, "limited.1")
+	var se *Error
+	if !errors.As(err, &se) || se.Kind != KindRateLimited {
+		t.Fatal(err)
+	}
+	_, _, err = r.ResolveVideo(t.Context(), "", "other/id", "limited.1")
+	if !errors.As(err, &se) || se.Kind != KindUnavailable {
+		t.Fatal("unrelated source was contacted", err)
 	}
 }

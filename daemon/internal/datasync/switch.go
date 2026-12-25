@@ -37,6 +37,7 @@ func (s *Service) BeginSwitch(parent context.Context, in Settings) (Status, erro
 		in.Adopt = true
 	}
 	s.pairRetry = nil
+	s.cancelWatchLocked()
 	if s.switchCancel != nil {
 		s.switchCancel()
 	}

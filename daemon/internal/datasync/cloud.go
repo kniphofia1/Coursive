@@ -56,8 +56,9 @@ func (f *CloudTransport) request(ctx context.Context, method, p string, r io.Rea
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	if condition == "*" {
-		req.Header.Set("If-None-Match", "*")
+	conditionalRead := method == "GET" && condition != ""
+	if condition == "*" || conditionalRead {
+		req.Header.Set("If-None-Match", condition)
 	} else if condition != "" {
 		req.Header.Set("If-Match", condition)
 	}
@@ -77,6 +78,13 @@ func (f *CloudTransport) request(ctx context.Context, method, p string, r io.Rea
 	resp, err := f.client.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if conditionalRead && resp.StatusCode == http.StatusNotModified {
+		if resp.Header.Get("ETag") != condition {
+			resp.Body.Close()
+			return nil, ErrChanged
+		}
+		return resp, nil
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return resp, nil
@@ -124,9 +132,18 @@ func (f *CloudTransport) open(ctx context.Context, p string) (io.ReadCloser, err
 	if f.round != nil && strings.HasPrefix(p, "devices/") {
 		return f.fetchHead(ctx, p)
 	}
-	resp, err := f.request(ctx, "GET", p, nil, "")
+	var tag string
+	if f.round != nil && f.round.boot.body != nil && p == "objects/"+f.round.boot.hash {
+		tag = `"` + f.round.boot.hash + `"`
+	}
+	resp, err := f.request(ctx, "GET", p, nil, tag)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotModified {
+		resp.Body.Close()
+		// fetchRecord checks the digest on cached and downloaded bytes alike.
+		return io.NopCloser(bytes.NewReader(f.round.boot.body)), nil
 	}
 	if !strings.HasPrefix(p, "objects/") {
 		tag := resp.Header.Get("ETag")

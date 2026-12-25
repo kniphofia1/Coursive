@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"slices"
@@ -155,6 +156,7 @@ func (p *Provider) Captions(ctx context.Context, ref string) ([]pluginfabric.Cue
 // ResolveVideo limits URL matching to enabled importers for the declared
 // origin. Provider references are opaque and never sent to another plugin.
 func (r *Registry) ResolveVideo(ctx context.Context, link, provider, ref string) (*Provider, ResolvedLink, error) {
+	var failure *Error
 	for _, p := range r.Providers() {
 		if !p.ImportsLinks() || provider != "" && p.ID != provider || link != "" && !p.approvedHost(link) {
 			continue
@@ -169,6 +171,15 @@ func (r *Registry) ResolveVideo(ctx context.Context, link, provider, ref string)
 		if ctx.Err() != nil {
 			return nil, ResolvedLink{}, ctx.Err()
 		}
+		// Another approved importer may succeed. Keep the actionable reason
+		// if none can supply a complete recording.
+		var se *Error
+		if failure == nil && errors.As(e, &se) && (se.Kind == KindRateLimited || se.Kind == KindAuthRequired) {
+			failure = se
+		}
+	}
+	if failure != nil {
+		return nil, ResolvedLink{}, failure
 	}
 	return nil, ResolvedLink{}, errorf(KindUnavailable, "未找到能提供完整视频的来源，请检查插件或选择本机视频")
 }

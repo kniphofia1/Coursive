@@ -431,3 +431,43 @@ func TestRestoreIndexesWithinTheLibraryBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestLongPollSurvivesFolderTickAndStopsOnDisable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDevice(t)
+		d.cfg = config{Kind: "cloud", URL: "http://127.0.0.1/", User: "user", Pass: "sealed:test", FullLibrary: true, Auto: true}
+		d.loaded = true
+		d.cloudTarget = d.cfg.targetID()
+		d.lastPoll = time.Now()
+		requests, stopped := 0, 0
+		d.HC = &http.Client{Transport: webdavRoundTrip(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Query().Get("wait") != "1" {
+				t.Error("unexpected reconciliation")
+			}
+			requests++
+			<-r.Context().Done()
+			stopped++
+			return nil, r.Context().Err()
+		})}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go d.Run(ctx)
+		time.Sleep(19 * time.Second)
+		synctest.Wait()
+		if requests != 1 || stopped != 0 {
+			t.Fatalf("poll requests %d cancellations %d", requests, stopped)
+		}
+		if _, err := d.SetAuto(false); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if stopped != 1 {
+			t.Fatal("disabled listener remained connected")
+		}
+		time.Sleep(40 * time.Second)
+		synctest.Wait()
+		if requests != 1 {
+			t.Fatal("reconnected after disable")
+		}
+	})
+}

@@ -52,6 +52,9 @@ type Service struct {
 	cloudCursor int64
 	cloudTarget string
 	cloudHeads  map[string][]byte
+	cloudBoot   cloudBootstrap
+	cloudHint   verifiedHead
+	watchCancel context.CancelFunc
 	seed        Transport
 
 	Launch              func(func())
@@ -731,6 +734,7 @@ func (s *Service) SetAuto(auto bool) (Status, error) {
 	}
 	s.cfg = next
 	if !auto {
+		s.cancelWatchLocked()
 		s.cancelPendingSyncLocked()
 	}
 	s.mu.Unlock()
