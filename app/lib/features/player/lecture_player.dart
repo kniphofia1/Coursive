@@ -598,6 +598,15 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     if (drift > 1200) p.seek(main);
   }
 
+  Future<void> playRestored() async {
+    if (_disposed || _switching) return;
+    final at = positionMs;
+    await _loadMedia(l10n.commonLocal, at, null);
+    if (_disposed || _switching || sources.isEmpty) return;
+    position.value = Duration(milliseconds: at);
+    await play();
+  }
+
   Future<void> openCitedTime(int ms) async {
     if (media?.transcriptOnly != true) {
       seekTo(ms);

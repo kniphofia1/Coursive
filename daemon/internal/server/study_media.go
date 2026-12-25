@@ -18,6 +18,7 @@ import (
 )
 
 type studyMediaTask struct {
+	recovery                    bool
 	notebook                    bool
 	owner                       *Server
 	lecture, id, state, message string

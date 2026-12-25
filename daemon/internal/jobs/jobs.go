@@ -975,3 +975,13 @@ func (m *Manager) runTranscript(ctx context.Context, j store.Job, p progressFn) 
 	}
 	return m.removeVideoAfterTranscript(ctx, j.LectureID, p)
 }
+
+// RecoverVideo uses the same stream selection, refresh and atomic publisher
+// as the download queue, without scheduling a second transcript job.
+func (m *Manager) RecoverVideo(ctx context.Context, course, lecture string, progress func(int64, int64)) error {
+	return m.runVideo(ctx, store.Job{CourseID: course, LectureID: lecture, Kind: "video"}, func(update func(*store.Job)) {
+		var j store.Job
+		update(&j)
+		progress(j.DoneBytes, j.TotalBytes)
+	})
+}

@@ -52,21 +52,30 @@ func (s *Server) media(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return localResult()
 	}
+	fallback := func(e error) (any, error) {
+		if localStream != nil {
+			return localResult()
+		}
+		if l.Segments > 0 || slices.Contains(l.Assets, "transcript") {
+			return map[string]any{"streams": []playStream{}, "duration": l.DurationS, "transcript_only": true}, nil
+		}
+		return nil, e
+	}
 	p, err := s.source(ctx, l.CourseID)
 	if err != nil || !p.SignedIn() {
 		if localStream != nil {
 			return localResult()
 		}
 		if err != nil {
-			return nil, err
+			return fallback(err)
 		}
 	}
 	m, err := p.Media(ctx, l.CourseID, id)
 	if err != nil {
-		if localStream != nil {
-			return localResult()
-		}
-		return nil, err
+		return fallback(err)
+	}
+	if len(m.Streams) == 0 && (localStream != nil || l.Segments > 0 || slices.Contains(l.Assets, "transcript")) {
+		return fallback(nil)
 	}
 	thumb := ""
 	if len(m.Streams) > 0 {

@@ -61,6 +61,9 @@ func (s *Server) mediaBinding(w http.ResponseWriter, r *http.Request) (any, erro
 	if len(refs) == 0 {
 		return nil, badRequest("未找到可重连的视频")
 	}
+	if card != nil && card.Type == "video" && (q.Action == "restore" || upload && r.URL.Query().Get("restore") == "1") {
+		return s.restoreCard(w, r, *card.MediaRef, upload)
+	}
 	if q.Action == "match" {
 		// Android content providers are readable only by the app. Stream a
 		// private, disposable cache copy instead of importing a second material.
