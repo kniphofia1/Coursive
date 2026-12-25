@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import 'package:path_provider/path_provider.dart';
 
@@ -47,6 +48,29 @@ class _Covers {
   }
 }
 
+// Layout can separate a label and a value even when the source has no
+// whitespace between them. Keep that boundary in the text-only cover.
+String _coverText(String source) {
+  final body = html.parse(source).body;
+  if (body == null) return '';
+  final pending = <dom.Node>[body];
+  final text = StringBuffer();
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    if (node is dom.Text) {
+      text.write(node.data);
+      text.write(' ');
+    } else if (node is dom.Element &&
+        node.localName != 'script' &&
+        node.localName != 'style' &&
+        node.localName != 'template' &&
+        !node.attributes.containsKey('hidden')) {
+      pending.addAll(node.nodes.reversed);
+    }
+  }
+  return text.toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+}
+
 class WidgetCover extends StatefulWidget {
   const WidgetCover({super.key, required this.card, this.showRun = true, this.unsupported = false});
   final StudyCard card;
@@ -79,11 +103,7 @@ class _WidgetCoverState extends State<WidgetCover> {
     final next = sha256.convert(utf8.encode(jsonEncode([2, source, theme, width, card.title]))).toString();
     if (next == key) return;
     key = next;
-    final tree = html.parse(source);
-    for (final node in tree.querySelectorAll('style,script')) {
-      node.remove();
-    }
-    description = tree.body?.text.trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
+    description = _coverText(source);
     future = null;
     if (!Platform.isMacOS && !Platform.isAndroid) return;
     try {

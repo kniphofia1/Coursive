@@ -36,6 +36,20 @@ void main() {
     }
   });
 
+  testWidgets('text cover separates adjacent values and omits hidden content', (t) async {
+    final data = demo('fallback', 140).json()
+      ..['text'] =
+          '<section><span>Phase 6</span><strong>20°</strong></section>'
+          '<style>span { display: flex }</style><script>let x = 42;</script>'
+          '<p hidden>Hidden</p><button>Step &amp; run</button>';
+    final doc = board()
+      ..cards.clear()
+      ..cards.add(StudyCard.fromJson(data));
+    await fixture.open(t, DrawerApi(doc.json()));
+    expect(find.text('Phase 6 20° Step & run'), findsOneWidget);
+    await fixture.close(t);
+  });
+
   testWidgets('workbench resizes and closes without replacing canvas state', (t) async {
     final doc = board()..cards.clear()..cards.add(demo('live', 140));
     final surface = await fixture.open(t, DrawerApi(doc.json()));
