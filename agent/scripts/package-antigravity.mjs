@@ -26,7 +26,7 @@ export async function packageAntigravity(destination) {
   const manifest = JSON.parse(await readFile(join(source, "plugin.json"), "utf8"));
   await writeFile(join(destination, "plugin.json"), JSON.stringify({ ...manifest, logo }, null, 2) + "\n");
   for (const name of [
-    "desk-mcp", "desk-tools", "desk-guidance", "desk-app", "desk-connection",
+    "desk-mcp", "desk-modules", "desk-tools", "desk-guidance", "desk-app", "desk-connection",
     "tool-registry/index", "tool-registry/app", "tool-registry/scoped",
   ]) {
     await copy(join(root, "src", name + ".mjs"), "scripts/" + name + ".mjs");
