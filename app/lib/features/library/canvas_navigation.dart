@@ -14,12 +14,12 @@ Future<void> openCanvasSummary(
   final settings = request is String
       ? RouteSettings(name: '/desk-action/$request')
       : null;
-  if (id.startsWith('lec:')) {
+  if (canvas['lectureId'] case final String lectureId when lectureId.isNotEmpty) {
     await Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute(
         settings: settings,
         builder: (_) => PlayerPage(
-          lectureId: id.substring(4),
+          lectureId: lectureId,
           startInCanvas: true,
           canvasCardId: initialCardId,
         ),

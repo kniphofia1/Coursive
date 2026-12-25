@@ -38,8 +38,9 @@ StudyShape? recognizeStudyShape(List<Offset> input, {double zoom = 1}) {
       input.length > 20000 ||
       !zoom.isFinite ||
       zoom <= 0 ||
-      input.any((p) => !p.dx.isFinite || !p.dy.isFinite))
+      input.any((p) => !p.dx.isFinite || !p.dy.isFinite)) {
     return null;
+  }
   final samples = _resample(input, 128);
   if (samples.length < 3) return null;
   final bounds = _bounds(samples),
@@ -63,8 +64,9 @@ StudyShape? recognizeStudyShape(List<Offset> input, {double zoom = 1}) {
   if (arrow != null) return arrow;
   if (chord > math.max(10 / zoom, diagonal * .24) ||
       bounds.shortestSide * zoom < 18 ||
-      length < diagonal * 2)
+      length < diagonal * 2) {
     return null;
+  }
   final ring = _resample([...samples, samples.first], 128);
   return _polygon(ring, diagonal, length) ?? _ellipse(ring, zoom);
 }
@@ -116,14 +118,16 @@ StudyShape? _polygon(List<Offset> ring, double diagonal, double length) {
     final u = q - p, v = r - q, cross = _cross(u, v);
     if (u.distance < diagonal * .13 ||
         cross.abs() < u.distance * v.distance * .18 ||
-        turn * cross < 0)
+        turn * cross < 0) {
       return null;
+    }
     turn = cross;
     area += _cross(p, q);
   }
   final closed = [...vertices, vertices.first];
-  if (area.abs() < diagonal * diagonal * .12 || length / _length(closed) > 1.15)
+  if (area.abs() < diagonal * diagonal * .12 || length / _length(closed) > 1.15) {
     return null;
+  }
   // Rounded arcs must not become polygons merely because simplification
   // produced a few vertices. Most samples must lie close to fitted edges.
   var error = 0.0;
@@ -171,8 +175,9 @@ StudyShape? _arrow(List<Offset> samples, double diagonal) {
   if (v.length != 5) return null;
   final start = v[0], tip = (v[1] + v[3]) / 2;
   final shaft = tip - start, length = shaft.distance;
-  if (length < diagonal * .7 || (v[1] - v[3]).distance > length * .08)
+  if (length < diagonal * .7 || (v[1] - v[3]).distance > length * .08) {
     return null;
+  }
   final axis = shaft / length, normal = Offset(-axis.dy, axis.dx);
   final a = v[2] - tip, b = v[4] - tip;
   final backA = -_dot(a, axis), backB = -_dot(b, axis);
@@ -187,8 +192,9 @@ StudyShape? _arrow(List<Offset> samples, double diagonal) {
       sideA.abs() > length * .4 ||
       sideB.abs() > length * .4 ||
       (a.distance / b.distance) < .5 ||
-      (a.distance / b.distance) > 2)
+      (a.distance / b.distance) > 2) {
     return null;
+  }
   final back = (backA + backB) / 2;
   final side = (sideA.abs() + sideB.abs()) / 2;
   return StudyShape('arrow', [
@@ -238,8 +244,9 @@ StudyShape? _ellipse(List<Offset> ring, double zoom) {
   if (error / trace.length > .09 ||
       turn.abs() < 5.8 ||
       turn.abs() > 6.7 ||
-      travel > 7.4)
+      travel > 7.4) {
     return null;
+  }
   final circle = math.min(rx, ry) / math.max(rx, ry) > .91;
   if (circle) {
     rx = ry = (rx + ry) / 2;

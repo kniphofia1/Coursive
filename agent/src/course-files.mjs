@@ -1,12 +1,11 @@
 import { Type } from "typebox";
-import { reviewDraft, reviewLinks } from "./course-review.mjs";
 
 const enc = encodeURIComponent;
 const output = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 
 export const COURSE_FILES_GROUP = {
 	label: "课程资料整理",
-	tools: ["list_course_files", "read_course_file", "organize_course_files", "create_course_folder", "prepare_course_review", "pin_course_note"],
+	tools: ["list_course_files", "read_course_file", "organize_course_files", "create_course_folder", "pin_course_note"],
 	with: ["course"],
 	words: "资料 文件 文件夹 目录 导入 移动 改名 重命名 归档 整理 讲义 markdown course files organize rename move archive import",
 };
@@ -29,7 +28,7 @@ export async function resolveWorkspaceCourse(api, conv, requested) {
 	return requested || active;
 }
 
-/** Both manual notes and generated handouts use the same checked reverse edit. */
+/** Use a checked reverse edit for a saved note. */
 export function noteRevision(note, previousBody = "") {
 	const before = previousBody.split("\n"), after = note.body.split("\n");
 	let first = 0, oldEnd = before.length, newEnd = after.length;
@@ -122,33 +121,6 @@ export function courseFileTools(deps, conv, act) {
 			},
 		},
 		{
-			name: "prepare_course_review",
-			label: "生成课程复习讲义",
-			description: "Use for a user's request to organize course material into a review handout, save editable Markdown and pin that file to the canvas. Includes an organized course material index. Use this single tool rather than creating an extra note or moving unnamed originals. On retry it reuses the existing file and card.",
-			parameters: Type.Object({ course_id: courseField, revise: Type.Optional(Type.Boolean({description:"Regenerate an existing handout only on explicit request. Show the student the proposed edits."})) }),
-			execute: async (_id, p, signal) => {
-				if (!/讲义|handout/i.test(conv.lastUser ?? "")) throw Error("需要用户请求复习讲义");
-				const course_id = await courseId(p.course_id);
-				const revise = p.revise === true;
-				if (revise && !/重写|重做|修订|再生成|重新|更新|改写|revise|rewrite|regenerate/i.test(conv.lastUser ?? "")) throw Error("需要用户明确要求修订已有讲义");
-				const { lecture_id, body, existing, subtitle, previous } = await reviewDraft(deps, course_id, signal, conv.context?.lecture_id, revise);
-				if (previous) {
-					if (body === previous.body) return output({unchanged:true,note_id:previous.id,lecture_id});
-					const note = { id:previous.id, course_id, lecture_id, title:previous.title, body, source:previous.source };
-					return act({kind:"save_note",title:"修订「"+previous.title+"」", ...noteRevision(note, previous.body),
-						doneTitle:"已修订复习讲义",said:()=>"已保存到原讲义。"});
-				}
-				return act({
-					kind: "course_review", title: `保存并添加「${subtitle} · 复习讲义」`,
-					doneTitle: existing ? "已打开已有复习讲义" : "复习讲义已保存并添加到画布",
-					forceConfirm: true, lines: [existing ? "复用课程里的原讲义" : "新建课程 Markdown 讲义和课程资料索引", "在节次画布上添加同一份讲义的引用", "讲义和画布引用无法在聊天中一起撤销"],
-					op: { type: "course_review", course_id, lecture_id, body },
-					said: (result) => `已准备好讲义和画布入口。请在回复中原样保留两个应用链接。
-${reviewLinks(result)}`,
-				});
-			},
-		},
-		{
 			name: "pin_course_note",
 			label: "添加笔记到画布",
 			description: "Add a same-course Markdown note as a linked canvas card. Requires a student request to add a card or pin a note.",
@@ -163,9 +135,21 @@ ${reviewLinks(result)}`,
 					kind: "canvas_note", title: `添加「${note.title}」到画布`, doneTitle: "笔记已添加到画布",
 					forceConfirm: true, lines: [String(lecture.lecture.title ?? p.lecture_id), "添加后可在画布中移除引用，聊天中无法撤销"],
 					op: { type: "canvas_note", course_id, note_id: p.note_id, lecture_id: p.lecture_id },
-					said: reviewLinks,
+					said: linkedNote,
 				});
 			},
 		},
 	];
+}
+
+function linkedNote(result) {
+	return (
+		"[打开 Markdown 笔记](coursive://note/" +
+		enc(result.note_id) +
+		") · [在画布上查看](coursive://canvas/" +
+		enc(result.lecture_id) +
+		"/" +
+		enc(result.card_id) +
+		")"
+	);
 }

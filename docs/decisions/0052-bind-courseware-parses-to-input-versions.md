@@ -30,6 +30,6 @@ Hashing the live original avoids a copy but leaves a window for the parser to re
 
 ## Links
 
-- [Courseware lifecycle](../../daemon/internal/library/courseware_parse.go)
+- [Courseware lifecycle](../../daemon/internal/courses/courseware_parse.go)
 - [Course-file transactions](0044-course-material-tools-use-daemon-transactions.md)
 - [Verified classroom passages](0046-verify-classroom-passages.md)

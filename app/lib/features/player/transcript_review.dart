@@ -6,6 +6,7 @@ import '../../core/api.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/reading_selection_menu.dart';
+import '../../widgets/states.dart';
 
 class TranscriptReviewBar extends StatefulWidget {
   const TranscriptReviewBar({
@@ -334,10 +335,13 @@ class ReviewedTranscriptText extends StatelessWidget {
     try {
       await onDismiss('${a['id']}');
     } catch (e) {
-      if (context.mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.reviewLoadFailed(e.toString()))),
+      if (context.mounted) {
+        showToast(
+          context,
+          l10n.reviewLoadFailed(e.toString()),
+          kind: ToastKind.error,
         );
+      }
     }
   }
 }

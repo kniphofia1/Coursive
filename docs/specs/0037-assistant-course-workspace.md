@@ -36,4 +36,4 @@ Verify the course review and retry, unchanged student edits, source navigation, 
 
 ## Evidence
 
-[Note and schedule tests](../../agent/src/workspace-writes.test.mjs), [assignment confirmation tests](../../daemon/internal/server/lms_done_test.go), [agent operation tests](../../agent/src/operate.test.mjs), [source grounding tests](../../agent/src/course-review.test.mjs) and [authenticated library tests](../../daemon/internal/server/course_files_test.go) cover confirmations, course ownership and retry.
+[Note and schedule tests](../../agent/src/workspace-writes.test.mjs), [assignment confirmation tests](../../daemon/internal/server/lms_done_test.go), [agent operation tests](../../agent/src/operate.test.mjs), [source grounding tests](../../agent/src/builtin-skills.test.mjs) and [authenticated library tests](../../daemon/internal/server/course_files_test.go) cover confirmations, course ownership and retry.

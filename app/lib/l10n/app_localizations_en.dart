@@ -10,7 +10,975 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get studyPasteLink => 'Paste a link to import';
+  String get restoreVideo => 'Restore video locally';
+
+  @override
+  String get drawerSee => 'Images';
+
+  @override
+  String get drawerReview => 'Review drafts';
+
+  @override
+  String get drawerApply => 'Auto-apply';
+
+  @override
+  String get syncHostStart => 'Start live host';
+
+  @override
+  String get syncHostPair => 'Wireless pairing';
+
+  @override
+  String get syncHostUsb => 'USB link';
+
+  @override
+  String get syncJoin => 'Enter pairing code';
+
+  @override
+  String get syncHostHint =>
+      'Select a reachable address. Each invite works once within five minutes.';
+
+  @override
+  String get syncAdopt => 'Back up and join';
+
+  @override
+  String get syncForeign =>
+      'Keep this library in a sibling folder and switch to the spaces and canvases in the backup. Device preferences stay local.';
+
+  @override
+  String get syncPin => 'TLS certificate fingerprint (optional)';
+
+  @override
+  String get bundleShare => 'Share learning results';
+
+  @override
+  String get bundlePrivate => 'Private copy';
+
+  @override
+  String get bundleArchive => 'Offline archive';
+
+  @override
+  String get bundleShareHint =>
+      'Only notes, ink, timestamps and media references are shared. Source files, images, exercises, transcripts, chats and memory are omitted. Review any quotations in your notes.';
+
+  @override
+  String get bundlePrivateHint =>
+      'Includes course materials, transcripts, conversations and memory without video. For your own devices only.';
+
+  @override
+  String get bundleArchiveHint =>
+      'Includes available local videos and private study materials. Store this archive securely.';
+
+  @override
+  String get mediaReconnect => 'Reconnect video';
+
+  @override
+  String get mediaFile => 'Choose a local video';
+
+  @override
+  String get mediaFolder => 'Match videos in a folder';
+
+  @override
+  String get mediaPickMany => 'Select multiple videos';
+
+  @override
+  String get mediaOffset => 'Video offset (ms)';
+
+  @override
+  String get mediaSrt => 'Load a local SRT file';
+
+  @override
+  String get mediaCaptions => 'Restore captions from my course account';
+
+  @override
+  String get mediaDetach => 'Disconnect on this device';
+
+  @override
+  String get mediaNoMatch => 'No matching video fingerprint found';
+
+  @override
+  String get mediaConnected => 'Matching video linked';
+
+  @override
+  String get mediaForgot => 'Disconnected. The source file is unchanged.';
+
+  @override
+  String get mediaSeekLimited =>
+      'This source restricts seeking. Playback starts at the permitted position.';
+
+  @override
+  String get mediaRead => 'Read transcript';
+
+  @override
+  String get inkCopyExisting =>
+      'Enable images and remove existing attachments or screenshots before copying this handwriting.';
+
+  @override
+  String get penCalligraphy => 'Calligraphy pen';
+
+  @override
+  String get penPractice => 'Practice fountain pen';
+
+  @override
+  String penSelectHint(Object name) {
+    return '$name · Tap to select, then tap again for settings';
+  }
+
+  @override
+  String get bundleSharedImport =>
+      'Imported a shared copy without source materials, conversations or memory.';
+
+  @override
+  String get penStart => 'Start taper';
+
+  @override
+  String get penEnd => 'End taper';
+
+  @override
+  String get penVelocity => 'Speed sensitivity';
+
+  @override
+  String get inkLevel => 'Align handwriting';
+
+  @override
+  String get inkLevelSkip =>
+      'Select a single line of plain handwriting. Fractions, radicals and matrices stay unchanged.';
+
+  @override
+  String get inkLevelApply => 'Apply alignment';
+
+  @override
+  String get inkFairCopy => 'Transcribe to a clean card';
+
+  @override
+  String get inkKeep => 'Keep handwriting and add card';
+
+  @override
+  String get inkReplace => 'Replace selected handwriting';
+
+  @override
+  String get inkConfirmReplace =>
+      'Replace the selected handwriting with this card?';
+
+  @override
+  String get inkConfirm => 'Replace';
+
+  @override
+  String get inkCopyConsent =>
+      'Only the previewed strokes and selected course context will be sent. Uncertain symbols are marked and your original handwriting is kept by default.';
+
+  @override
+  String get drawerRecentInk => 'Add recent work';
+
+  @override
+  String get drawerConfirmInk => 'Add selected strokes';
+
+  @override
+  String get drawerLasso => 'Use lasso';
+
+  @override
+  String get drawerHintIntent => 'Give a hint';
+
+  @override
+  String get drawerCheckIntent => 'Check steps';
+
+  @override
+  String get drawerSolveIntent => 'Full solution';
+
+  @override
+  String get drawerExplainIntent => 'Walk me through it';
+
+  @override
+  String get drawerExampleIntent => 'Give an example';
+
+  @override
+  String get drawerQuizIntent => 'Quiz me';
+
+  @override
+  String get drawerTranslateIntent => 'Translate terms';
+
+  @override
+  String get drawerParseIntent => 'Break down the sentence';
+
+  @override
+  String get drawerLogicIntent => 'Key reasoning';
+
+  @override
+  String get drawerApproveInk =>
+      'Enable images and select the screenshot of your work first.';
+
+  @override
+  String get drawerCloudOnce =>
+      'No local model is installed. Send this recording to cloud recognition once.';
+
+  @override
+  String get drawerPTT => 'Hold to talk and release to transcribe';
+
+  @override
+  String get syncCloud => 'Cloud sync';
+
+  @override
+  String get syncCloudToken => 'Access token';
+
+  @override
+  String get syncCloudDescription =>
+      'Connect to the Coursive cloud prototype. Use a trusted server address, account and token. The server can read synced content.';
+
+  @override
+  String get syncWaitingObjects =>
+      'Waiting for remaining objects. Local files are safe.';
+
+  @override
+  String get syncInstallingVerified => 'Verified and saved';
+
+  @override
+  String get syncIndexingChanges => 'Indexing changes';
+
+  @override
+  String get syncRoundComplete => 'Complete';
+
+  @override
+  String get syncBackupOnly =>
+      'This WebDAV server lacks safe conditional writes. One-way backups go to backups/. Remote edits and deletions are ignored.';
+
+  @override
+  String get syncNotFinished => 'Sync will resume next time.';
+
+  @override
+  String get anchorDim => 'Dim underlines for mastered terms';
+
+  @override
+  String get anchorMemoryUnavailable =>
+      'Could not load progress. All underlines are still visible.';
+
+  @override
+  String get anchorJump => 'Jump to source';
+
+  @override
+  String get anchorReadTerm => 'Read term';
+
+  @override
+  String get anchorPin => 'Pin beside source';
+
+  @override
+  String get anchorBacklinks => 'Linked from';
+
+  @override
+  String get recallPrompt => 'Write your answer first';
+
+  @override
+  String get revealPoints => 'Reveal key points';
+
+  @override
+  String get recallAssess => 'Check your recall';
+
+  @override
+  String get recallKnown => 'I knew it';
+
+  @override
+  String get recallAgain => 'Review again';
+
+  @override
+  String get bridgeTranscriptOnly =>
+      'Transcribe locally without keeping a new video';
+
+  @override
+  String get bridgeBindCourse => 'Link course to this canvas';
+
+  @override
+  String get archivedSelection =>
+      'The original card or ink was removed. This is the selection saved with the citation.';
+
+  @override
+  String get cleanExport => 'Export canvas';
+
+  @override
+  String get exportSelection => 'Export selection only';
+
+  @override
+  String get exportIncludeMedia => 'Include recordings and videos';
+
+  @override
+  String get exportSaved => 'Export complete';
+
+  @override
+  String get exportMdAssets => 'Markdown with assets';
+
+  @override
+  String get exportAsPdf => 'PDF · Vector ink';
+
+  @override
+  String get exportPngDpi => 'PNG · High resolution';
+
+  @override
+  String get exportPending =>
+      'Resolve the save conflict before exporting the canvas bundle.';
+
+  @override
+  String get exportRecoveryHint => 'Rescue unsaved draft';
+
+  @override
+  String get builtinSkills => 'Study skills';
+
+  @override
+  String get skillSocratic => 'Socratic tutoring';
+
+  @override
+  String get skillHandout => 'Handout draft';
+
+  @override
+  String get skillPropose => 'Suggest canvas edits';
+
+  @override
+  String get skillQuiz => 'Create a quiz';
+
+  @override
+  String get skillChat => 'Chat only';
+
+  @override
+  String get skillGentle => 'Gentle';
+
+  @override
+  String get skillStrict => 'Strict';
+
+  @override
+  String get skillTries => 'Attempts before a hint';
+
+  @override
+  String get upgradeImport => 'Import a previous library';
+
+  @override
+  String get upgradeClean => 'Delete the pre-upgrade backup';
+
+  @override
+  String get upgradeInspect => 'Inspecting the previous library';
+
+  @override
+  String get upgradeFiles => 'Migrating files';
+
+  @override
+  String get upgradeBoards => 'Migrating canvases and history';
+
+  @override
+  String get upgradeVerify => 'Verifying files and references';
+
+  @override
+  String get upgradeQuiesce => 'Saving changes and closing media';
+
+  @override
+  String get upgradeOpening => 'Switching libraries';
+
+  @override
+  String get upgradeFailed =>
+      'The upgrade did not finish. The original library was retained.';
+
+  @override
+  String get upgradeConfirm =>
+      'The imported library will open. Your current library will be retained alongside it. The original files will remain unchanged.';
+
+  @override
+  String get upgradeDeletePrompt =>
+      'Permanently delete the original library retained during the upgrade? This cannot be undone.';
+
+  @override
+  String upgradeItemCount(Object count) {
+    return '$count files';
+  }
+
+  @override
+  String get upgradeRetry => 'Retry upgrade';
+
+  @override
+  String get upgradeSaveFailed =>
+      'Changes were not saved. The switch was cancelled.';
+
+  @override
+  String get shelfUnfiled => 'Unfiled materials';
+
+  @override
+  String get shelfUnfiledDefault => 'Unfiled materials (default)';
+
+  @override
+  String get shelfImportDestination => 'Import materials into';
+
+  @override
+  String shelfUnfiledCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unfiled items',
+      one: '1 unfiled item',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get shelfOpenFolder => 'Open folder view';
+
+  @override
+  String get shelfMove => 'Move to course';
+
+  @override
+  String shelfMoved(Object title) {
+    return 'Moved to “$title”';
+  }
+
+  @override
+  String get shelfMoveFailed =>
+      'Could not move this item. Refresh your materials and try again.';
+
+  @override
+  String get shelfMoveConflict =>
+      'A file with this name already exists in the course. Rename the file and try again.';
+
+  @override
+  String get shelfStart => 'Start with a file or a course';
+
+  @override
+  String get shelfIndexFailed => 'Could not read the library index. Try again.';
+
+  @override
+  String get shelfReindexFailed =>
+      'Could not rebuild the index. Check access to the library and try again.';
+
+  @override
+  String get shelfSearchFailed => 'Search is unavailable. Please try again.';
+
+  @override
+  String get chatReadFailure =>
+      'Could not open this conversation. Please try again later.';
+
+  @override
+  String get studyUndoFailure =>
+      'Could not undo the change. Check the connection and try again.';
+
+  @override
+  String get activityDownloading => 'Downloading';
+
+  @override
+  String get activityRunning => 'Tasks in progress';
+
+  @override
+  String get scheduleImportFailed =>
+      'Could not import the schedule. Check the file or source and try again.';
+
+  @override
+  String get chatBranchFailed =>
+      'Could not switch versions. Please try again later.';
+
+  @override
+  String get chatReferenceFailed =>
+      'Could not read the material. Check access and try again.';
+
+  @override
+  String get chatBatchFailed =>
+      'Some changes could not be completed. Check their status before retrying.';
+
+  @override
+  String get suggestMaterialSummary => 'Summarize the key points in a document';
+
+  @override
+  String get suggestCanvasQuiz => 'Make a short quiz from this canvas';
+
+  @override
+  String get suggestStudyPlan =>
+      'Plan my tasks and review sessions for this week';
+
+  @override
+  String get commonTryAgain =>
+      'Could not complete this action. Please try again later.';
+
+  @override
+  String get commonTimedOut =>
+      'The request timed out. Check your connection and try again.';
+
+  @override
+  String get commonConnectionFailed =>
+      'Could not reach the background service. Make sure Coursive is running and try again.';
+
+  @override
+  String get studyCheckFile =>
+      'Check the file format and read permission and try again.';
+
+  @override
+  String get studyCheckDestination =>
+      'Check the destination and write permission and try again.';
+
+  @override
+  String get spaceStorageIndex => 'Library storage and index';
+
+  @override
+  String get studyInsertMedia => 'Insert or import';
+
+  @override
+  String get studyLocalMedia => 'Local files, images or PDFs';
+
+  @override
+  String get studyCanvasCommands => 'Search canvas commands or cards';
+
+  @override
+  String get studyCanvasFocus => 'Fit selection';
+
+  @override
+  String get studyCanvasActual => 'Actual size';
+
+  @override
+  String get studyCanvasPrevious => 'Previous view';
+
+  @override
+  String get studyCanvasNext => 'Next view';
+
+  @override
+  String studyOverlay(Object name) {
+    return 'Show $name overlay';
+  }
+
+  @override
+  String get studyCanvasLabelTooLong =>
+      'Shorten the text to save it. Some emoji take up extra space.';
+
+  @override
+  String get studyPlainLink => 'Insert link only';
+
+  @override
+  String get studyMediaFailed =>
+      'Could not import this link. Check the link and source, then try again.';
+
+  @override
+  String get pluginCatalogFailed => 'Could not load plugins. Please try again.';
+
+  @override
+  String get galleryAdded => 'User-added catalog';
+
+  @override
+  String get scheduleStale => 'Obsolete (kept)';
+
+  @override
+  String get attReleaseError =>
+      'Attachment removed. Could not clean up the copy. Check the storage connection.';
+
+  @override
+  String get attDetachError =>
+      'Could not remove the attachment. Refresh the conversation and retry.';
+
+  @override
+  String get attTooLarge =>
+      'Attachments must be 300 MiB or smaller. Choose a smaller file.';
+
+  @override
+  String get accessSwitchBilling =>
+      'Switching stops subscription use. Future requests will be billed to the API key.';
+
+  @override
+  String get spaceImportFailed =>
+      'Could not import materials. Check file access and available storage.';
+
+  @override
+  String get spaceUnavailable =>
+      'Could not load materials. Check the library connection and try again.';
+
+  @override
+  String get spaceDamaged =>
+      'The space data is damaged. Try restoring it from a backup and try again.';
+
+  @override
+  String get exampleJAccess =>
+      'Read titles and send to an approved destination';
+
+  @override
+  String get exampleJAfter => 'Confirm sending titles to a connected list';
+
+  @override
+  String get exampleJBefore => 'Selected material titles';
+
+  @override
+  String get exampleJAt => 'Material share menu';
+
+  @override
+  String get exampleJName => 'Reading list sync connector';
+
+  @override
+  String get exampleIAccess => 'Read cards and show local notifications';
+
+  @override
+  String get exampleIAfter => 'List due cards at the selected time';
+
+  @override
+  String get exampleIBefore => 'Find pending cards manually';
+
+  @override
+  String get exampleIAt => 'Automation in Settings';
+
+  @override
+  String get exampleIName => 'Review reminder';
+
+  @override
+  String get exampleHAccess => 'Read chosen pages and run local computation';
+
+  @override
+  String get exampleHAfter => 'Create searchable text';
+
+  @override
+  String get exampleHBefore => 'An unsearchable scan';
+
+  @override
+  String get exampleHAt => 'OCR menu on a PDF page';
+
+  @override
+  String get exampleHName => 'Document OCR';
+
+  @override
+  String get exampleGAccess => 'Access the link and import after confirmation';
+
+  @override
+  String get exampleGAfter => 'Inspect available video and subtitles';
+
+  @override
+  String get exampleGBefore => 'A video link';
+
+  @override
+  String get exampleGAt => 'Link import in Materials';
+
+  @override
+  String get exampleGName => 'Online video and caption import';
+
+  @override
+  String get exampleFAccess => 'Network access and isolated source credentials';
+
+  @override
+  String get exampleFAfter =>
+      'Preview recordings and course materials after connecting';
+
+  @override
+  String get exampleFBefore => 'Disconnected course platform';
+
+  @override
+  String get exampleFAt => 'Sources and course import';
+
+  @override
+  String get exampleFName => 'Lecture recordings and course materials';
+
+  @override
+  String get exampleEAccess => 'Network access and isolated source credentials';
+
+  @override
+  String get exampleEAfter =>
+      'Review courses and assignment deadlines after authorization';
+
+  @override
+  String get exampleEBefore => 'Local course list';
+
+  @override
+  String get exampleEAt => 'Sources and course import';
+
+  @override
+  String get exampleEName => 'Campus courses and assignments';
+
+  @override
+  String get exampleDAccess => 'Read selected text';
+
+  @override
+  String get exampleDAfter => 'See a definition next to the original sentence';
+
+  @override
+  String get exampleDBefore => 'An unfamiliar word';
+
+  @override
+  String get exampleDAt => 'Text selection menu';
+
+  @override
+  String get exampleDName => 'Dictionary';
+
+  @override
+  String get exampleCAccess => 'Read current material';
+
+  @override
+  String get exampleCAfter => 'Jump from a chapter to its passage';
+
+  @override
+  String get exampleCBefore => 'Read page by page';
+
+  @override
+  String get exampleCAt => 'Reader view menu';
+
+  @override
+  String get exampleCName => 'Chapter map';
+
+  @override
+  String get exampleBAccess => 'Read selection and add a card after approval';
+
+  @override
+  String get exampleBAfter => 'Flip to test recall and keep the source';
+
+  @override
+  String get exampleBBefore => 'A definition';
+
+  @override
+  String get exampleBAt => 'Canvas card menu';
+
+  @override
+  String get exampleBName => 'Flashcards';
+
+  @override
+  String get exampleAAccess => 'No additional permissions';
+
+  @override
+  String get exampleAAfter => 'Work through hints, then restate the proof';
+
+  @override
+  String get exampleABefore => 'Ask for a proof';
+
+  @override
+  String get exampleAAt => 'Plus menu in chat';
+
+  @override
+  String get exampleAName => 'Guided questions';
+
+  @override
+  String get galleryConnector => 'Connectors';
+
+  @override
+  String get galleryAutomation => 'Automation';
+
+  @override
+  String get galleryCompute => 'Compute services';
+
+  @override
+  String get gallerySource => 'Sources';
+
+  @override
+  String get gallerySelection => 'Selection actions';
+
+  @override
+  String get galleryView => 'Views';
+
+  @override
+  String get galleryCard => 'Cards';
+
+  @override
+  String get gallerySkill => 'Assistant workflows (Skills)';
+
+  @override
+  String get galleryCompatible => 'Compatible with this runtime';
+
+  @override
+  String get galleryDesktop =>
+      'Desktop and Android availability depends on the local runtime. This native source is unavailable on iPad.';
+
+  @override
+  String get galleryUnknown => 'No verified compatible package yet';
+
+  @override
+  String get galleryPlatforms => 'Platform support';
+
+  @override
+  String get galleryVerified => 'Verified catalog';
+
+  @override
+  String get galleryBundle => 'Bundled with the app';
+
+  @override
+  String get galleryConfig => 'Example settings';
+
+  @override
+  String get galleryTree => 'Example package tree';
+
+  @override
+  String get galleryAfter => 'After';
+
+  @override
+  String get galleryBefore => 'Before';
+
+  @override
+  String get galleryEntry => 'Where to find it';
+
+  @override
+  String get galleryAvailable => 'Available to install';
+
+  @override
+  String get galleryUnsupported => 'Unsupported on this platform';
+
+  @override
+  String get galleryOnly => 'Preview only';
+
+  @override
+  String get galleryBoth => 'Show matching catalog entries';
+
+  @override
+  String get galleryLocal =>
+      'Examples explain how plugins work. Installation requires a verified source, a compatible device and permission review.';
+
+  @override
+  String get galleryTitle => 'Plugin examples';
+
+  @override
+  String get scheduleEmptyChanges => 'No events to import';
+
+  @override
+  String get scheduleWindow =>
+      'Repeating events without an end date cover two years from the first occurrence.';
+
+  @override
+  String get scheduleFileLimit => 'Choose a calendar up to 2 MB';
+
+  @override
+  String get scheduleConflict => 'Local edits kept';
+
+  @override
+  String get scheduleCancelled => 'Cancelled';
+
+  @override
+  String get scheduleSkipped => 'Skipped';
+
+  @override
+  String get scheduleAdded => 'Added';
+
+  @override
+  String get scheduleUpdates => 'Updated';
+
+  @override
+  String get scheduleApply => 'Apply changes';
+
+  @override
+  String get scheduleReview => 'Review schedule changes';
+
+  @override
+  String get scheduleTarget => 'Choose a space';
+
+  @override
+  String get scheduleLMS => 'Sync assignments';
+
+  @override
+  String get scheduleICS => 'Import an .ics calendar';
+
+  @override
+  String get scheduleImport => 'Import and sync';
+
+  @override
+  String get attSendHint =>
+      'Sent to the current model. Some models cannot read images or scanned pages.';
+
+  @override
+  String get attNext => 'Next page';
+
+  @override
+  String get attPrev => 'Previous page';
+
+  @override
+  String get attPlaced => 'Added to canvas';
+
+  @override
+  String get attSelect => 'Choose a canvas';
+
+  @override
+  String get attUpload => 'Retry or remove pending attachments before sending';
+
+  @override
+  String get attLimit => 'Up to 12 attachments per message';
+
+  @override
+  String get attUnsupported =>
+      'Preview and chat are unavailable for this format. You can save it to materials.';
+
+  @override
+  String get attMissing =>
+      'File unavailable or still syncing. Retry after syncing.';
+
+  @override
+  String get attLocal =>
+      'Over 20 MiB. Stored on this device and excluded from chat sync.';
+
+  @override
+  String get attView => 'View in library';
+
+  @override
+  String get attLocate => 'Locate on canvas';
+
+  @override
+  String get attPlace => 'Place on canvas';
+
+  @override
+  String get attSave => 'Save to space';
+
+  @override
+  String get attPick => 'Attach files';
+
+  @override
+  String get chatUndoBatch => 'Undo changes from this turn';
+
+  @override
+  String get chatBatch => 'Review and apply selected changes';
+
+  @override
+  String get chatReference => 'Reference materials or canvases';
+
+  @override
+  String get chatRefresh => 'Refresh conversation';
+
+  @override
+  String get chatEdit => 'Edit question';
+
+  @override
+  String get chatNext => 'Next version';
+
+  @override
+  String get chatPrevious => 'Previous version';
+
+  @override
+  String get accessConnected => 'Connected';
+
+  @override
+  String get accessOffline => 'Disconnected. Choose how to connect.';
+
+  @override
+  String get accessSaved => 'Switch to the saved API key';
+
+  @override
+  String get accessDisconnect => 'Sign out';
+
+  @override
+  String get accessBilling =>
+      'Quota unknown. Your provider may charge separately for API usage.';
+
+  @override
+  String get accessQuota =>
+      'Subscription quota unknown. Reconnect if access expires or is rate limited. Paid keys are never used automatically.';
+
+  @override
+  String get accessKey => 'Use API key';
+
+  @override
+  String get accessAccount => 'Sign in with a subscription';
+
+  @override
+  String get spaceOCR => 'Parsing documents';
+
+  @override
+  String get spaceJobs => 'Downloads';
+
+  @override
+  String get spaceAutomation => 'Scheduled tasks';
+
+  @override
+  String get spaceLimit => 'Each video must be 4 GiB or smaller';
+
+  @override
+  String get spaceLessons => 'Create lessons from videos';
+
+  @override
+  String get spaceAdd => 'Add materials';
+
+  @override
+  String get spaceImport => 'Import materials';
+
+  @override
+  String get spacePersonal => 'Personal space';
+
+  @override
+  String get studyForkInvalid =>
+      'The card or its ink is incomplete. Reopen the source canvas and try again.';
+
+  @override
+  String get studyPasteLink => 'Paste media link';
 
   @override
   String get studyNoLinkSource =>
@@ -36,8 +1004,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyLinkSubmit => 'Get captions';
 
   @override
+  String get studyCanvasEraseLimit =>
+      'This cut would exceed the ink limit. Switch to the whole-stroke eraser.';
+
+  @override
   String get studyInkMissing =>
       'No usable ink in this card. Try a smaller region.';
+
+  @override
+  String get studyCanvasFindCards => 'Find a card by title or text';
 
   @override
   String get studyAskModel => 'Send this content to the selected model?';
@@ -48,6 +1023,80 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get studyVoiceUnavailable =>
       'No offline voice is available on this device.';
+
+  @override
+  String get noteUnsavedChanges => 'Unsaved changes';
+
+  @override
+  String get studyCanvasDraftBusy =>
+      'Finish the current interaction, then restore the draft.';
+
+  @override
+  String get studyCanvasDraftExpired =>
+      'This editing session has ended. The draft cannot be restored here.';
+
+  @override
+  String get studyInsertTextNote => 'Insert text note';
+
+  @override
+  String get noteCopyConflict => 'This note changed on another device';
+
+  @override
+  String get noteCopyHint =>
+      'Your text is still in the editor. Save a copy to keep both versions.';
+
+  @override
+  String get noteSaveCopy => 'Save as a new note';
+
+  @override
+  String get studyCanvasEditCancelled => 'Edit cancelled';
+
+  @override
+  String get studyCanvasRecoverDraft => 'Restore draft';
+
+  @override
+  String get studyKnowledgeTable =>
+      'Table (headers first, separate columns with tabs)';
+
+  @override
+  String get studyKnowledgeAnswer => 'Answer and explanation';
+
+  @override
+  String get studyKnowledgeHeading => 'Heading';
+
+  @override
+  String get studyKnowledgeList => 'List (one item per line)';
+
+  @override
+  String get studyKnowledgeSteps => 'Steps (one step per line)';
+
+  @override
+  String get studyKnowledgeCode => 'Code';
+
+  @override
+  String get studyKnowledgeMath => 'Formula';
+
+  @override
+  String get studyKnowledgeExercise => 'Question';
+
+  @override
+  String get studyKnowledgeParagraph => 'Paragraph';
+
+  @override
+  String get studyKnowledgeShape =>
+      'Match the number of cells in each row to the header, up to 8 columns.';
+
+  @override
+  String get studyKnowledgeRows =>
+      'Use up to 30 rows below the header or 30 list items or steps.';
+
+  @override
+  String get studyKnowledgeCell =>
+      'Shorten each cell or list item to 8,000 bytes or less.';
+
+  @override
+  String get studyKnowledgeLength =>
+      'Shorten this section, including the hint and answer, to 48,000 bytes or less.';
 
   @override
   String get studyConvertMarkdown => 'Convert to Markdown card';
@@ -63,15 +1112,123 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyParseStart => 'Start conversion';
 
   @override
-  String get studyParseApprove => 'Approve this request';
+  String get studyParseApprove => 'This step only';
+
+  @override
+  String studyParseApproveAll(int count) {
+    return 'Approve all $count pages';
+  }
+
+  @override
+  String get studyParseApprovePage => 'Approve & upload';
 
   @override
   String get studyParseCloud =>
-      'Cloud parsing was selected or local OCR is unavailable. Request an upload address from MinerU? You will review each page.';
+      'Cloud parsing was selected or local OCR is unavailable. MinerU will receive only original page images, excluding handwritten notes.';
 
   @override
   String get studyParseUpload =>
       'Upload only this page image, excluding handwritten notes.';
+
+  @override
+  String studyParseTotalPages(int count) {
+    return '$count pages total';
+  }
+
+  @override
+  String studyParsePresetCurrent(int page) {
+    return 'Current (p. $page)';
+  }
+
+  @override
+  String studyParsePresetNext(int count) {
+    return 'Next $count pages';
+  }
+
+  @override
+  String studyParsePresetAll(int count) {
+    return 'All $count pages';
+  }
+
+  @override
+  String studyParseSummarySingle(int page) {
+    return 'Will convert page $page';
+  }
+
+  @override
+  String studyParseSummaryRange(int first, int last, int count) {
+    return 'Will convert pages $first–$last ($count pages)';
+  }
+
+  @override
+  String get studyParseNote =>
+      'Creates a linked Markdown card beside this PDF with links back to each page.';
+
+  @override
+  String get studyParseServiceLabel => 'Service';
+
+  @override
+  String get studyParsePageLabel => 'Page';
+
+  @override
+  String get studyParseSizeLabel => 'Size';
+
+  @override
+  String get studyParseDestinationLabel => 'Destination';
+
+  @override
+  String get studyParseWorking => 'Preparing conversion…';
+
+  @override
+  String get studyCanvasLeft => 'Align left';
+
+  @override
+  String get studyCanvasCenterX => 'Align horizontal centers';
+
+  @override
+  String get studyCanvasRight => 'Align right';
+
+  @override
+  String get studyCanvasTop => 'Align top';
+
+  @override
+  String get studyCanvasCenterY => 'Align vertical centers';
+
+  @override
+  String get studyCanvasBottom => 'Align bottom';
+
+  @override
+  String get studyCanvasDistributeX => 'Distribute horizontal gaps';
+
+  @override
+  String get studyCanvasDistributeY => 'Distribute vertical gaps';
+
+  @override
+  String get studyCanvasWidth => 'Match width';
+
+  @override
+  String get studyCanvasHeight => 'Match height';
+
+  @override
+  String get studyCanvasGrid => 'Tidy into a grid';
+
+  @override
+  String get studyCanvasReconnectStart => 'Drag to reconnect start';
+
+  @override
+  String get studyCanvasReconnectEnd => 'Drag to reconnect end';
+
+  @override
+  String get studyPdfExpansionLimit =>
+      'Expanding this PDF would exceed the 2,000-card and plugin object limit.';
+
+  @override
+  String studyCanvasMovableCount(int count) {
+    return 'Movable items: $count';
+  }
+
+  @override
+  String get studyCanvasArrange => 'Align and arrange';
 
   @override
   String get studyPdfAnnotate => 'Annotate';
@@ -355,7 +1512,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get assetVideo => '视频';
+  String get assetVideo => 'Video';
 
   @override
   String get assetCourseware => '课件';
@@ -431,11 +1588,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get backgroundSyncing => '正在同步数据';
+  String get backgroundSyncing => 'Syncing';
 
   @override
   String get daemonNotFound =>
-      '找不到后台服务 coursive-daemon。开发环境请先构建：cd daemon && go build -o bin/coursive-daemon ./cmd/coursive-daemon';
+      'The background service is missing. Try reinstalling the app. When running from source, build it first: cd daemon && go build -o bin/coursive-daemon ./cmd/coursive-daemon';
 
   @override
   String daemonCannotReadAppDir(Object e) {
@@ -613,7 +1770,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pickerChooseFolder => '选择文件夹';
 
   @override
-  String get commonSave => '保存';
+  String get commonSave => 'Save';
 
   @override
   String get pickerSaveToFolder => '保存到哪个文件夹';
@@ -679,7 +1836,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get commonAll => '全部';
 
   @override
-  String get commonCourses => '课程';
+  String get commonCourses => 'Courses';
 
   @override
   String get homeThisTermCourses => '本学期课程';
@@ -688,7 +1845,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeAllCourses => '全部课程';
 
   @override
-  String get homeFirstCourseTitle => '连上我的课程';
+  String get homeFirstCourseTitle => 'Start with a document';
 
   @override
   String get deskTrustTitle => '外部助手权限';
@@ -748,7 +1905,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onboardStart => '跳过，直接开始学习';
 
   @override
-  String get onboardExplore => '先逛逛';
+  String get onboardExplore => 'Explore first';
 
   @override
   String get onboardReopen => '重新打开新手引导';
@@ -764,13 +1921,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emptyCanvasHint => '拖入课程资料，或点「插入文字笔记」添加第一张卡片。';
 
   @override
-  String get homeFirstCourseBody => '从本机导入课堂录像，或连接学校的课程平台，就能开始看课、记笔记和复习。';
+  String get homeFirstCourseBody =>
+      'Import a handout, paper or recording, or start on a blank canvas.';
 
   @override
-  String get homeFirstCourseConnect => '查找课程源插件';
+  String get homeFirstCourseConnect => 'Connect a source';
 
   @override
-  String get homeFirstCourseLocal => '录像、转写和笔记都保存在本机';
+  String get homeFirstCourseLocal =>
+      'Materials, canvases and notes stay on this device';
 
   @override
   String get commonLibrary => '课程库';
@@ -1153,13 +2312,13 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get commonRegenerate => '重新生成';
+  String get commonRegenerate => 'Regenerate';
 
   @override
   String get outlineCopied => '已复制大纲';
 
   @override
-  String get commonCopy => '复制';
+  String get commonCopy => 'Copy';
 
   @override
   String get outlineDeleted => '已删除大纲';
@@ -1195,7 +2354,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get commonTranscript => '文字稿';
 
   @override
-  String get panelMaterials => '资料';
+  String get panelMaterials => 'Materials';
 
   @override
   String get commonAssistant => '助手';
@@ -1509,7 +2668,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get commonTitle => '标题';
+  String get commonTitle => 'Title';
 
   @override
   String get commonEdit => '编辑';
@@ -1581,7 +2740,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get libraryLayoutHint =>
-      '每节课一个文件夹：video.mp4、slides/、courseware/、transcript.md/.srt、lecture.json。根目录的 README.md 说明了结构，方便 AI 工具直接阅读；library.db 是可重建的索引。';
+      'Each lesson keeps its recordings, slides and transcripts in one folder. You can rebuild the library index at any time.';
 
   @override
   String get commonOpenFolder => '打开文件夹';
@@ -1589,11 +2748,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String libraryReindexed(Object value) {
     return '已重建索引，$value 节课';
-  }
-
-  @override
-  String libraryReindexFailed(Object e) {
-    return '重建失败：$e';
   }
 
   @override
@@ -1707,11 +2861,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get botDefaultName => '小 C';
-
-  @override
-  String chatOpenFailed(Object e) {
-    return '无法打开对话：$e';
-  }
 
   @override
   String scheduleDaily(Object value) {
@@ -1993,7 +3142,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get runtimeIntro =>
-      '助手运行在 Node.js 上，并使用 Pi SDK。缺少的部分会安装到 Coursive 的数据目录，不改动系统；安装包会按官方发布的 SHA-256 校验。';
+      'Missing assistant components are verified and installed in the app data directory.';
 
   @override
   String runtimeReadFailed(Object error) {
@@ -2010,7 +3159,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get runtimeNodeMissing => '未找到可用的 Node.js 22+';
 
   @override
-  String get runtimeDeps => '助手依赖（Pi SDK）';
+  String get runtimeDeps => 'Assistant components';
 
   @override
   String get commonInstalled => '已安装';
@@ -2281,7 +3430,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get memoryFileHint => '---\ntitle: 标题\ndescription: 一句话说明\n---\n内容';
 
   @override
-  String get commonSaving => '保存中…';
+  String get commonSaving => 'Saving…';
 
   @override
   String get botMoodIdle => '在这儿';
@@ -2512,7 +3661,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get assistantSetupModelBody =>
-      '助手通过 Pi SDK 调用你自己的模型服务。填入 API Key，或导入 Pi CLI 的配置。';
+      'Connect a model to explain materials, organize notes or create practice questions.';
 
   @override
   String get assistantSetupModelAction => '配置模型';
@@ -2528,9 +3677,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get suggestRemember => '记住：我更喜欢先给结论的简短回答';
-
-  @override
-  String get suggestWeeklyReview => '每周日晚上帮我复习本周的课';
 
   @override
   String get suggestPauseDownloads => '暂停所有下载';
@@ -2569,7 +3715,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get botIntroBody =>
-      '我会记住你告诉我的事，也能替你在应用里动手：下载、调设置、整理课程、安排定时任务，做完都可以撤销。想先过目，就在输入框旁切到「询问」；删除文件总会先问你。';
+      'I can organize materials, plan reviews and remember your preferences. Choose Ask to review changes first. I always ask before deleting files.';
 
   @override
   String courseAssistantTitle(Object value) {
@@ -2590,7 +3736,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatWelcomeTitle => '有什么可以帮你？';
 
   @override
-  String get chatWelcomeBody => '我能读取课表、文字稿和笔记，帮你整理内容、定位知识点。下载由你点按钮决定。';
+  String get chatWelcomeBody =>
+      'I can organize materials, find key concepts and make quizzes from your notes.';
 
   @override
   String chatSwitchCourse(Object value) {
@@ -2671,7 +3818,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get toolReturned => '已返回';
 
   @override
-  String get commonCopied => '已复制';
+  String get commonCopied => 'Copied';
 
   @override
   String get chatThinkingNow => '思考中';
@@ -2762,7 +3909,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get modelPrefsRetry => '模型设置保存失败，请重试。';
 
   @override
-  String get modelsImportPi => '导入 Pi CLI 配置';
+  String get modelsImportPi => 'Import local model settings';
 
   @override
   String get modelsCatalogUpdated => '已更新 models.dev 目录';
@@ -2777,7 +3924,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get modelsAssistantNotStarted => '助手还没启动';
 
   @override
-  String get modelsAssistantNotStartedBody => '启动后才能读取 Pi SDK 的模型注册表';
+  String get modelsAssistantNotStartedBody =>
+      'Start C to see available models.';
 
   @override
   String modelsConfigError(Object value) {
@@ -3042,7 +4190,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get providerBuiltIn => 'Pi SDK 内置服务商';
+  String get providerBuiltIn => 'Built-in provider';
 
   @override
   String get commonConnect => '连接';
@@ -3087,6 +4235,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get providerIdHelper => '本地标识，字母数字及 . _ -';
 
   @override
+  String get providerIdInvalid =>
+      'A provider ID may contain letters, digits and . _ - and must start with a letter or digit.';
+
+  @override
   String get providerTestsOnSave => '保存后会测试一次连接';
 
   @override
@@ -3098,7 +4250,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get providerSaveAndTest => '保存并测试';
 
   @override
-  String get providerBuiltInHint => 'Pi SDK 已内置这家的模型目录，填好密钥即可使用。点模型可设为助手默认。';
+  String get providerBuiltInHint =>
+      'Connect and choose an available model as the default for C.';
 
   @override
   String providerMoreModels(Object value) {
@@ -3190,7 +4343,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addProviderCompatible => '兼容接口';
 
   @override
-  String get addProviderBuiltInKeyOnly => 'Pi SDK 内置，只需密钥';
+  String get addProviderBuiltInKeyOnly => 'Built-in provider';
 
   @override
   String asrChannelSlots(Object value, Object value2) {
@@ -4307,7 +5460,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAccount => '账户与来源';
 
   @override
-  String get settingsAccountHint => '个人资料、来源插件';
+  String get settingsAccountHint => 'Profile and course sources';
 
   @override
   String get settingsProfileKeyword => '昵称和头像';
@@ -4445,7 +5598,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsKnowledge => '知识库';
 
   @override
-  String get settingsKnowledgeHint => '课程库位置、文件夹命名和导出';
+  String get settingsKnowledgeHint =>
+      'Obsidian and Notion sync, library location';
 
   @override
   String get settingsLibraryLocation => '课程库位置';
@@ -4575,11 +5729,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String aboutDownload(Object version) {
-    return '下载 $version';
-  }
-
-  @override
   String get aboutReleaseNotes => '查看更新说明';
 
   @override
@@ -4650,10 +5799,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsRuntime => '运行环境';
 
   @override
-  String get settingsRuntimeReady => 'Node.js 与 Pi SDK 已就绪';
+  String get settingsRuntimeReady => 'C is ready';
 
   @override
-  String get settingsRuntimeMissing => '助手未运行 · 检查或安装 Node.js 与 Pi SDK';
+  String get settingsRuntimeMissing => 'Check or install assistant components';
 
   @override
   String get settingsUsageHint => '按模型、用途和对话查看 token 与估算费用';
@@ -4846,11 +5995,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scheduleTodos => '待办';
 
   @override
-  String get scheduleEmpty => '还没有日程';
+  String get scheduleEmpty => 'No schedule yet';
 
   @override
   String get scheduleEmptyBody =>
-      '老师在课上说到带日期的作业、考试或活动时，助手可以把它标记进来，并附上原话和录像时间点。也可以自己添加。';
+      'Add an event, import an .ics calendar or sync assignments. Review dates suggested by your assistant before adding them.';
 
   @override
   String get scheduleAdd => '添加日程';
@@ -4962,7 +6111,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scheduleNoCourse => '不关联课程';
 
   @override
-  String get scheduleNote => '备注';
+  String get scheduleNote => 'Local note';
 
   @override
   String get scheduleNoteHint => '要求、提交方式…';
@@ -5374,7 +6523,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get practiceHint => '提示';
+  String get practiceHint => 'Hint';
 
   @override
   String get practiceExplain => '讲解';
@@ -5669,7 +6818,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginCanvasFallbackExport => '导出数据';
 
   @override
-  String get studyPlugins => '插件';
+  String get studyPlugins => 'Plugins and extensions';
 
   @override
   String get studyPluginsNoTools => '已启用的插件没有画布工具';
@@ -5810,11 +6959,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pluginsSearch => '搜索插件';
 
   @override
-  String pluginsCatalogErrors(Object length) {
-    return '有 $length 个插件目录无法加载';
-  }
-
-  @override
   String get pluginsNoMatch => '没有找到插件';
 
   @override
@@ -5887,8 +7031,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get pluginsCatalogHint =>
-      'owner/repo 或 https://…/coursive-catalog.json';
+  String get pluginsCatalogHint => 'Enter a repository name or catalog URL';
 
   @override
   String get pluginsFetching => '正在获取插件…';
@@ -5948,6 +7091,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pluginsWillBeAble => '它将可以';
+
+  @override
+  String get pluginsReviewAdditionalPermissions =>
+      'Review the additional permissions for this update';
 
   @override
   String get pluginsNewPermissions => '新增';
@@ -6193,20 +7340,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get downloadsSelectJobs => '选择任务';
-
-  @override
-  String downloadsSelectedCount(Object n) {
-    return '已选 $n 项';
-  }
-
-  @override
-  String get downloadsExitSelection => '退出选择';
-
-  @override
-  String get downloadsSelectNone => '全不选';
-
-  @override
   String downloadsCancelTitle(Object n) {
     return '取消 $n 个下载？';
   }
@@ -6335,16 +7468,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get catalogEmpty => '没有符合筛选条件的资料。';
 
   @override
-  String get catalogSearchHint => '搜索文件名；同时检索文字稿与笔记正文';
+  String get catalogSearchHint =>
+      'Search courses, materials, transcripts or notes…';
 
   @override
   String catalogTitle(int count) {
     return '资料 · $count 项';
-  }
-
-  @override
-  String catalogLoadFailed(String error) {
-    return '无法读取资料列表：$error';
   }
 
   @override
@@ -6453,7 +7582,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyLayerUnavailable => '当前图层已隐藏或锁定';
 
   @override
-  String get studyInkLimit => '本画布笔迹已接近上限，请另建课次画布';
+  String get studyInkLimit =>
+      'This canvas is near its ink limit. Start another canvas to keep writing.';
 
   @override
   String get studyMaterials => '学习材料';
@@ -6485,7 +7615,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyConnectionLimit => '画布最多可保存 4000 条连线';
 
   @override
-  String get studyCardLimit => '画布卡片超过 2000 张';
+  String get studyCardLimit =>
+      'A canvas holds up to 2,000 cards and plugin objects. Remove some and try again.';
 
   @override
   String get studyAddText => '添加文字笔记';
@@ -6497,7 +7628,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyTextHint => '写下思考，或粘贴 Markdown…';
 
   @override
-  String get studyLocked => '图层已锁定或隐藏';
+  String get studyLocked => 'This layer is locked or hidden.';
 
   @override
   String get studyTextCard => '文字笔记';
@@ -6602,7 +7733,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyUnsavedBody => '请检查本机服务后重试，或先导出恢复文件。当前内容仍保留在本窗口。';
 
   @override
-  String get studyKeepEditing => '继续编辑';
+  String get studyKeepEditing => 'Keep editing';
 
   @override
   String studyImportError(String error) {
@@ -6610,18 +7741,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get studyForkCard => '从其他画布添加卡片…';
+  String get studyForkCard => 'Add a card from another canvas…';
 
   @override
-  String get studyForkCardHint => '搜索其他画布上的卡片';
+  String get studyForkCardHint => 'Search cards on other canvases';
 
   @override
   String studyForkCardFailed(String error) {
-    return '无法添加卡片：$error';
+    return 'Couldn’t add the card. $error';
   }
 
   @override
-  String get studyCardOrigin => '打开来源卡片';
+  String get studyCardOrigin => 'Open source card';
 
   @override
   String get deskApplied => '已应用';
@@ -6687,6 +7818,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyDefaultLayer => '学习笔记';
 
   @override
+  String get studyDamagedDocument =>
+      'Unable to read the canvas. Keep the original file and check your backup.';
+
+  @override
   String get studyUnknownVersion => '画布版本不受支持';
 
   @override
@@ -6696,7 +7831,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localCourse => '本地课程';
 
   @override
-  String get localCourseCreate => '新建课程';
+  String get localCourseCreate => 'New course';
 
   @override
   String get localCourseName => '课程名称';
@@ -6705,7 +7840,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localCourseNameRequired => '请填写课程名称';
 
   @override
-  String get localCourseTeacher => '讲师或出处（选填）';
+  String get localCourseTeacher => 'Instructor (optional)';
 
   @override
   String get localVideosChoose => '选择视频';
@@ -6714,7 +7849,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localVideosAdd => '添加视频';
 
   @override
-  String get localVideosPartialSaved => '课程和已导入的课次都已保留。继续导入会从这个视频开始。';
+  String get localVideosPartialSaved =>
+      'The course and imported materials are saved. Resume from this file.';
 
   @override
   String get localVideoLimit => '超过 4 GiB，请移除后再导入';
@@ -7005,7 +8141,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyCardSelectText => '选择文档文字';
 
   @override
-  String get studyCardEditKnowledge => '编辑知识卡片';
+  String get studyCardEditKnowledge => 'Edit knowledge card';
 
   @override
   String get studyCardDelete => '删除模块';
@@ -7121,10 +8257,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get coursesEmptyTitle => '还没有课程';
+  String get coursesEmptyTitle => 'No study materials yet';
 
   @override
-  String get coursesEmptyBody => '新建一门课程，从本机导入课堂录像，就能开始看课、记笔记和复习。';
+  String get coursesEmptyBody =>
+      'Import PDFs, handouts, papers or videos without creating a course. You can move them into a course later.';
 
   @override
   String get coursesAllHidden => '课程都已隐藏';
@@ -7133,7 +8270,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get coursesShowHidden => '显示已隐藏的课程';
 
   @override
-  String get localCourseCreateBody => '课程保存在本机。课堂录像可以现在导入，也可以稍后添加。';
+  String get localCourseCreateBody =>
+      'Enter a name. Add materials now or import them later.';
 
   @override
   String get localCourseNameHint => '例如：线性代数';
@@ -7143,12 +8281,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String localCourseSubmitWithVideos(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '创建并导入 $count 个视频',
-    );
-    return '$_temp0';
+    return 'Create and import $count file(s)';
   }
 
   @override
@@ -7160,14 +8293,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get localVideosSection => '课堂录像';
 
   @override
-  String get localVideosSectionHint => '视频按文件名顺序导入，每个视频成为一个课次。单个视频不超过 4 GiB。';
+  String get localVideosSectionHint =>
+      'Add videos to create lessons in file name order.';
 
   @override
   String get localVideosRechoose => '重新选择';
 
   @override
   String localVideosSummary(Object count, Object size) {
-    return '$count 个视频 · 共 $size';
+    return '$count file(s) · $size';
   }
 
   @override
@@ -7193,7 +8327,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String localVideosPickFailed(Object error) {
-    return '无法选择视频：$error';
+    return 'Could not select materials. $error';
   }
 
   @override
@@ -7741,7 +8875,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyLinkDescription => '点击下方来源定位到关联选区';
 
   @override
-  String get studySelectionChanged => '操作期间画布已改变，请重新选择后重试';
+  String get studySelectionChanged =>
+      'The canvas changed. Select the content again and retry.';
 
   @override
   String get studyCaptureOutside => '请把整个选区移入屏幕后再截图';
@@ -8234,7 +9369,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String coursesCount(int count) {
-    return '$count 门课程';
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count courses',
+      one: '1 course',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -8675,9 +9816,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get drawerPaste => '贴到画布';
 
   @override
-  String get drawerReview => '预览待确认草稿';
-
-  @override
   String get drawerContinue => '在右侧小 C 继续';
 
   @override
@@ -8743,7 +9881,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get drawerNewChatConfirmTitle => '开启新对话？';
 
   @override
-  String get drawerNewChatConfirmBody => '将清空当前画布的对话记录（已贴到画布的卡片与原讲义不受影响）。';
+  String get drawerNewChatConfirmBody =>
+      'The current conversation and saved changes stay available. The new chat starts with empty context.';
 
   @override
   String get drawerResize => '拖动调整宽度';
@@ -8845,6 +9984,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get obsidianSaveLocation => '保存位置';
+
+  @override
+  String get obsidianMermaid => 'Export simple flow charts as Mermaid';
 
   @override
   String get obsidianAutoExport => '笔记变化后自动导出';
@@ -9478,7 +10620,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deskAcceptAll => '全部接受';
 
   @override
-  String get deskDiscard => '放弃草稿';
+  String get deskDiscard => 'Discard';
 
   @override
   String deskStartFailed(String reason) {
@@ -9589,4 +10731,761 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get providerTestNetwork =>
       'Check the endpoint and network connection, then try again.';
+
+  @override
+  String get navDownloadsHint =>
+      'Progress of downloads, transcription and parsing';
+
+  @override
+  String get navTasksHint => 'Assistant tasks that run on a schedule';
+
+  @override
+  String get navPluginsHint => 'Find, install and manage plugins';
+
+  @override
+  String get knowledgeScopeTitle => 'What to sync';
+
+  @override
+  String get knowledgeScopeAll => 'All courses';
+
+  @override
+  String knowledgeScopeSome(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count courses',
+      one: '1 course',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get knowledgeScopeChosen => 'Chosen courses';
+
+  @override
+  String get knowledgeScopeAllHint => 'Includes courses added later';
+
+  @override
+  String get knowledgeScopeNone => 'Choose at least one course';
+
+  @override
+  String get knowledgeScopePickTitle => 'Choose courses to sync';
+
+  @override
+  String get knowledgeScopeTranscripts => 'Include transcripts';
+
+  @override
+  String get knowledgeScopeTranscriptsHint =>
+      'Transcripts are long; turn this off to sync notes only';
+
+  @override
+  String get knowledgeScopeFooter =>
+      'Applies to both Obsidian and Notion. Narrowing it removes pages synced earlier that weren’t edited there.';
+
+  @override
+  String get selectionStart => 'Select';
+
+  @override
+  String get selectionExit => 'Done selecting';
+
+  @override
+  String get selectionNone => 'Select none';
+
+  @override
+  String selectionCount(int count) {
+    return '$count selected';
+  }
+
+  @override
+  String selectionDeleteTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Delete $count items?',
+      one: 'Delete 1 item?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String selectionDone(String action, int count) {
+    return '$action: $count';
+  }
+
+  @override
+  String selectionPartial(String action, int ok, int failed, String error) {
+    return '$action: $ok; $failed failed: $error';
+  }
+
+  @override
+  String get selectionMarkDone => 'Mark done';
+
+  @override
+  String get scheduleMarkedUndone => 'Marked not done';
+
+  @override
+  String get scheduleBulkDeleteBody =>
+      'Items you added are deleted; learning-platform assignments are hidden from the schedule. You can undo from the notice.';
+
+  @override
+  String get tasksBulkDeleteBody =>
+      'The tasks and their schedules are deleted; past runs are kept.';
+
+  @override
+  String downloadsPickedFiles(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'files of $count lectures',
+      one: 'files of 1 lecture',
+    );
+    return '$_temp0 ($size)';
+  }
+
+  @override
+  String get pluginsUninstalled => 'Uninstalled';
+
+  @override
+  String get asrBalancedHint =>
+      'Each segment goes to the least busy channel, then the one used least recently.';
+
+  @override
+  String asrPreferHint(String name) {
+    return 'Segments go to $name while it has room; other channels take over when it is busy or cooling down.';
+  }
+
+  @override
+  String get settingsOnThisPage => 'On this page';
+
+  @override
+  String get aboutWebsite => '官网';
+
+  @override
+  String get aboutChannel => '更新通道';
+
+  @override
+  String get aboutChannelStable => '正式版';
+
+  @override
+  String get aboutChannelBeta => '测试版';
+
+  @override
+  String get aboutChannelStableHint => '只接收正式发布的版本，适合日常使用。';
+
+  @override
+  String get aboutChannelBetaHint => '更早用上新功能，也可能遇到问题；随时可以换回正式版，等它追上时再更新。';
+
+  @override
+  String get aboutAutoCheck => '自动检查更新';
+
+  @override
+  String get aboutAutoCheckHint => '打开应用时检查，每天最多一次；有新版本时提醒一次';
+
+  @override
+  String aboutUpdateFound(Object version) {
+    return 'Coursive $version 可以更新了';
+  }
+
+  @override
+  String aboutRoutesVia(Object name) {
+    return '经 $name';
+  }
+
+  @override
+  String get aboutRoutesTesting => '正在测速…';
+
+  @override
+  String get aboutRoutesTest => '重新测速';
+
+  @override
+  String get aboutRoutesManage => '管理线路';
+
+  @override
+  String get aboutRoutesAuto => '按测速结果从最快的线路下载';
+
+  @override
+  String get aboutRoutesHint =>
+      '无论经哪条线路，安装包都要与 GitHub 记录的大小和 SHA-256 一致，否则自动换下一条。线路与插件下载共用。';
+
+  @override
+  String get aboutRouteTimeout => '超时';
+
+  @override
+  String get aboutRouteUnreachable => '无法连接';
+
+  @override
+  String get aboutRouteMismatch => '内容与 GitHub 记录不一致';
+
+  @override
+  String get aboutRouteBroken => '下载中断';
+
+  @override
+  String aboutDownloadInstall(Object size) {
+    return '下载并安装（$size）';
+  }
+
+  @override
+  String get aboutDownloadFailed => '没有线路下载到完整的安装包，请检查网络后重试。';
+
+  @override
+  String get aboutVerified => '安装包已下载并通过校验';
+
+  @override
+  String get aboutInstall => '安装';
+
+  @override
+  String get aboutInstallRestart => '安装并重启';
+
+  @override
+  String get aboutInstallOpen => '打开安装包';
+
+  @override
+  String get aboutInstallAndroidHint => '系统会请你确认安装，数据会保留。';
+
+  @override
+  String get aboutInstallWindowsHint => 'Coursive 会退出并打开安装程序，装好后重新打开。';
+
+  @override
+  String get aboutInstallMacHint => '在打开的窗口里把 Coursive 拖到“应用程序”替换旧版本，然后重新打开。';
+
+  @override
+  String get aboutInstallAppImageHint => '新版本会替换当前的 AppImage 文件，然后重新启动。';
+
+  @override
+  String get aboutInstallPermission => '请允许 Coursive 安装应用，返回后再点一次安装';
+
+  @override
+  String aboutInstallFailed(Object e) {
+    return '无法安装：$e';
+  }
+
+  @override
+  String get aboutGetPackage => '前往发布页';
+
+  @override
+  String get aboutGetPackageHint => '这种安装方式由系统的软件包管理，请在发布页选择对应的安装包。';
+
+  @override
+  String get aboutVerifying => '正在校验安装包…';
+
+  @override
+  String get aboutDownloadProgress => '下载进度';
+
+  @override
+  String aboutEta(Object time) {
+    return '剩余 $time';
+  }
+
+  @override
+  String aboutEtaSeconds(int n) {
+    return '$n 秒';
+  }
+
+  @override
+  String aboutRouteDropped(Object name) {
+    return '$name 没能送来完整的安装包，已换下一条线路';
+  }
+
+  @override
+  String get aboutSupportTitle => '支持 Coursive';
+
+  @override
+  String get aboutSupportBody => 'Coursive 免费开源。如果它帮到了你，可以请作者喝杯咖啡。';
+
+  @override
+  String get aboutRewardScan => '微信扫一扫';
+
+  @override
+  String modelsConnectedCount(int count) {
+    return '$count 个已连接';
+  }
+
+  @override
+  String get modelsPendingHint => '待完成 · 补上密钥或登录后即可使用';
+
+  @override
+  String get modelsPreferences => '助手偏好';
+
+  @override
+  String get modelsQuickStart => '从常用服务商开始';
+
+  @override
+  String get modelsBrowseAll => '浏览全部服务商';
+
+  @override
+  String get modelsSelectedUnavailable => '这个模型现在用不了：密钥可能失效或模型已下线。重新连接，或换一个模型。';
+
+  @override
+  String get addProviderIntro => '「仅需 Key」的服务商填好密钥就能用；「兼容接口」已预填好地址。';
+
+  @override
+  String get addProviderKeyOnly => '仅需 Key';
+
+  @override
+  String get addProviderAdded => '已添加';
+
+  @override
+  String get providerNotConnected => '未连接';
+
+  @override
+  String get providerStepTest => '测试连接';
+
+  @override
+  String get providerTestIdle => '保存后，用推荐的文本模型发一条测试消息，确认密钥和地址都能用。';
+
+  @override
+  String get providerTesting => '正在测试连接…';
+
+  @override
+  String get providerRetest => '重新测试';
+
+  @override
+  String get providerTestIdleSaved => '连接已保存。随时可以重新测试，确认它仍然可用。';
+
+  @override
+  String get providerTongji => '同济大学人工智能服务平台';
+
+  @override
+  String get providerTongjiBlurb => '需在同济校园网或 VPN 内访问';
+
+  @override
+  String get fabricTheorem => 'Theorem';
+
+  @override
+  String get fabricProof => 'Proof';
+
+  @override
+  String get fabricPitfall => 'Pitfall';
+
+  @override
+  String get fabricWarning => 'Warning';
+
+  @override
+  String get fabricTip => 'Tip';
+
+  @override
+  String get fabricExample => 'Example';
+
+  @override
+  String get fabricDetails => 'Details';
+
+  @override
+  String get fabricCopyRow => 'Copy row';
+
+  @override
+  String get fabricFilter => 'Filter table';
+
+  @override
+  String get fabricSteps => 'Walkthrough';
+
+  @override
+  String get fabricCheck => 'Quick check';
+
+  @override
+  String get fabricCompare => 'Compare';
+
+  @override
+  String get fabricActions => 'Next steps';
+
+  @override
+  String get fabricPin => 'Pin to canvas';
+
+  @override
+  String get fabricSource => 'View Markdown';
+
+  @override
+  String get fabricExpand => 'Expand all';
+
+  @override
+  String get fabricCollapse => 'Collapse all';
+
+  @override
+  String get fabricAnswer => 'Your answer';
+
+  @override
+  String get fabricCorrect => 'Correct';
+
+  @override
+  String get fabricIncorrect => 'Try again';
+
+  @override
+  String get fabricAskStep => 'Ask about this step';
+
+  @override
+  String get fabricPlain => 'Prefer concise, plain Markdown replies';
+
+  @override
+  String get fabricReset => 'Reset';
+
+  @override
+  String get fabricFormula => 'Formula';
+
+  @override
+  String get fabricPlot => 'Function plot';
+
+  @override
+  String get fabricCards => 'Flashcards';
+
+  @override
+  String get fabricFlow => 'Flow diagram';
+
+  @override
+  String get fabricPrevious => 'Previous card';
+
+  @override
+  String get fabricNext => 'Next card';
+
+  @override
+  String get fabricFlip => 'Flip card';
+
+  @override
+  String get fabricMissing => 'Unable to show this item here';
+
+  @override
+  String get fabricOpenSource => 'Open source';
+
+  @override
+  String get fabricSubmit => 'Submit answer';
+
+  @override
+  String get upgradeTitle => 'Upgrading your library';
+
+  @override
+  String get upgradeImportTitle => 'Importing a library';
+
+  @override
+  String get upgradeHint =>
+      'This usually takes a few minutes. Keep Coursive open.';
+
+  @override
+  String get upgradeSafe =>
+      'Your original library is kept unchanged as a backup.';
+
+  @override
+  String get upgradeStepInspect => 'Check the library';
+
+  @override
+  String get upgradeStepBoards => 'Move canvases and history';
+
+  @override
+  String get upgradeStepFiles => 'Move files';
+
+  @override
+  String get upgradeStepVerify => 'Verify files and links';
+
+  @override
+  String get upgradeStepOpen => 'Open the new library';
+
+  @override
+  String get upgradeFailedTitle => 'The upgrade didn’t finish';
+
+  @override
+  String get upgradeFailedBody =>
+      'Your original library was kept. It’s safe to try again.';
+
+  @override
+  String get upgradeDetails => 'Details';
+
+  @override
+  String get upgradeCopyError => 'Copy error details';
+
+  @override
+  String get upgradeProgress => 'Upgrade progress';
+
+  @override
+  String upgradeRepairedToast(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count automatic fixes',
+      one: '1 automatic fix',
+    );
+    return 'Library upgraded with $_temp0. See Settings → Data & sync';
+  }
+
+  @override
+  String upgradeRepaired(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count problems',
+      one: '1 problem',
+    );
+    return 'The upgrade fixed $_temp0 in the old library';
+  }
+
+  @override
+  String upgradeRepairCourse(String path) {
+    return 'Merged the duplicate course folder $path';
+  }
+
+  @override
+  String upgradeRepairLinks(int count, String target) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count links pointed',
+      one: '1 link pointed',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'open',
+      one: 'opens',
+    );
+    return '$_temp0 to a missing $target and now $_temp1 the closest place';
+  }
+
+  @override
+  String get upgradeMissingSlide => 'slide';
+
+  @override
+  String get upgradeMissingLecture => 'lecture';
+
+  @override
+  String get upgradeMissingCourseware => 'courseware file';
+
+  @override
+  String get upgradeMissingFile => 'file';
+
+  @override
+  String get upgradeMissingCourse => 'course';
+
+  @override
+  String get folderAll => 'All files';
+
+  @override
+  String get folderUp => 'Up one level';
+
+  @override
+  String get folderFolders => 'Folders';
+
+  @override
+  String get folderFiles => 'Files';
+
+  @override
+  String get folderImages => 'Images';
+
+  @override
+  String get folderKindFolder => 'Folder';
+
+  @override
+  String get folderKindLecture => 'Lecture';
+
+  @override
+  String get folderKindNotes => 'Notes';
+
+  @override
+  String get folderKindRecordings => 'Recordings';
+
+  @override
+  String get folderKindSlides => 'Slides';
+
+  @override
+  String get folderKindAssignments => 'Assignments & exams';
+
+  @override
+  String get fileKindCanvas => 'Canvas';
+
+  @override
+  String get fileKindPresentation => 'Presentation';
+
+  @override
+  String get fileKindDocument => 'Document';
+
+  @override
+  String get fileKindSheet => 'Spreadsheet';
+
+  @override
+  String get fileKindNote => 'Note';
+
+  @override
+  String get fileKindText => 'Text';
+
+  @override
+  String get fileKindSubtitles => 'Subtitles';
+
+  @override
+  String get fileKindVideo => 'Video';
+
+  @override
+  String get fileKindAudio => 'Audio';
+
+  @override
+  String get fileKindImage => 'Image';
+
+  @override
+  String get fileKindArchive => 'Archive';
+
+  @override
+  String get fileKindCode => 'Code';
+
+  @override
+  String get fileKindData => 'Data';
+
+  @override
+  String get fileKindOther => 'File';
+
+  @override
+  String get folderOpenSystem => 'Open in another app';
+
+  @override
+  String get folderPrevious => 'Previous';
+
+  @override
+  String get folderNext => 'Next';
+
+  @override
+  String get folderDropHint => 'Drop to import here';
+
+  @override
+  String get folderEmptyBody =>
+      'Drag slides, recordings or notes here, or choose Import files.';
+
+  @override
+  String get folderCanvasHint =>
+      'Tap a file to preview it, or the button beside it to place it on the canvas';
+
+  @override
+  String get folderCourseHint => 'Recordings, slides, notes and assignments';
+
+  @override
+  String get shelfUnfiledHint => 'Materials and canvases not yet in a course';
+
+  @override
+  String get upgradeMissingLink => 'address';
+
+  @override
+  String get upgradeMissingNote => 'note';
+
+  @override
+  String get upgradeMissingCanvas => 'canvas';
+
+  @override
+  String upgradeRepairCanvas(String path) {
+    return 'Kept the duplicate or damaged canvas folder $path unchanged in the recovery area';
+  }
+
+  @override
+  String upgradeRepairDetached(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count conversations belonged',
+      one: '1 conversation belonged',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'are',
+      one: 'is',
+    );
+    return '$_temp0 to a deleted canvas and $_temp1 now kept without one';
+  }
+
+  @override
+  String upgradeRepairPreserved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count unreadable records were',
+      one: '1 unreadable record was',
+    );
+    return '$_temp0 kept unchanged in the recovery area';
+  }
+
+  @override
+  String upgradeRepairVerbatim(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count files couldn’t be converted and were',
+      one: '1 file couldn’t be converted and was',
+    );
+    return '$_temp0 kept as-is';
+  }
+
+  @override
+  String get widgetSizeLimit => 'HTML and SVG files are limited to 256 KiB.';
+
+  @override
+  String get widgetRun => 'Run demo';
+
+  @override
+  String get widgetFocus => 'Open in focus view';
+
+  @override
+  String get widgetStop => 'Stop demo';
+
+  @override
+  String get widgetInvalid => 'This card could not be displayed safely';
+
+  @override
+  String get widgetUnsupported =>
+      'Interactive demos are unavailable on this device';
+
+  @override
+  String get widgetSvgSummary => 'Open the SVG diagram in Coursive.';
+
+  @override
+  String get widgetHtmlSummary => 'Open this HTML demo in Coursive to run it.';
+
+  @override
+  String get drawerDemo => 'Create interactive demo';
+
+  @override
+  String get drawerManageShortcuts => 'Manage shortcuts';
+
+  @override
+  String get drawerNewShortcut => 'Add shortcut';
+
+  @override
+  String get drawerShortcutLabel => 'Short label';
+
+  @override
+  String get drawerShortcutTemplate => 'Prompt template';
+
+  @override
+  String get drawerShortcutScope => 'Show for';
+
+  @override
+  String get drawerShortcutQuote => 'Text or PDF quotes';
+
+  @override
+  String get drawerShortcutVideo => 'Video clips';
+
+  @override
+  String get drawerShortcutInk => 'Handwriting';
+
+  @override
+  String get drawerShortcutAll => 'All contexts';
+
+  @override
+  String get drawerShortcutMode => 'Output';
+
+  @override
+  String get drawerShortcutReply => 'Chat reply only';
+
+  @override
+  String get drawerShortcutCollect => 'Append to a collection card';
+
+  @override
+  String get drawerShortcutTarget => 'Collection card';
+
+  @override
+  String get drawerShortcutUnavailable =>
+      'Choose an editable text card and a source. The answer is still in the chat.';
+
+  @override
+  String get drawerShortcutSaved =>
+      'Added to collection. You can undo this change.';
+
+  @override
+  String get drawerShortcutError => 'Could not save shortcuts';
+
+  @override
+  String get drawerShortcutSource => 'Source';
+
+  @override
+  String get drawerShortcutEdit => 'Edit shortcut';
 }

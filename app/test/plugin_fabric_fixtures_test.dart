@@ -84,12 +84,26 @@ void main() {
     }
   });
 
+  test('the app catalog follows the schema exactly', () {
+    final file = File('${fixturesDir().path}/../../../../docs/schemas/plugin-manifest.v3.schema.json');
+    final slot = jsonDecode(file.readAsStringSync())[r'$defs']['slot']['allOf'][1];
+    expect(uiSlotCatalog.keys, slot['properties']['target']['enum']);
+    for (final e in uiSlotCatalog.entries) {
+      final keyed = e.key == slot['if']['properties']['target']['const'];
+      expect(e.value.name, slot[keyed ? 'then' : 'else']['properties']['mode']['const']);
+    }
+  });
+
   test('learning slots and modes agree with the host catalog', () {
     final dir = fixturesDir();
     for (final file in ['valid-learning.json', 'invalid-slot-mode.json', 'invalid-slot-target.json']) {
       final plugin = _manifest(dir, file)['coursive'] as Map<String, dynamic>;
       for (final slot in plugin['contributes']['slots'] as List) {
-        final entry = PluginEntry(plugin, 'slots', slot as Map);
+        final public = {...plugin, 'permissions': [for (final p in plugin['permissions'] ?? []) {'id': p}]};
+        final entry = PluginEntry(public, 'slots', slot as Map);
+        if (file == 'valid-learning.json' && entry.target != 'canvas.overlay') {
+          expect(slotContribution(PluginEntry({...public, 'permissions': []}, 'slots', slot)), isNull);
+        }
         expect(uiSlotCatalog[entry.target]?.name == entry.mode, file == 'valid-learning.json', reason: file);
         expect(slotContribution(entry) != null, file == 'valid-learning.json', reason: file);
       }

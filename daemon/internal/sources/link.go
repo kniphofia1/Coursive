@@ -39,6 +39,9 @@ func (p *Provider) approvedHost(raw string) bool {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".") || strings.Contains(host, ":") {
+		return false
+	}
 	for _, h := range p.declaration.Hosts {
 		h = strings.ToLower(h)
 		if host == h || (strings.HasPrefix(h, "*.") && strings.HasSuffix(host, h[1:])) {
@@ -147,4 +150,25 @@ func (p *Provider) Captions(ctx context.Context, ref string) ([]pluginfabric.Cue
 	}
 	p.captions = &captionCache{ref, track, time.Now(), slices.Clone(out.Cues)}
 	return out.Cues, nil
+}
+
+// ResolveVideo limits URL matching to enabled importers for the declared
+// origin. Provider references are opaque and never sent to another plugin.
+func (r *Registry) ResolveVideo(ctx context.Context, link, provider, ref string) (*Provider, ResolvedLink, error) {
+	for _, p := range r.Providers() {
+		if !p.ImportsLinks() || provider != "" && p.ID != provider || link != "" && !p.approvedHost(link) {
+			continue
+		}
+		if active, e := r.Provider(p.ID); e != nil || active != p {
+			continue
+		}
+		m, e := p.ResolveLink(ctx, link, ref)
+		if e == nil && m.Video != nil {
+			return p, m, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ResolvedLink{}, ctx.Err()
+		}
+	}
+	return nil, ResolvedLink{}, errorf(KindUnavailable, "未找到能提供完整视频的来源，请检查插件或选择本机视频")
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -29,12 +31,12 @@ func TestCoursewareRemovalRollsBackAllFilesAfterRejectedCommit(t *testing.T) {
 				if err != nil || !changed {
 					t.Fatalf("parse = %t, %v", changed, err)
 				}
-				a, err = l.coursewareAt(ctx, "one", a.Path)
+				a, err = l.CoursewareAt(ctx, "one", a.Path)
 				if err != nil {
 					t.Fatal(err)
 				}
 				paths = append(paths, a.Path)
-				for _, file := range []string{a.Path, CoursewareInfo(a).Parse.MD} {
+				for _, file := range []string{a.Path, canvas.CoursewareInfo(a).Parse.MD} {
 					originals[file], err = os.ReadFile(l.Abs(file))
 					if err != nil {
 						t.Fatal(err)
@@ -74,7 +76,7 @@ func TestCoursewareRemovalRollsBackAllFilesAfterRejectedCommit(t *testing.T) {
 					wantFreed += l.DiskUsage(p)
 				}
 				if mode != "one" || i == 0 {
-					wantFreed += l.DiskUsage(ParsedDir(p))
+					wantFreed += l.DiskUsage(canvas.ParsedDir(p))
 				}
 			}
 			if freed, err := remove(); err != nil || freed != wantFreed {
@@ -86,7 +88,7 @@ func TestCoursewareRemovalRollsBackAllFilesAfterRejectedCommit(t *testing.T) {
 					t.Fatalf("original %s, expected removed=%t: %v", p, removed, err)
 				}
 				if removed || mode == "parse" {
-					if _, err := os.Stat(l.Abs(ParsedDir(p))); !os.IsNotExist(err) {
+					if _, err := os.Stat(l.Abs(canvas.ParsedDir(p))); !os.IsNotExist(err) {
 						t.Fatalf("derived tree remains: %s, %v", p, err)
 					}
 				}
@@ -104,7 +106,7 @@ func TestCoursewareRemovalRollsBackAllFilesAfterRejectedCommit(t *testing.T) {
 			}
 			if mode == "parse" {
 				for _, a := range assets {
-					if meta := CoursewareInfo(a); meta.Parse != nil || meta.ParseInput != "" {
+					if meta := canvas.CoursewareInfo(a); meta.Parse != nil || meta.ParseInput != "" {
 						t.Fatalf("reindex restored cleared parse metadata: %+v", meta)
 					}
 				}
@@ -132,7 +134,7 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 			}
 			defer root.Close()
 			changes := []store.CourseAssetChange{{Before: &a}}
-			manifest, err := l.lectureAssetManifest(ctx, root, course, lec, changes, true)
+			manifest, err := l.LectureAssetManifest(ctx, root, course, lec, changes, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,20 +143,20 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 				// Media removal stores its recovery directory at lecture level.
 				parent = lec.Dir
 			}
-			mirror, lease, err := l.beginCoursewareStage(ctx, root, parent, removeArtifactStage)
+			mirror, lease, err := l.BeginCoursewareStage(ctx, root, parent, courses.RemoveArtifactStage)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer lease.Close()
-			staged := mirror.j.CoursewareStage + "/item-0"
+			staged := mirror.J.CoursewareStage + "/item-0"
 			publish := func() error {
-				if err := mirror.move(root, a.Path, staged); err != nil {
+				if err := mirror.Move(root, a.Path, staged); err != nil {
 					return err
 				}
-				return mirror.replaceRooted(root, manifest.path, manifest.before, manifest.after)
+				return mirror.ReplaceRooted(root, manifest.Path, manifest.Before, manifest.After)
 			}
 			if scenario == "committed" {
-				err = l.Store.CommitCourseFiles(ctx, mirror.token(), changes, nil, publish)
+				err = l.Store.CommitCourseFiles(ctx, mirror.Token(), changes, nil, publish)
 			} else {
 				err = publish()
 			}
@@ -163,12 +165,12 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 			}
 			switch scenario {
 			case "already restored":
-				for i := len(mirror.j.Entries) - 1; i >= 0; i-- {
-					if err := l.restoreEntry(ctx, mirror.j.Entries[i], mirror.j.CoursewareStage, false); err != nil {
+				for i := len(mirror.J.Entries) - 1; i >= 0; i-- {
+					if err := l.RestoreEntry(ctx, mirror.J.Entries[i], mirror.J.CoursewareStage, false); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := l.discardCoursewareStage(mirror.j.CoursewareStage); err != nil {
+				if err := l.DiscardCoursewareStage(mirror.J.CoursewareStage); err != nil {
 					t.Fatal(err)
 				}
 			case "conflict":
@@ -182,11 +184,11 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 			if _, err := Open(l.Root, l.Store); err != nil {
 				t.Fatal(err)
 			}
-			wantManifest := manifest.before
+			wantManifest := manifest.Before
 			if scenario == "committed" {
-				wantManifest = manifest.after
+				wantManifest = manifest.After
 			}
-			if data, err := root.ReadFile(manifest.path); err != nil || !bytes.Equal(wantManifest, data) {
+			if data, err := root.ReadFile(manifest.Path); err != nil || !bytes.Equal(wantManifest, data) {
 				t.Fatalf("recovered manifest changed: %v", err)
 			}
 			switch scenario {
@@ -201,10 +203,10 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 				if data, err := root.ReadFile(staged); err != nil || string(data) != "original" {
 					t.Fatalf("recovery failed to retain original: %q, %v", data, err)
 				}
-				if _, err := root.Lstat(journalDir + "/" + mirror.token() + ".conflict"); err != nil {
+				if _, err := root.Lstat(courses.JournalDir + "/" + mirror.Token() + ".conflict"); err != nil {
 					t.Fatal("missing conflict journal", err)
 				}
-				var pending *MirrorRepairPending
+				var pending *courses.MirrorRepairPending
 				if _, err := l.RepairAndReindex(ctx); !errors.As(err, &pending) || !strings.Contains(pending.Error(), staged) {
 					t.Fatalf("staged path was not reported: %v", err)
 				}
@@ -225,7 +227,7 @@ func TestCoursewareRemovalRecoversInterruptedSettlement(t *testing.T) {
 					t.Fatalf("recovered original = %q, %v", data, err)
 				}
 			}
-			if _, err := root.Lstat(mirror.j.CoursewareStage); !os.IsNotExist(err) || journals(t, l) != 0 {
+			if _, err := root.Lstat(mirror.J.CoursewareStage); !os.IsNotExist(err) || journals(t, l) != 0 {
 				t.Fatalf("recovery left a stage or journal: %v", err)
 			}
 		})

@@ -109,7 +109,26 @@ func (c *Client) do(ctx context.Context, method, p string, body io.Reader, size 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
-	return hc.Do(req)
+	// Another device creating the same collection can hold a short DAV lock.
+	for attempt := 0; ; attempt++ {
+		res, err := hc.Do(req)
+		if err != nil || res.StatusCode != http.StatusLocked || body != nil || attempt >= 5 {
+			return res, err
+		}
+		res.Body.Close()
+		if e := waitLocked(ctx, attempt); e != nil {
+			return nil, e
+		}
+		req = req.Clone(ctx)
+	}
+}
+func waitLocked(ctx context.Context, attempt int) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After((15 * time.Millisecond) << attempt):
+		return nil
+	}
 }
 
 var tags = regexp.MustCompile(`<[^>]*>|\s+`)
@@ -219,6 +238,11 @@ func (c *Client) Put(ctx context.Context, p string, open func() (io.ReadCloser, 
 		case ok(resp):
 			resp.Body.Close()
 			return resp.Header.Get("ETag"), nil
+		case resp.StatusCode == http.StatusLocked && attempt < 5:
+			resp.Body.Close()
+			if e := waitLocked(ctx, attempt); e != nil {
+				return "", e
+			}
 		case resp.StatusCode == http.StatusPreconditionFailed:
 			resp.Body.Close()
 			return "", ErrChanged

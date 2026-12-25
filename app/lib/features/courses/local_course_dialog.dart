@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
+import '../../core/space.dart' show SpaceApi;
 import '../../core/format.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
@@ -9,6 +10,8 @@ import '../../widgets/adaptive_sheet.dart';
 
 /// The largest video the daemon imports.
 const _maxVideo = 4 << 30;
+bool _video(XFile f) =>
+    RegExp(r'\.(mp4|mov|m4v|mkv|webm)$', caseSensitive: false).hasMatch(f.name);
 
 /// Creates a course on this device, or with [courseId] adds videos to one.
 /// Returns the course id once the course exists, even if an import failed or
@@ -40,6 +43,7 @@ class LocalCourseDialog extends StatefulWidget {
 class _LocalCourseDialogState extends State<LocalCourseDialog> {
   final _title = TextEditingController();
   final _teacher = TextEditingController();
+  bool _lessons = false;
   final _form = GlobalKey<FormState>();
   List<(XFile, int)> _files = [];
   late String? _course = widget.courseId;
@@ -48,7 +52,7 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
   String? _error;
 
   bool get _creating => widget.courseId == null;
-  bool get _tooLarge => _files.any((f) => f.$2 > _maxVideo);
+  bool get _tooLarge => _files.any((f) => _video(f.$1) && f.$2 > _maxVideo);
 
   @override
   void dispose() {
@@ -61,15 +65,21 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
     try {
       final files =
           await (widget.pickFiles?.call() ??
-              openFiles(
-                acceptedTypeGroups: [
-                  const XTypeGroup(
-                    label: 'Video',
-                    uniformTypeIdentifiers: ['public.movie', 'org.matroska.mkv', 'org.webmproject.webm'],
-                    extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm'],
-                  ),
-                ],
-              ));
+              (_creating
+                  ? openFiles()
+                  : openFiles(
+                      acceptedTypeGroups: [
+                        const XTypeGroup(
+                          label: 'Video',
+                          uniformTypeIdentifiers: [
+                            'public.movie',
+                            'org.matroska.mkv',
+                            'org.webmproject.webm',
+                          ],
+                          extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm'],
+                        ),
+                      ],
+                    )));
       if (!mounted || files.isEmpty) return;
       final sized = [for (final f in files) (f, await f.length())]
         ..sort((a, b) => a.$1.name.compareTo(b.$1.name));
@@ -99,20 +109,30 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
           );
           _course = '${course['id']}';
         } catch (e) {
-          if (mounted)
+          if (mounted) {
             setState(() => _error = l10n.localCourseCreateFailed('$e'));
+          }
           return;
         }
         if (!mounted) return;
       }
       while (_done < _files.length) {
         final (file, length) = _files[_done];
-        await widget.api.importLocalVideo(
-          _course!,
-          file.name,
-          file.openRead(),
-          length,
-        );
+        if ((!_creating || _lessons) && _video(file)) {
+          await widget.api.importLocalVideo(
+            _course!,
+            file.name,
+            file.openRead(),
+            length,
+          );
+        } else {
+          await widget.api.uploadCanvasFile(
+            await widget.api.spaceIdFor(_course!),
+            file.name,
+            file.openRead(),
+            length,
+          );
+        }
         if (!mounted) return;
         setState(() => _done++);
       }
@@ -196,28 +216,36 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
                 TextFormField(
                   controller: _teacher,
                   enabled: !locked,
-                  maxLength: 100,
+                  textInputAction: TextInputAction.done,
                   decoration: InputDecoration(
                     labelText: l10n.localCourseTeacher,
                     border: const OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(height: Space.lg),
-                Text(l10n.localVideosSection, style: tt.titleSmall),
-                const SizedBox(height: Space.xs),
-                Text(
-                  l10n.localVideosSectionHint,
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: Space.md),
+                const SizedBox(height: Space.sm),
+              ],
+              if (_files.any((f) => _video(f.$1))) ...[
+                if (_creating)
+                  SwitchListTile(
+                    title: Text(l10n.spaceLessons),
+                    value: _lessons,
+                    onChanged: locked
+                        ? null
+                        : (v) => setState(() => _lessons = v),
+                  ),
+                Text(l10n.spaceLimit, style: muted),
               ],
               if (_files.isEmpty)
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: OutlinedButton.icon(
                     onPressed: _busy ? null : _pick,
-                    icon: const Icon(Icons.video_library_outlined),
-                    label: Text(l10n.localVideosChoose),
+                    icon: Icon(
+                      _creating ? Icons.add : Icons.video_library_outlined,
+                    ),
+                    label: Text(
+                      _creating ? l10n.spaceAdd : l10n.localVideosChoose,
+                    ),
                   ),
                 )
               else ...[
@@ -309,7 +337,7 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
   }
 }
 
-/// The chosen videos in import order, each marked with its state.
+/// The chosen files in import order, each marked with its state.
 class _FileList extends StatelessWidget {
   const _FileList({
     required this.files,
@@ -338,7 +366,7 @@ class _FileList extends StatelessWidget {
         itemCount: files.length,
         itemBuilder: (context, i) {
           final (file, size) = files[i];
-          final big = size > _maxVideo;
+          final big = _video(file) && size > _maxVideo;
           final Widget lead;
           if (i < done) {
             lead = Icon(Icons.check_circle_rounded, color: cs.primary);

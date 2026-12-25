@@ -85,6 +85,12 @@ The local journal holds up to 512 receipts. Retention uses the most recent activ
 
 No permission mode can edit handwriting or student attempts, erase original files, disclose secrets or authorize its own cloud transfer.
 
+### Widget proposals
+
+`propose` accepts `add_widget_card` with a new ID, editable layer, title, coordinates, source text and format under the [widget limits](0019-lecture-study-canvas.md#native-widget-cards). Width and height use the note dimension ranges. `update` patches an existing card without converting its type. `add_material_card` accepts HTML and SVG through the verified material snapshot. Undo restores unchanged edits and retains subsequent learner changes. Widget proposals from the drawer always wait for review.
+
+External tools use the [MCP schema](../../agent/src/tool-registry/propose.json). The [drawer](../../agent/src/canvas-workspace.mjs) validates its own operation schema and resolves evidence IDs before forwarding a proposal. The [workspace tests](../../agent/src/canvas-workspace.test.mjs) check placement. The [server tests](../../daemon/internal/server/widget_desk_test.go) cover material snapshots, bounded proposals, approval, updates and undo.
+
 ## Plan
 
 1. Extend app-level discovery, grant scoping, catalog and evidence reads, then add learner-approved creation and binding acknowledgments for the target canvas.

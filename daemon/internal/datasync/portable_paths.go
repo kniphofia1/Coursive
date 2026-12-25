@@ -2,12 +2,12 @@ package datasync
 
 import (
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/portable"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
 )
 
 func portablePath(p string) bool {
@@ -15,15 +15,7 @@ func portablePath(p string) bool {
 		return false
 	}
 	for _, part := range strings.Split(p, "/") {
-		if strings.ContainsAny(part, "<>:\"|?*") || strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".") || strings.IndexFunc(part, unicode.IsControl) >= 0 {
-			return false
-		}
-		name, _, _ := strings.Cut(strings.ToUpper(part), ".")
-		switch name {
-		case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
-			return false
-		}
-		if len(name) == 4 && (name[:3] == "COM" || name[:3] == "LPT") && name[3] >= '1' && name[3] <= '9' {
+		if !portable.ValidComponent(part) {
 			return false
 		}
 	}

@@ -127,7 +127,7 @@ func (s *Server) refreshLocalCourses(ctx context.Context, previous *[]string) {
 	if err != nil {
 		return
 	}
-	arrived, err := s.Lib.DiscoverCourseFolders(ctx, courses)
+	arrived, err := s.Lib.Courses.DiscoverCourseFolders(ctx, courses)
 	if err != nil {
 		slog.Warn("discover course folders", "err", err)
 		return
@@ -170,7 +170,7 @@ func (s *Server) watchOnce(ctx context.Context) {
 		}
 		w.mu.Unlock()
 		if due {
-			go s.lmsSync(ctx)
+			s.spawn(func() { s.lmsSync(ctx) })
 		}
 	}
 	if len(s.Sources.SignedIn()) == 0 {

@@ -8,11 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/canvasbundle"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
 )
 
 func queryLimit(r *http.Request) (int, error) {
@@ -39,7 +38,7 @@ func (s *Server) listCanvases(w http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	q := r.URL.Query()
-	v, err := s.Lib.ListCanvases(r.Context(), q.Get("pack_id"), q.Get("q"), limit)
+	v, err := s.Lib.Boards.ListCanvases(r.Context(), q.Get("pack_id"), q.Get("q"), limit)
 	return v, studyError(err)
 }
 
@@ -51,7 +50,7 @@ func (s *Server) createCanvas(w http.ResponseWriter, r *http.Request) (any, erro
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&q); err != nil {
 		return nil, badRequest("画布参数无效")
 	}
-	v, err := s.Lib.CreateCanvas(r.Context(), q.Title, q.PackIDs)
+	v, err := s.Lib.Boards.CreateCanvas(r.Context(), q.Title, q.PackIDs)
 	if err == nil {
 		s.canvasChanged(v.ID)
 	}
@@ -59,15 +58,18 @@ func (s *Server) createCanvas(w http.ResponseWriter, r *http.Request) (any, erro
 }
 
 func (s *Server) patchCanvas(w http.ResponseWriter, r *http.Request) (any, error) {
-	var p library.CanvasPatch
+	var p board.CanvasPatch
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&p); err != nil {
 		return nil, badRequest("画布参数无效")
 	}
-	v, err := s.Lib.PatchCanvas(r.Context(), r.PathValue("id"), p)
+	v, err := s.Lib.Boards.PatchCanvas(r.Context(), r.PathValue("id"), p)
 	if err == nil {
 		s.canvasChanged(v.ID)
 		if p.LastOpenedAt != nil {
-			_, raw, _ := strings.Cut(v.ID, ":")
+			_, raw, err := s.Lib.Boards.ResolveCanvas(v.ID)
+			if err != nil {
+				return nil, studyError(err)
+			}
 			s.Bus.Publish("canvas_opened", map[string]string{"kind": v.Kind, "id": raw})
 		}
 	}
@@ -76,7 +78,7 @@ func (s *Server) patchCanvas(w http.ResponseWriter, r *http.Request) (any, error
 
 func (s *Server) deleteCanvas(w http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	err := s.Lib.DeleteCanvas(r.Context(), id, r.URL.Query().Has("only_empty"))
+	err := s.Lib.Boards.DeleteCanvas(r.Context(), id, r.URL.Query().Has("only_empty"))
 	if err == nil {
 		s.canvasChanged(id)
 	}
@@ -89,7 +91,11 @@ func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	q := r.URL.Query()
-	hits, err := s.Lib.UnifiedSearch(r.Context(), q.Get("q"), q.Get("canvas_id"), q.Get("pack_id"), limit)
+	if q.Get("folders") == "1" && q.Get("canvas_id") == "" && q.Get("pack_id") == "" {
+		hits, err := s.Lib.Boards.ShelfSearch(r.Context(), q.Get("q"), limit)
+		return hits, studyError(err)
+	}
+	hits, err := s.Lib.Boards.UnifiedSearch(r.Context(), q.Get("q"), q.Get("canvas_id"), q.Get("pack_id"), limit)
 	return hits, studyError(err)
 }
 
@@ -103,23 +109,23 @@ func (s *Server) forkCard(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&p); err != nil {
 		return nil, badRequest("来源卡片参数无效")
 	}
-	v, err := s.Lib.ForkCard(r.Context(), r.PathValue("id"), p.SourceCanvasID, p.SourceCardID)
+	v, err := s.Lib.Boards.ForkCard(r.Context(), r.PathValue("id"), p.SourceCanvasID, p.SourceCardID)
 	return v, studyError(err)
 }
 
 func (s *Server) canvasMemory(w http.ResponseWriter, r *http.Request) (any, error) {
-	v, err := s.Lib.CanvasMemory(r.Context(), r.PathValue("id"))
+	v, err := s.Lib.Boards.CanvasMemory(r.Context(), r.PathValue("id"))
 	return v, studyError(err)
 }
 
 func (s *Server) patchCardMemory(w http.ResponseWriter, r *http.Request) (any, error) {
-	var p library.CardMemoryPatch
+	var p board.CardMemoryPatch
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return nil, badRequest("卡片记忆无效")
 	}
-	v, err := s.Lib.PatchCardMemory(r.Context(), r.PathValue("id"), r.PathValue("card"), p)
+	v, err := s.Lib.Boards.PatchCardMemory(r.Context(), r.PathValue("id"), r.PathValue("card"), p)
 	return v, studyError(err)
 }
 
@@ -133,7 +139,20 @@ func (s *Server) canvasBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(scratch.Name())
 	defer scratch.Close()
-	title, err := s.Lib.ExportCanvasBundle(r.Context(), r.PathValue("id"), r.URL.Query().Get("media") == "1", scratch)
+	q := r.URL.Query()
+	revision := int64(-1)
+	if q.Has("revision") {
+		revision, err = strconv.ParseInt(q.Get("revision"), 10, 64)
+		if err != nil || revision < 0 {
+			writeErr(w, badRequest("画布版本无效"))
+			return
+		}
+	}
+	mode := q.Get("mode")
+	if mode == "" && q.Get("media") == "1" {
+		mode = board.OfflineArchive
+	}
+	title, err := s.Lib.Exports.ExportCanvasBundleMode(r.Context(), r.PathValue("id"), mode, scratch, revision, q.Get("base"))
 	if err != nil {
 		writeErr(w, studyError(err))
 		return
@@ -144,7 +163,7 @@ func (s *Server) canvasBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(title+".coursive"))
-	http.ServeContent(w, r, "", time.Time{}, scratch)
+	serveContent(w, r, "", time.Time{}, scratch)
 }
 
 func (s *Server) importCanvasBundle(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -156,9 +175,9 @@ func (s *Server) importCanvasBundle(w http.ResponseWriter, r *http.Request) (any
 	defer scratch.Close()
 	n, err := io.Copy(scratch, http.MaxBytesReader(w, r.Body, canvasbundle.Limit))
 	if err != nil {
-		return nil, apiError{http.StatusRequestEntityTooLarge, "画布包超过 1 GiB 或上传中断"}
+		return nil, apiError{http.StatusRequestEntityTooLarge, "画布包超过 10 GiB 或上传中断"}
 	}
-	v, err := s.Lib.ImportCanvasBundle(r.Context(), scratch, n)
+	v, err := s.Lib.Boards.ImportCanvasBundle(r.Context(), scratch, n)
 	if err == nil {
 		s.canvasChanged(v.ID)
 	}

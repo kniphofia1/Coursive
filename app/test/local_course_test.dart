@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/core/api.dart';
+import 'package:coursive/features/materials/import_materials.dart';
 import 'package:coursive/core/app_state.dart';
 import 'package:coursive/core/daemon_service.dart';
 import 'package:coursive/core/models.dart';
@@ -20,11 +21,36 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class LocalApi extends Api {
   LocalApi() : super('http://localhost', 'test');
+  @override
+  Future<dynamic> get(String path,[Map<String,String>? query]) async {
+    if(path=='/api/spaces') {
+      return [
+      {'spaceId':'space:personal','personal':true,'title':'Personal','state':'active'},
+      {'spaceId':'course:local-test','courseId':'local-test','title':'Local','state':'active'}
+    ];
+    }
+    return super.get(path,query);
+  }
+  final materials = <String>[];
+  @override
+  Future<dynamic> uploadCanvasFile(
+    String id,
+    String path,
+    Stream<List<int>> bytes,
+    int length,
+  ) async {
+    await bytes.drain<void>();
+    materials.add('$id/$path');
+    return {};
+  }
+
+  String? instructor;
   int creates = 0;
   bool failSecond = true;
   final uploaded = <String>[];
   @override
   Future<dynamic> createLocalCourse(String title, {String teacher = ''}) async {
+    instructor = teacher;
     creates++;
     return {'id': 'local-test'};
   }
@@ -135,6 +161,65 @@ Future<void> pumpCollection(WidgetTester tester, AppState app) async {
 }
 
 void main() {
+  testWidgets('import errors hide exception and path details', (t) async {
+    await pumpCollection(t, _App(LocalApi()));
+    await importMaterials(
+      t.element(find.byType(CourseCollection)),
+      pick: () async => throw StateError('/private/secret.pdf'),
+    );
+    await t.pump();
+    expect(find.text(l10n.spaceImportFailed), findsOneWidget);
+    expect(find.textContaining('secret.pdf'), findsNothing);
+  });
+
+  testWidgets('a new empty course can optionally record an instructor', (
+    tester,
+  ) async {
+    final api = LocalApi();
+    await pumpDialog(tester, api, []);
+    await tester.enterText(find.byType(TextFormField).first, 'Math');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, l10n.localCourseTeacher),
+      '  Lin  ',
+    );
+    await tester.tap(find.text(l10n.localCourseSubmit));
+    await tester.pumpAndSettle();
+    expect(api.instructor, 'Lin');
+    expect(api.uploaded, isEmpty);
+  });
+
+  testWidgets('a PDF imports without creating a course', (tester) async {
+    final api = LocalApi();
+    await pumpCollection(tester, _App(api));
+    await importMaterials(
+      tester.element(find.byType(CourseCollection)),
+      pick: () async => [video('notes.pdf')],
+    );
+    expect(api.materials, ['space:personal/notes.pdf']);
+    expect(api.creates, 0);
+    await tester.pumpAndSettle();
+  });
+
+  for (final file in ['handout.pdf', 'recording.mp4']) {
+    testWidgets('course imports $file as ordinary material by default', (
+      tester,
+    ) async {
+      final api = LocalApi();
+      await pumpDialog(tester, api, [video(file)]);
+      await tester.enterText(find.byType(TextFormField).first, 'space');
+      expect(find.textContaining('4 GiB'), findsNothing);
+      await tester.tap(find.text(l10n.spaceAdd));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.spaceLessons),
+        file.endsWith('.pdf') ? findsNothing : findsOneWidget,
+      );
+      await tester.tap(find.text(l10n.localCourseSubmitWithVideos(1)));
+      await tester.pumpAndSettle();
+      expect(api.materials, ['course:local-test/$file']);
+      expect(api.uploaded, isEmpty);
+    });
+  }
   testWidgets(
     'local course creation validates name and resumes remaining uploads',
     (tester) async {
@@ -146,10 +231,12 @@ void main() {
       expect(find.text('请填写课程名称'), findsOneWidget);
       expect(api.creates, 0);
       await tester.enterText(find.byType(TextFormField).first, '操作系统期末速成');
-      await tester.tap(find.text('选择视频'));
+      await tester.tap(find.text('添加资料'));
       await tester.pumpAndSettle();
-      expect(find.text('2 个视频 · 共 2 B'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, '创建并导入 2 个视频'));
+      await tester.tap(find.text('按视频生成课次'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 个文件 · 共 2 B'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '创建并导入 2 个文件'));
       await tester.pumpAndSettle();
       expect(api.creates, 1);
       expect(api.uploaded, ['01.mp4']);
@@ -169,15 +256,17 @@ void main() {
     final api = LocalApi()..failSecond = false;
     await pumpDialog(tester, api, [_Huge('01.mp4'), video('02.mp4')]);
     await tester.enterText(find.byType(TextFormField).first, '线性代数');
-    await tester.tap(find.text('选择视频'));
+    await tester.tap(find.text('添加资料'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('按视频生成课次'));
     await tester.pumpAndSettle();
     expect(find.text('超过 4 GiB，请移除后再导入'), findsOneWidget);
-    final submit = find.widgetWithText(FilledButton, '创建并导入 2 个视频');
+    final submit = find.widgetWithText(FilledButton, '创建并导入 2 个文件');
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     await tester.tap(find.byTooltip('移除').first);
     await tester.pump();
     expect(find.text('01.mp4'), findsNothing);
-    await tester.tap(find.widgetWithText(FilledButton, '创建并导入 1 个视频'));
+    await tester.tap(find.widgetWithText(FilledButton, '创建并导入 1 个文件'));
     await tester.pumpAndSettle();
     expect(api.uploaded, ['02.mp4']);
   });
@@ -261,11 +350,11 @@ void main() {
   testWidgets('an empty course list starts a local course', (tester) async {
     final app = _App(LocalApi());
     await pumpCollection(tester, app);
-    expect(find.text('还没有课程'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '新建课程'));
+    expect(find.text('还没有学习资料'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '新建课程'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, '创建课程'), findsOneWidget);
-    expect(find.text('课堂录像'), findsOneWidget);
+    expect(find.text('添加资料'), findsOneWidget);
   });
 
   testWidgets('the create window is a bottom sheet on compact windows', (
@@ -275,7 +364,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await pumpCollection(tester, _App(LocalApi()));
-    await tester.tap(find.widgetWithText(FilledButton, '新建课程'));
+    await tester.tap(find.widgetWithText(TextButton, '新建课程'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);

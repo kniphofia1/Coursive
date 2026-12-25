@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -99,6 +98,9 @@ type MetricsSnapshot struct {
 	LastDuration time.Duration
 }
 
+// Percentiles describe recent work. Lifetime counts and average stay exact.
+const durationWindow = 1024
+
 type metrics struct {
 	mu          sync.Mutex
 	invocations int64
@@ -117,7 +119,11 @@ func (m *metrics) record(d time.Duration, err error, cancelled bool) {
 	m.invocations++
 	m.total += d
 	m.last = d
-	m.durations = append(m.durations, d)
+	if len(m.durations) < durationWindow {
+		m.durations = append(m.durations, d)
+	} else {
+		m.durations[(m.invocations-1)%durationWindow] = d
+	}
 	if err != nil {
 		m.errors++
 	}
@@ -128,15 +134,15 @@ func (m *metrics) record(d time.Duration, err error, cancelled bool) {
 
 func (m *metrics) snapshot() MetricsSnapshot {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	sorted := slices.Clone(m.durations)
 	out := MetricsSnapshot{Invocations: m.invocations, Errors: m.errors, Cancelled: m.cancelled,
 		RSSDeltaMB: m.rssDeltaMB, CPUTimeMS: m.cpuTimeMS, LastDuration: m.last}
 	if m.invocations > 0 {
 		out.Average = m.total / time.Duration(m.invocations)
 	}
-	if len(m.durations) > 0 {
-		sorted := append([]time.Duration(nil), m.durations...)
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	m.mu.Unlock()
+	if len(sorted) > 0 {
+		slices.Sort(sorted)
 		out.P50 = percentile(sorted, 0.50)
 		out.P95 = percentile(sorted, 0.95)
 	}
@@ -152,13 +158,16 @@ func percentile(sorted []time.Duration, p float64) time.Duration {
 }
 
 type preparedPlugin struct {
-	manifest *Manifest
-	runtime  ExecutorRuntime
-	sem      chan struct{}
-	wg       sync.WaitGroup
-	closing  atomic.Bool
-	hostAPIs map[string]bool
-	modules  map[string]bool
+	ready      chan struct{}
+	prepareErr error
+	runtime    ExecutorRuntime
+	sem        chan struct{}
+	wg         sync.WaitGroup
+	closing    chan struct{}
+	closed     chan struct{}
+	closeErr   error
+	hostAPIs   map[string]bool
+	modules    map[string]bool
 }
 
 // MoeJSAdapter is the optional bounded executor prototype. It owns a runtime
@@ -218,31 +227,51 @@ func (a *MoeJSAdapter) Prepare(ctx context.Context, manifest *Manifest) error {
 	if a.plugins == nil {
 		a.plugins = map[string]*preparedPlugin{}
 	}
-	if _, ok := a.plugins[id]; ok {
+	if existing := a.plugins[id]; existing != nil {
+		select {
+		case <-existing.closing:
+			a.mu.Unlock()
+			return ErrExecutorBusy
+		default:
+		}
 		a.mu.Unlock()
-		return nil
+		select {
+		case <-existing.closing:
+			return ErrExecutorBusy
+		case <-existing.ready:
+			return existing.prepareErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	l := a.limits()
 	if len(a.plugins) >= l.MaxPoolSize {
 		a.mu.Unlock()
 		return fmt.Errorf("%w: runtime pool is full", ErrExecutorBusy)
 	}
-	hostAPIs := setOf(a.HostAPIs)
-	modules := setOf(a.Modules)
+	// A pending compilation occupies a pool slot. Disposal can start while
+	// the factory runs, but cannot close the runtime until it returns.
+	p := &preparedPlugin{ready: make(chan struct{}), closing: make(chan struct{}), closed: make(chan struct{}),
+		sem: make(chan struct{}, l.MaxConcurrent), hostAPIs: setOf(a.HostAPIs), modules: setOf(a.Modules)}
+	a.plugins[id] = p
 	a.mu.Unlock()
 
 	runtime, err := a.Factory.New(ctx, manifest, l, a.HostAPIs, a.Modules)
-	if err != nil {
-		return fmt.Errorf("prepare plugin %s: %w", id, err)
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, ok := a.plugins[id]; ok {
-		_ = runtime.Close()
-		return nil
+	p.runtime = runtime
+	if err != nil {
+		p.prepareErr = fmt.Errorf("prepare plugin %s: %w", id, err)
+		delete(a.plugins, id)
+	} else {
+		select {
+		case <-p.closing:
+			p.prepareErr = ErrExecutorBusy
+		default:
+		}
 	}
-	a.plugins[id] = &preparedPlugin{manifest: manifest, runtime: runtime, sem: make(chan struct{}, l.MaxConcurrent), hostAPIs: hostAPIs, modules: modules}
-	return nil
+	close(p.ready)
+	return p.prepareErr
 }
 
 // Invoke runs one action with a deadline, concurrency bound and output bound.
@@ -251,7 +280,7 @@ func (a *MoeJSAdapter) Invoke(ctx context.Context, req Invocation) (InvocationRe
 	a.mu.Lock()
 	p := a.plugins[req.PluginID]
 	a.mu.Unlock()
-	if p == nil || p.closing.Load() {
+	if p == nil {
 		return InvocationResult{}, ErrPluginNotPrepared
 	}
 	for _, api := range req.HostAPIs {
@@ -274,15 +303,39 @@ func (a *MoeJSAdapter) Invoke(ctx context.Context, req Invocation) (InvocationRe
 	defer cancel()
 
 	select {
+	case <-p.ready:
+		if p.prepareErr != nil {
+			return InvocationResult{}, ErrPluginNotPrepared
+		}
+	default:
+		return InvocationResult{}, ErrPluginNotPrepared
+	}
+	select {
 	case p.sem <- struct{}{}:
 		defer func() { <-p.sem }()
-		p.wg.Add(1)
-		defer p.wg.Done()
+	case <-p.closing:
+		return InvocationResult{}, ErrPluginNotPrepared
 	case <-callCtx.Done():
 		a.metrics.record(0, callCtx.Err(), true)
 		return InvocationResult{}, invocationContextError(callCtx)
 	}
 
+	// Serialize admission against closing. A queued call may have acquired
+	// the semaphore at the same moment that disposal started.
+	a.mu.Lock()
+	select {
+	case <-p.closing:
+		a.mu.Unlock()
+		return InvocationResult{}, ErrPluginNotPrepared
+	default:
+		p.wg.Add(1)
+	}
+	a.mu.Unlock()
+	defer p.wg.Done()
+	if callCtx.Err() != nil {
+		a.metrics.record(0, callCtx.Err(), true)
+		return InvocationResult{}, invocationContextError(callCtx)
+	}
 	start := time.Now()
 	out, err := p.runtime.Invoke(callCtx, req)
 	duration := time.Since(start)
@@ -318,27 +371,38 @@ func invocationContextError(ctx context.Context) error {
 func (a *MoeJSAdapter) Dispose(ctx context.Context, pluginID string) error {
 	a.mu.Lock()
 	p := a.plugins[pluginID]
-	a.mu.Unlock()
 	if p == nil {
+		a.mu.Unlock()
 		return nil
 	}
-	p.closing.Store(true)
-	done := make(chan struct{})
-	go func() {
-		p.wg.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
-		a.mu.Lock()
-		if a.plugins[pluginID] == p {
-			delete(a.plugins, pluginID)
-		}
-		a.mu.Unlock()
-		return p.runtime.Close()
+	case <-p.closing:
+	default:
+		close(p.closing)
+		// One owner drains and closes even if all callers stop waiting.
+		go a.drain(pluginID, p)
+	}
+	a.mu.Unlock()
+	select {
+	case <-p.closed:
+		return p.closeErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (a *MoeJSAdapter) drain(id string, p *preparedPlugin) {
+	<-p.ready
+	p.wg.Wait()
+	if p.runtime != nil {
+		p.closeErr = p.runtime.Close()
+	}
+	a.mu.Lock()
+	if a.plugins[id] == p {
+		delete(a.plugins, id)
+	}
+	close(p.closed)
+	a.mu.Unlock()
 }
 
 // Metrics returns a copy of the adapter's counters.

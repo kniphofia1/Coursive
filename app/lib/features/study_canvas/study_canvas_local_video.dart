@@ -1,9 +1,24 @@
-part of 'study_canvas.dart';
+import '../../core/api.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/prefs.dart';
+import '../player/lecture_player.dart';
+import '../player/playback_focus.dart';
+import '../player/player_view.dart';
 
-typedef CanvasVideoPlayerBuilder = LecturePlayer Function({required Api api, required String lectureId, required UiPrefs prefs});
+import 'dart:async';
 
-class _LocalVideo extends StatefulWidget {
-  const _LocalVideo({
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+typedef CanvasVideoPlayerBuilder = LecturePlayer Function({
+  required Api api,
+  required String lectureId,
+  required UiPrefs prefs,
+});
+
+class CanvasLocalVideo extends StatefulWidget {
+  const CanvasLocalVideo({
     super.key,
     required this.url,
     required this.initialMs,
@@ -15,10 +30,12 @@ class _LocalVideo extends StatefulWidget {
     required this.onReady,
     required this.api,
     required this.title,
+    this.onUnavailable,
     this.posterUrl,
     required this.onPosition,
   });
   final String url, title;
+  final VoidCallback? onUnavailable;
   final String? posterUrl;
   final Api api;
   final int? initialMs;
@@ -30,16 +47,16 @@ class _LocalVideo extends StatefulWidget {
   final Future<bool> Function() prepare;
   final ValueChanged<int> onPosition;
   @override
-  State<_LocalVideo> createState() => _LocalVideoState();
+  State<CanvasLocalVideo> createState() => CanvasLocalVideoState();
 }
 
-class _LocalVideoState extends State<_LocalVideo> {
-  LecturePlayer? _session;
-  void _positionChanged() => widget.onPosition(_session!.positionMs);
+class CanvasLocalVideoState extends State<CanvasLocalVideo> {
+  LecturePlayer? session;
+  void _positionChanged() => widget.onPosition(session!.positionMs);
   bool _failed = false, _fullscreen = false;
   Future<bool>? _ready;
-  bool get isPlaying => _session?.playing == true;
-  int? get positionMs => _session?.positionMs;
+  bool get isPlaying => session?.playing == true;
+  int? get positionMs => session?.positionMs;
 
   @override
   void initState() {
@@ -57,11 +74,7 @@ class _LocalVideoState extends State<_LocalVideo> {
       final linked = await widget.linked();
       if (!mounted) return false;
       final create = context.read<CanvasVideoPlayerBuilder?>() ?? LecturePlayer.new;
-      final ctl = _session = create(
-        api: widget.api,
-        lectureId: linked?.lectureId ?? '',
-        prefs: prefs,
-      );
+      final ctl = session = create(api: widget.api, lectureId: linked?.lectureId ?? '', prefs: prefs);
       ctl.position.addListener(_positionChanged);
       await ctl.openMaterial(
         Source(label: widget.title, uri: widget.url, local: true),
@@ -80,34 +93,30 @@ class _LocalVideoState extends State<_LocalVideo> {
     }
   }
 
-  Future<void> pause() async => _session?.pause();
+  Future<void> pause() async => session?.pause();
 
   Future<bool> play({int? ticket, int? at}) async {
     final request = ticket ?? PlaybackFocus.instance.request();
-    if (!await _ensureOpen() ||
-        !mounted ||
-        !PlaybackFocus.instance.current(request)) {
+    if (!await _ensureOpen() || !mounted || !PlaybackFocus.instance.current(request)) {
       return false;
     }
     if (at == null) {
-      await _session?.play(ticket: request);
+      await session?.play(ticket: request);
     } else {
-      await _session?.playFrom(at, ticket: request);
+      await session?.playFrom(at, ticket: request);
     }
-    return _session?.error == null;
+    return session?.error == null;
   }
 
   Future<void> seekPaused(int ms, {required int ticket}) async {
-    if (await _ensureOpen() &&
-        mounted &&
-        PlaybackFocus.instance.current(ticket)) {
-      await _session!.showFrameAt(ms, ticket: ticket);
+    if (await _ensureOpen() && mounted && PlaybackFocus.instance.current(ticket)) {
+      await session!.showFrameAt(ms, ticket: ticket);
     }
   }
 
   @override
   void dispose() {
-    if (_session case final ctl?) {
+    if (session case final ctl?) {
       ctl.position.removeListener(_positionChanged);
       widget.onRate(ctl.rate);
       unawaited(ctl.close());
@@ -116,7 +125,7 @@ class _LocalVideoState extends State<_LocalVideo> {
   }
 
   Future<void> _openFullscreen() async {
-    if (_fullscreen || _session == null) return;
+    if (_fullscreen || session == null) return;
     setState(() => _fullscreen = true);
     try {
       await Navigator.of(context).push(
@@ -125,7 +134,7 @@ class _LocalVideoState extends State<_LocalVideo> {
           builder: (route) => Scaffold(
             backgroundColor: Colors.black,
             body: PlayerView(
-              ctl: _session!,
+              ctl: session!,
               posterUrl: widget.posterUrl,
               fullscreen: true,
               onBack: () => Navigator.pop(route),
@@ -141,22 +150,19 @@ class _LocalVideoState extends State<_LocalVideo> {
 
   @override
   Widget build(BuildContext context) => !_failed
-      ? _session == null || _fullscreen
+      ? session == null || _fullscreen
             ? const SizedBox.shrink()
             : widget.focused
             ? CallbackShortcuts(
                 bindings: {
-                  const SingleActivator(LogicalKeyboardKey.keyK): () =>
-                      _session!.togglePlayback(),
-                  const SingleActivator(LogicalKeyboardKey.space): () =>
-                      _session!.togglePlayback(),
-                  const SingleActivator(LogicalKeyboardKey.keyF):
-                      _openFullscreen,
+                  const SingleActivator(LogicalKeyboardKey.keyK): () => session!.togglePlayback(),
+                  const SingleActivator(LogicalKeyboardKey.space): () => session!.togglePlayback(),
+                  const SingleActivator(LogicalKeyboardKey.keyF): _openFullscreen,
                 },
                 child: Focus(
                   autofocus: true,
                   child: PlayerView(
-                    ctl: _session!,
+                    ctl: session!,
                     posterUrl: widget.posterUrl,
                     fullscreen: false,
                     onBack: null,
@@ -165,12 +171,24 @@ class _LocalVideoState extends State<_LocalVideo> {
                 ),
               )
             : PlayerView(
-                ctl: _session!,
+                ctl: session!,
                 posterUrl: widget.posterUrl,
                 embedded: true,
                 fullscreen: false,
                 onBack: null,
                 onFullscreen: _openFullscreen,
               )
-      : Center(child: Text(l10n.studyLocalVideoError));
+      : Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.studyVideoUnavailable),
+              if (widget.onUnavailable != null)
+                TextButton(
+                  onPressed: widget.onUnavailable,
+                  child: Text(l10n.studyShelfTranscript),
+                ),
+            ],
+          ),
+        );
 }

@@ -38,6 +38,7 @@ export function activeDeskClient(file = join(process.env.XDG_DATA_HOME ||
   }
   return (name,args,signal) => {
     const pending = queue.then(() => invoke(name,args,signal));
+    // Only the queue tail recovers. The caller receives the original failure.
     queue = pending.catch(() => {});
     return pending;
   };

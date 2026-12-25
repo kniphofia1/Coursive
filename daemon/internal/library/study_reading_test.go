@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestReadingPositionMovesBetweenDevicesAndPreservesSource(t *testing.T) {
@@ -24,13 +26,12 @@ func TestReadingPositionMovesBetweenDevicesAndPreservesSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	lec, _ := a.Store.Lecture(ctx, "one")
-	rel := filepath.Join(lec.Dir, "study-reading", material)
+	rel := filepath.Join(boardDir(t, a, lectureBoard(t, a, "one")), "study-reading", material)
 	before, err := a.StudyCanvas(ctx, "one")
 	if err != nil {
 		t.Fatal(err)
 	}
-	get := func(lib *Library) *ReadingPosition {
+	get := func(lib *Library) *canvas.ReadingPosition {
 		t.Helper()
 		v, e := lib.StudyReadingPosition(ctx, "one", material, "", nil)
 		if e != nil {
@@ -38,9 +39,9 @@ func TestReadingPositionMovesBetweenDevicesAndPreservesSource(t *testing.T) {
 		}
 		return v
 	}
-	put := func(lib *Library, dev string, at float64) *ReadingPosition {
+	put := func(lib *Library, dev string, at float64) *canvas.ReadingPosition {
 		t.Helper()
-		v, e := lib.StudyReadingPosition(ctx, "one", material, dev, &ReadingPosition{Quote: "同一句", Heading: "上下文切换", Section: 12, Occurrence: 1, Ratio: at})
+		v, e := lib.StudyReadingPosition(ctx, "one", material, dev, &canvas.ReadingPosition{Quote: "同一句", Heading: "上下文切换", Section: 12, Occurrence: 1, Ratio: at})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -48,11 +49,11 @@ func TestReadingPositionMovesBetweenDevicesAndPreservesSource(t *testing.T) {
 	}
 	copyRecord := func(from, to *Library, device string) {
 		t.Helper()
-		dir := to.Abs(rel)
+		dir := to.Abs(filepath.Join(boardDir(t, to, lectureBoard(t, to, "one")), "study-reading", material))
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			t.Fatal(e)
 		}
-		data, e := os.ReadFile(from.Abs(filepath.Join(rel, device+".json")))
+		data, e := os.ReadFile(from.Abs(filepath.Join(boardDir(t, from, lectureBoard(t, from, "one")), "study-reading", material, device+".json")))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -91,11 +92,11 @@ func TestReadingPositionMovesBetweenDevicesAndPreservesSource(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	v, e := a.StudyReadingPosition(WithNotebook(ctx, n.ID), n.ID, material, "", nil)
+	v, e := a.StudyReadingPosition(canvas.StandaloneContext(ctx, n.ID), n.ID, material, "", nil)
 	if e != nil || v != nil {
 		t.Fatal("leaked another board's reading position", v, e)
 	}
-	if _, e = a.StudyReadingPosition(ctx, "one", "../other", mac, mark); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = a.StudyReadingPosition(ctx, "one", "../other", mac, mark); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal(e)
 	}
 }

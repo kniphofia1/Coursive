@@ -11,7 +11,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // HostStorage presents stable virtual names to WebKit across reinstalls.

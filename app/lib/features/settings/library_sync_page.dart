@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:qr/qr.dart';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -43,10 +46,12 @@ final _presets = [
 /// One line for the sync status, also used by the settings tile.
 String webdavSummary(Map<String, dynamic> st) {
   if (st['configured'] != true) return l10n.webdavSubtitle;
+  if (_map(st['switching'])['state'] == 'checking') return l10n.commonConnecting;
   if (st['running'] == true) return l10n.commonSyncing;
   final last = _map(st['last']);
   final err = '${last['error'] ?? ''}';
   if (err.isNotEmpty) return err;
+  if (last['phase'] == 'waiting') return l10n.syncWaitingObjects;
   final host = st['kind'] == 'folder'
       ? '${st['local_folder'] ?? ''}'
       : Uri.tryParse('${st['url'] ?? ''}')?.host ?? '';
@@ -143,11 +148,167 @@ class LibrarySyncPage extends StatefulWidget {
 }
 
 class _LibrarySyncPageState extends State<LibrarySyncPage> {
-  Map<String, dynamic>? _st;
+  Map<String, dynamic>? _status;
+  final _progress = ValueNotifier<Map<String, Object?>>(const {});
+  Map<String, dynamic>? get _st => _status;
+  set _st(Map<String, dynamic>? status) {
+    _status = status;
+    _progress.value = _map(status?['progress']);
+  }
+
   Object? _error;
   String? _formError;
   bool _busy = false, _editing = false, _auto = true, _media = false;
-  bool _useFolder = false;
+  String _method = 'webdav';
+  bool get _useFolder => _method == 'folder';
+  bool get _cloud => _method == 'cloud';
+  int? _switchGeneration;
+  int _attempt = 0;
+
+  Future<void> _host(bool usb) async {
+    setState(() => _busy = true);
+    try {
+      final out = _map(await _call('POST', '/api/sync/host', {'usb': usb}));
+      await _load();
+      if (!mounted) return;
+      final codes = (out['invites'] as List).cast<String>();
+      var code = codes.first;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, set) => AlertDialog(
+            title: Text(usb ? l10n.syncHostUsb : l10n.syncHostPair),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(l10n.syncHostHint),
+                    DropdownButton<String>(
+                      value: code,
+                      isExpanded: true,
+                      items: [
+                        for (final c in codes)
+                          DropdownMenuItem(value: c, child: Text(jsonDecode(c)['url'] as String)),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) set(() => code = v);
+                      },
+                    ),
+                    CustomPaint(size: const Size.square(224), painter: _InviteQR(code)),
+                    SelectableText(code, style: Theme.of(ctx).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(MaterialLocalizations.of(ctx).closeButtonLabel),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _join() async {
+    var code = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.syncJoin),
+        content: TextField(autofocus: true, maxLines: 4, onChanged: (v) => code = v.trim()),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.syncJoin)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted || code.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final status = await _switch(++_attempt, {'kind': 'cloud', 'pair': code, 'auto': true});
+      if (mounted && status != null) {
+        setState(() {
+          _st = status;
+          _editing = false;
+        });
+        unawaited(_do('POST', '/api/sync/run'));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _switchGeneration = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _cancelSwitch() async {
+    final generation = _switchGeneration;
+    if (generation == null) return;
+    try {
+      final status = _map(await _call('PUT', '/api/sync', {'cancel_switch': generation}));
+      if (!mounted || _switchGeneration != generation) return;
+      if (_map(status['switching'])['state'] != 'cancelled') return;
+      _attempt++;
+      setState(() {
+        _switchGeneration = null;
+        _busy = false;
+        _st = status;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _formError = '$error');
+    }
+  }
+
+  Future<Map<String, dynamic>?> _switch(int attempt, Map<String, dynamic> settings) async {
+    final call = _call;
+    var st = _map(await call('PUT', '/api/sync', {...settings, 'switch': true}));
+    final generation = _map(st['switching'])['generation'];
+    while (mounted && attempt == _attempt) {
+      final transition = _map(st['switching']);
+      if (transition['generation'] != generation) return null;
+      if (transition['state'] == 'cancelled') return null;
+      if (transition['state'] == 'confirm_join' && settings['adopt'] != true) {
+        if (!mounted) return null;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(l10n.syncAdopt),
+            content: Text('${transition['error']}'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.commonCancel)),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.syncAdopt)),
+            ],
+          ),
+        );
+        if (ok != true || !mounted || attempt != _attempt) return null;
+        _switchGeneration = null;
+        return _switch(attempt, {...settings, 'adopt': true, 'confirm_generation': generation});
+      }
+      if (transition['error'] != null) throw StateError('${transition['error']}');
+      if (transition['state'] != 'checking') return st;
+      if (generation is int && _switchGeneration == null) {
+        setState(() => _switchGeneration = generation);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (!mounted || attempt != _attempt) return null;
+      st = _map(await call('GET', '/api/sync'));
+    }
+    return null;
+  }
+
   String _localFolder = '';
   Map<String, dynamic> _bridge = {};
   Future<void> _pickFolder() async {
@@ -162,18 +323,20 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
         picked = dir == null ? null : {'local_folder': dir};
       }
       final selected = picked;
-      if (mounted && selected != null)
+      if (mounted && selected != null) {
         setState(() {
           _bridge = selected;
           _localFolder = _bridge['local_folder'] as String;
           _formError = null;
         });
+      }
     } catch (e) {
       if (mounted) setState(() => _formError = '$e');
     }
   }
 
   int _preset = 0;
+  final _pin = TextEditingController();
   final _url = TextEditingController(text: _presets.first.url);
   final _user = TextEditingController();
   final _pass = TextEditingController();
@@ -190,7 +353,11 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       if (!mounted) return;
       switch (e['type']) {
         case 'sync_progress':
-          setState(() => _st = {...?_st, 'running': true, 'progress': e['data']});
+          if (_st?['running'] != true) {
+            setState(() => _st = {...?_st, 'running': true, 'progress': e['data']});
+          } else {
+            _progress.value = _map(e['data']);
+          }
         case 'sync_done' || 'sync_changed':
           _load();
       }
@@ -200,7 +367,8 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
   @override
   void dispose() {
     _sub?.cancel();
-    for (final c in [_url, _user, _pass, _folder]) {
+    _progress.dispose();
+    for (final c in [_url, _user, _pass, _folder, _pin]) {
       c.dispose();
     }
     super.dispose();
@@ -209,6 +377,9 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
   Future<void> _load() async {
     try {
       final st = _map(await _call('GET', '/api/sync'));
+      if (st['folderVersion'] != null && st['folderVersion'] != 5) {
+        throw FormatException(l10n.upgradeFailed);
+      }
       if (mounted) {
         setState(() {
           _st = st;
@@ -227,7 +398,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       if (mounted) setState(() => _st = st);
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -241,12 +412,13 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       _editing = true;
       _formError = null;
       _url.text = url;
+      _pin.text = '${st['tls_pin'] ?? ''}';
       _user.text = '${st['user'] ?? ''}';
       _pass.clear();
       _folder.text = '${st['folder'] ?? 'Coursive'}';
       _auto = st['auto'] == true;
       _media = st['video'] == true;
-      _useFolder = st['kind'] == 'folder';
+      _method = '${st['kind'] ?? 'webdav'}';
       _localFolder = '${st['local_folder'] ?? ''}';
       _bridge = {};
       final i = _presets.indexWhere((p) => p.url.length > 8 && url.startsWith(p.url));
@@ -255,53 +427,63 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
   }
 
   Future<void> _save() async {
+    final previous = _st;
+    final attempt = ++_attempt;
     setState(() {
       _busy = true;
       _formError = null;
     });
     final keepPass =
-        _st?['configured'] == true && _st?['has_password'] == true && _pass.text.isEmpty;
+        (previous?['kind'] ?? 'webdav') == _method &&
+        previous?['has_password'] == true &&
+        _url.text.trim() == previous?['url'] &&
+        _user.text.trim() == previous?['user'] &&
+        _pass.text.isEmpty;
     try {
       if (_useFolder && _localFolder.startsWith('content:') && _bridge.isEmpty) {
         final grant = await AndroidBridge.syncFolderBridge(_localFolder);
         if (grant == null) throw StateError(l10n.syncSelectFolder);
         _bridge = grant;
       }
-      final st = _map(
-        await _call('PUT', '/api/sync', {
-          'kind': _useFolder ? 'folder' : 'webdav',
-          if (_useFolder) ...{
-            'local_folder': _localFolder,
-            ..._bridge,
-          } else ...{
-            'url': _url.text.trim(),
-            'user': _user.text.trim(),
-            if (!keepPass) 'password': _pass.text,
-            'folder': _folder.text.trim(),
-          },
-          'auto': _auto,
-          'video': _media,
-        }),
-      );
+      final st = await _switch(attempt, {
+        'kind': _method,
+        if (_useFolder) ...{
+          'local_folder': _localFolder,
+          ..._bridge,
+        } else ...{
+          'url': _url.text.trim(),
+          if (_cloud) 'tls_pin': _pin.text.trim(),
+          'user': _user.text.trim(),
+          if (!keepPass) 'password': _pass.text,
+          'folder': _folder.text.trim(),
+        },
+        'auto': _auto,
+        'video': _media,
+      });
+      if (st == null || !mounted) return;
       _pass.clear();
-      if (!mounted) return;
       // A changed destination needs its initial exchange.
       final first =
-          _st?['configured'] != true ||
-          (_st?['kind'] ?? 'webdav') != (st['kind'] ?? 'webdav') ||
-          _st?['local_folder'] != st['local_folder'] ||
-          _st?['url'] != st['url'] ||
-          _st?['folder'] != st['folder'] ||
-          _st?['user'] != st['user'];
+          previous?['configured'] != true ||
+          (previous?['kind'] ?? 'webdav') != (st['kind'] ?? 'webdav') ||
+          previous?['local_folder'] != st['local_folder'] ||
+          previous?['url'] != st['url'] ||
+          previous?['folder'] != st['folder'] ||
+          previous?['user'] != st['user'];
       setState(() {
         _st = st;
         _editing = false;
       });
       if (first) unawaited(_do('POST', '/api/sync/run'));
     } catch (e) {
-      if (mounted) setState(() => _formError = '$e');
+      if (mounted && attempt == _attempt) setState(() => _formError = '$e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && attempt == _attempt) {
+        setState(() {
+          _busy = false;
+          _switchGeneration = null;
+        });
+      }
     }
   }
 
@@ -317,7 +499,22 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
         ],
       ),
     );
-    if (ok == true) await _do('DELETE', '/api/sync');
+    if (ok != true || !mounted) return;
+    final attempt = ++_attempt;
+    setState(() => _busy = true);
+    try {
+      final st = await _switch(attempt, {'kind': 'off'});
+      if (mounted && st != null) setState(() => _st = st);
+    } catch (error) {
+      if (mounted) showToast(context, '$error', kind: ToastKind.error);
+    } finally {
+      if (mounted && attempt == _attempt) {
+        setState(() {
+          _busy = false;
+          _switchGeneration = null;
+        });
+      }
+    }
   }
 
   @override
@@ -353,6 +550,37 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
           status: on ? l10n.webdavConnectedTo(host) : l10n.commonNotSet,
           body: l10n.webdavBody,
         ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (!kIsWeb &&
+                  [
+                    TargetPlatform.macOS,
+                    TargetPlatform.windows,
+                    TargetPlatform.linux,
+                  ].contains(defaultTargetPlatform)) ...[
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : () => _host(false),
+                  icon: const Icon(Icons.wifi),
+                  label: Text(st['embedded'] == true ? l10n.syncHostPair : l10n.syncHostStart),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _host(true),
+                  icon: const Icon(Icons.usb),
+                  label: Text(l10n.syncHostUsb),
+                ),
+              ],
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _join,
+                icon: const Icon(Icons.link),
+                label: Text(l10n.syncJoin),
+              ),
+            ],
+          ),
+        ),
         if (!on || _editing) _form(context, on) else ..._connected(context, st),
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.xs, Space.lg, Space.xs, 0),
@@ -369,23 +597,39 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final preset = _presets[_preset];
-    final hasPass = _st?['has_password'] == true;
+    final hasPass =
+        (_st?['kind'] ?? 'webdav') == _method &&
+        _st?['has_password'] == true &&
+        _st?['url'] == _url.text.trim() &&
+        _st?['user'] == _user.text.trim();
     final ready = _useFolder
         ? _localFolder.isNotEmpty
         : (Uri.tryParse(_url.text.trim())?.host.isNotEmpty == true &&
-              (_preset == _presets.length - 1 ||
+              (!_cloud && _preset == _presets.length - 1 ||
                   (_user.text.trim().isNotEmpty && (_pass.text.isNotEmpty || hasPass))));
     return SettingsGroup(
       title: on ? l10n.webdavEditAccount : l10n.webdavConnect,
       children: [
         const SizedBox(height: Space.xs),
-        SegmentedButton<bool>(
+        SegmentedButton<String>(
           segments: [
-            ButtonSegment(value: true, label: Text(l10n.syncFolder)),
-            const ButtonSegment(value: false, label: Text('WebDAV')),
+            ButtonSegment(value: 'folder', label: Text(l10n.syncFolder)),
+            const ButtonSegment(value: 'webdav', label: Text('WebDAV')),
+            ButtonSegment(value: 'cloud', label: Text(l10n.syncCloud)),
           ],
-          selected: {_useFolder},
-          onSelectionChanged: _busy ? null : (v) => setState(() => _useFolder = v.single),
+          selected: {_method},
+          onSelectionChanged: _busy
+              ? null
+              : (v) => setState(() {
+                  _pass.clear();
+                  _method = v.single;
+                  _formError = null;
+                  if (!_useFolder && _method != (_st?['kind'] ?? 'webdav')) {
+                    _url.clear();
+                    _user.clear();
+                    _folder.clear();
+                  }
+                }),
         ),
         if (_useFolder)
           ListTile(
@@ -395,48 +639,57 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
             onTap: _busy ? null : _pickFolder,
           )
         else ...[
-          Wrap(
-            spacing: Space.sm,
-            runSpacing: Space.sm,
-            children: [
-              for (final (i, p) in _presets.indexed)
-                ChoiceChip(
-                  label: Text(p.name),
-                  selected: _preset == i,
-                  onSelected: _busy
-                      ? null
-                      : (_) => setState(() {
-                          _preset = i;
-                          _url.text = p.url;
-                          _formError = null;
-                        }),
+          if (_cloud)
+            _Notice(icon: Icons.cloud_outlined, text: l10n.syncCloudDescription)
+          else ...[
+            Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                for (final (i, p) in _presets.indexed)
+                  ChoiceChip(
+                    label: Text(p.name),
+                    selected: _preset == i,
+                    onSelected: _busy
+                        ? null
+                        : (_) => setState(() {
+                            _preset = i;
+                            _url.text = p.url;
+                            _formError = null;
+                          }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: Space.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 18, color: cs.onSurfaceVariant),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: Text(preset.hint, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
                 ),
-            ],
-          ),
-          const SizedBox(height: Space.md),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.info_outline_rounded, size: 18, color: cs.onSurfaceVariant),
-              const SizedBox(width: Space.sm),
-              Expanded(
-                child: Text(preset.hint, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-              ),
-            ],
-          ),
-          const SizedBox(height: Space.lg),
+              ],
+            ),
+            const SizedBox(height: Space.lg),
+          ],
           WebDavAccountFields(
             url: _url,
             user: _user,
             password: _pass,
             folder: _folder,
-            userLabel: preset.userLabel,
-            passwordLabel: preset.passLabel,
+            userLabel: _cloud ? l10n.webdavAccount : preset.userLabel,
+            passwordLabel: _cloud ? l10n.syncCloudToken : preset.passLabel,
             hasSavedPassword: on && hasPass,
             onChanged: () => setState(() => _formError = null),
           ),
           const SizedBox(height: Space.sm),
         ],
+        if (_cloud)
+          TextField(
+            controller: _pin,
+            decoration: InputDecoration(labelText: l10n.syncPin),
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(l10n.commonAutoSync),
@@ -464,17 +717,13 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
             FilledButton.icon(
               onPressed: _busy || !ready ? null : _save,
               icon: _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
-                    )
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5))
                   : const Icon(Icons.cloud_done_outlined),
-              label: Text(
-                _busy ? l10n.commonConnecting : (on ? l10n.commonSave : l10n.webdavConnectAndSync),
-              ),
+              label: Text(_busy ? l10n.commonConnecting : (on ? l10n.commonSave : l10n.webdavConnectAndSync)),
             ),
-            if (on)
+            if (_switchGeneration != null)
+              TextButton(onPressed: _cancelSwitch, child: Text(l10n.commonCancel))
+            else if (on)
               TextButton(
                 onPressed: _busy ? null : () => setState(() => _editing = false),
                 child: Text(l10n.commonCancel),
@@ -487,11 +736,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
 
   List<Widget> _connected(BuildContext context, Map<String, dynamic> st) {
     final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
     final running = st['running'] == true;
-    final prog = _map(st['progress']);
-    final done = (prog['done'] as num?)?.toInt() ?? 0,
-        total = (prog['total'] as num?)?.toInt() ?? 0;
     final last = _map(st['last']);
     final errors = jsonList(last['errors']).map((e) => '$e').toList();
     final at = (last['at'] as num?)?.toInt() ?? 0;
@@ -499,6 +744,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       SettingsGroup(
         title: l10n.commonSync,
         children: [
+          if (st['backup_only'] == true) _Notice(icon: Icons.backup_outlined, text: l10n.syncBackupOnly),
           if (st['scope_confirmation_pending'] == true)
             _Notice(icon: Icons.pause_circle_outline, text: l10n.syncConfirmFullScope),
           Text(l10n.syncRecoveryGuide),
@@ -515,26 +761,9 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
             curve: Motion.emphasized,
             alignment: Alignment.topCenter,
             child: running
-                ? Padding(
-                    padding: const EdgeInsets.only(bottom: Space.lg),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        LinearProgressIndicator(
-                          value: total > 0 ? done / total : null,
-                          borderRadius: BorderRadius.circular(Corners.full),
-                        ),
-                        const SizedBox(height: Space.sm),
-                        Text(
-                          [
-                            '${prog['step'] ?? l10n.webdavSyncing}',
-                            if (total > 0) '$done / $total',
-                            if ((prog['bytes'] as num? ?? 0) > 0) fmtBytes(prog['bytes'] as num),
-                          ].join(' · '),
-                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
+                ? ValueListenableBuilder<Map<String, Object?>>(
+                    valueListenable: _progress,
+                    builder: (_, progress, _) => _SyncProgress(progress),
                   )
                 : at == 0
                 ? const SizedBox(width: double.infinity)
@@ -568,11 +797,15 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.dns_outlined),
-            title: Text(st['kind'] == 'folder' ? l10n.syncFolder : '${st['user'] ?? ''}'),
-            subtitle: Text(
+            title: Text(
               st['kind'] == 'folder'
-                  ? '${st['local_folder']}'
-                  : '${st['url'] ?? ''}${st['folder'] ?? ''}',
+                  ? l10n.syncFolder
+                  : st['kind'] == 'cloud'
+                  ? l10n.syncCloud
+                  : '${st['user'] ?? ''}',
+            ),
+            subtitle: Text(
+              st['kind'] == 'folder' ? '${st['local_folder']}' : '${st['url'] ?? ''}${st['folder'] ?? ''}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -588,12 +821,9 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
             spacing: Space.sm,
             runSpacing: Space.sm,
             children: [
-              OutlinedButton(
-                onPressed: _busy || running ? null : _edit,
-                child: Text(l10n.commonModify),
-              ),
+              OutlinedButton(onPressed: _busy ? null : _edit, child: Text(l10n.commonModify)),
               TextButton(
-                onPressed: _busy || running ? null : _disconnect,
+                onPressed: _busy ? null : _disconnect,
                 style: TextButton.styleFrom(foregroundColor: cs.error),
                 child: Text(l10n.webdavStop),
               ),
@@ -623,15 +853,21 @@ class _LastSync extends StatelessWidget {
       if (n('bytes') > 0) fmtBytes(n('bytes')),
     ];
     final partial = last['partial'] == true;
+    final text = switch (last['phase']) {
+      'waiting' => l10n.syncWaitingObjects,
+      'indexing' => l10n.syncIndexingChanges,
+      'complete' => [l10n.syncRoundComplete, ...counts].join(' · '),
+      _ => partial ? l10n.syncNotFinished : (counts.isEmpty ? l10n.syncInSync : counts.join(' · ')),
+    };
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Icon(
-          error.isEmpty
+          error.isEmpty && !partial
               ? Icons.check_circle_outline_rounded
               : (partial ? Icons.pause_circle_outline_rounded : Icons.error_outline_rounded),
           size: 20,
-          color: error.isEmpty ? cs.primary : (partial ? cs.tertiary : cs.error),
+          color: error.isEmpty && !partial ? cs.primary : (partial ? cs.tertiary : cs.error),
         ),
         const SizedBox(width: Space.md),
         Expanded(
@@ -640,7 +876,7 @@ class _LastSync extends StatelessWidget {
             children: [
               Text(l10n.commonLastSynced(fmtRelative(at)), style: tt.bodyMedium),
               Text(
-                error.isNotEmpty ? error : (counts.isEmpty ? l10n.syncInSync : counts.join(' · ')),
+                error.isNotEmpty ? error : text,
                 style: tt.bodySmall?.copyWith(
                   color: error.isEmpty ? cs.onSurfaceVariant : (partial ? cs.tertiary : cs.error),
                 ),
@@ -649,6 +885,47 @@ class _LastSync extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SyncProgress extends StatelessWidget {
+  const _SyncProgress(this.progress);
+
+  final Map<String, Object?> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    int count(Object? value) => value is num && value.isFinite ? value.toInt() : 0;
+    final done = count(progress['done']);
+    final total = count(progress['total']);
+    final phase = switch (progress['phase']) {
+      'installed' => l10n.syncInstallingVerified,
+      'indexing' => l10n.syncIndexingChanges,
+      'waiting' => l10n.syncWaitingObjects,
+      _ => '${progress['step'] ?? l10n.webdavSyncing}',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Space.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LinearProgressIndicator(
+            value: total > 0 ? (done / total).clamp(0, 1) : null,
+            borderRadius: BorderRadius.circular(Corners.full),
+          ),
+          const SizedBox(height: Space.sm),
+          Text(
+            [
+              phase,
+              if (total > 0) '$done / $total',
+              if (progress['bytes'] case final num bytes when bytes.isFinite && bytes > 0) fmtBytes(bytes),
+            ].join(' · '),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -681,4 +958,28 @@ class _Notice extends StatelessWidget {
       ),
     );
   }
+}
+
+class _InviteQR extends CustomPainter {
+  _InviteQR(this.code)
+    : image = QrImage(QrCode.fromData(data: code, errorCorrectLevel: QrErrorCorrectLevel.M));
+  final String code;
+  final QrImage image;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..isAntiAlias = false
+      ..color = Colors.white;
+    canvas.drawRect(Offset.zero & size, p);
+    final step = size.shortestSide / (image.moduleCount + 8);
+    p.color = Colors.black;
+    for (var y = 0; y < image.moduleCount; y++) {
+      for (var x = 0; x < image.moduleCount; x++) {
+        if (image.isDark(y, x)) canvas.drawRect(Rect.fromLTWH((x + 4) * step, (y + 4) * step, step, step), p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_InviteQR oldDelegate) => oldDelegate.code != code;
 }

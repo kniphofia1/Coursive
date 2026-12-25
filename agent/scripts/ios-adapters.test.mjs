@@ -54,3 +54,24 @@ test("scheduled and interactive tools keep their own bearer across concurrent aw
 		"Bearer scheduled-fixture",
 	]);
 });
+
+test("iPad usage appends through the private file bridge without replacing existing records", async t => {
+	const { configure } = await import("../ios/connection.mjs");
+	const { open } = await import("../ios/fs-promises.mjs");
+	globalThis.location = { origin: "http://127.0.0.1:1" };
+	t.after(() => { delete globalThis.location; });
+	configure({ origin: location.origin, hostKey: "fixture" });
+	let text = "first\n";
+	t.mock.method(globalThis, "fetch", async (_url, init) => {
+		const request = JSON.parse(init.body);
+		assert.equal(request.op, "append");
+		assert.equal(request.path, "/agent/usage.jsonl");
+		text += Buffer.from(request.bytes, "base64").toString();
+		return Response.json({});
+	});
+	const file = await open("/agent/usage.jsonl", "a+");
+	await file.appendFile("第二行\n");
+	await file.close();
+	assert.equal(text, "first\n第二行\n");
+	await assert.rejects(file.appendFile("after close"));
+});

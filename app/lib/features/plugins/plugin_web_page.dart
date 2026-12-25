@@ -17,6 +17,7 @@ import '../../theme/tokens.dart';
 import 'plugin_actions.dart';
 import 'plugin_contributions.dart';
 import 'plugin_web_fallback.dart';
+import '../../widgets/states.dart';
 
 /// The Web UI (L3) renderer of a plugin page
 /// (docs/specs/0032-ui-extension-protocol.md, Isolated Web UI).
@@ -442,8 +443,10 @@ class _PluginSystemWebViewState extends State<PluginSystemWebView> {
         break;
     }
     if (mounted) {
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text(l10n.pluginWebNavigationBlocked(request.url))),
+      showToast(
+        context,
+        l10n.pluginWebNavigationBlocked(request.url),
+        kind: ToastKind.warning,
       );
     }
     return NavigationDecision.prevent;

@@ -16,7 +16,8 @@ func TestWebDAVCanvasPartsKeepBothOfflineRevisions(t *testing.T) {
 	a, b := newDevice(t), newDevice(t)
 	connect(t, a, server.URL, false)
 	connect(t, b, server.URL, false)
-	const file = "notebooks/7c42bdb196ab451f88f649805e011d6e"
+	const file = testBoard
+	writeTestBoard(t, a.Roots.Library)
 	const doc = `{"version":8,"layers":[],"objects":[{"id":"card","text":"base"}],"strokes":[{"id":"ink","points":[[1,3,0.6]]}]}`
 	if err := os.MkdirAll(filepath.Join(a.Roots.Library, file), 0700); err != nil {
 		t.Fatal(err)

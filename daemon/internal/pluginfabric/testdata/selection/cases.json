@@ -1,4 +1,6 @@
 [
+  {"name":"integral JSON decimal","valid":true,"value":{"kind":"markdown","card_id":"note-1","quote":"a","utf16_range":[1.0,2.0]}},
+  {"name":"fractional offset","valid":false,"value":{"kind":"markdown","card_id":"note-1","quote":"a","utf16_range":[1.5,2.5]}},
   {
     "name": "markdown",
     "valid": true,

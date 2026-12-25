@@ -40,10 +40,10 @@ class GrantFixture : Activity() {
                 check(contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission })
                 val bridge = SyncFolderBridge(this,tree)
                 val descriptor = bridge.descriptor()
-                fun exchange(path: String, body: String? = null, status: Int = 200, createOnly: Boolean = false): String {
+                fun exchange(path: String, body: String? = null, status: Int = 200, createOnly: Boolean = false, token: String = descriptor.getValue("bridge_token")): String {
                     val connection = URL(descriptor.getValue("bridge_url") + path).openConnection() as HttpURLConnection
                     try {
-                        connection.setRequestProperty("Authorization", "Bearer " + descriptor.getValue("bridge_token"))
+                        connection.setRequestProperty("Authorization", "Bearer " + token)
                         if (createOnly) connection.setRequestProperty("If-None-Match", "*")
                         if (body != null) {
                             val bytes = body.toByteArray()
@@ -59,6 +59,7 @@ class GrantFixture : Activity() {
                 }
                 val path = "/file?path=devices/abc.json"
                 val objectPath = "/file?path=objects/" + "a".repeat(64)
+                exchange(objectPath, status = 401, token = "expired")
                 if (!restarting) {
                     exchange(objectPath, status = 404)
                     exchange(objectPath, "fixture object")

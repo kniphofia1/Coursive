@@ -332,3 +332,21 @@ test("cold discovery returns before the model probe and validates and expires th
 	assert.deepEqual((await register()).models, []);
 	assert.equal(await readFile(cli + ".calls", "utf8"), calls);
 });
+
+test("a disappearing Darwin process group cannot mask a completed CLI auth error", {
+	skip: process.platform !== "darwin",
+}, async t => {
+	const { turn } = await fixture(t, `
+		console.log(JSON.stringify({event:"result",result:{status:"ERROR",error:"authentication required"}}));
+		process.exitCode=1;
+	`);
+	// Simulate a group in its exit window. A non-destructive probe sees it gone.
+	const kill = process.kill.bind(process);
+	t.mock.method(process, "kill", (pid, signal) => {
+		if (pid < 0 && signal === "SIGTERM") throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+		return kill(pid, signal);
+	});
+	const result = await turn();
+	assert.equal(result.stopReason, "error");
+	assert.match(result.errorMessage, /尚未登录/);
+});

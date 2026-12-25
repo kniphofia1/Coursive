@@ -6,6 +6,7 @@ import '../../core/models.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/prefs.dart';
 import '../../theme/tokens.dart';
+import '../assistant/tasks_page.dart';
 
 Future<void> showCourseMenu(BuildContext context, Course c, Offset pos) async {
   final app = context.read<AppState>();
@@ -51,6 +52,13 @@ Future<void> showCourseMenu(BuildContext context, Course c, Offset pos) async {
           title: Text(c.hidden ? l10n.coursesUnhide : l10n.commonHide),
         ),
       ),
+      PopupMenuItem(
+        value: 'automation',
+        child: ListTile(
+          leading: const Icon(Icons.schedule),
+          title: Text(l10n.spaceAutomation),
+        ),
+      ),
     ],
   );
   if (!context.mounted || v == null) return;
@@ -65,6 +73,15 @@ Future<void> showCourseMenu(BuildContext context, Course c, Offset pos) async {
     case 'color':
       final color = await _colorDialog(context, c);
       if (color != null) await app.patchCourse(c.id, {'color': color});
+    case 'automation':
+      await showTaskEditor(
+        context,
+        api: app.api.call,
+        template: {
+          'name': '${c.title} · ${l10n.spaceAutomation}',
+          'prompt': '${c.title} ',
+        },
+      );
   }
 }
 

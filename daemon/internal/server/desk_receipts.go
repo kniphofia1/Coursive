@@ -18,8 +18,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // Only hashes of caller IDs and request bodies are persisted. The receipt
@@ -51,25 +51,25 @@ func (s *Server) receiptRoot() (*os.Root, error) {
 		return nil, err
 	}
 	if !fi.IsDir() {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	return parent.OpenRoot("desk-receipts")
 }
 func (s *Server) readReceipt(id string) (deskReceipt, error) {
 	var rec deskReceipt
 	if !receiptPattern.MatchString(id) {
-		return rec, library.ErrStudyInvalid
+		return rec, board.ErrStudyInvalid
 	}
 	root, e := s.receiptRoot()
 	if e != nil {
 		return rec, e
 	}
 	defer root.Close()
-	return readableReceipt(root, id)
+	return s.readableReceipt(root, id)
 }
 
-func readableReceipt(root *os.Root, id string) (deskReceipt, error) {
-	rec, err := readReceiptFile(root, id)
+func (s *Server) readableReceipt(root *os.Root, id string) (deskReceipt, error) {
+	rec, err := s.readReceiptFile(root, id)
 	if err == nil && rec.Group != "" {
 		_, statErr := root.Lstat(retirementFile(rec.Group))
 		switch {
@@ -82,14 +82,14 @@ func readableReceipt(root *os.Root, id string) (deskReceipt, error) {
 	return rec, err
 }
 
-func readReceiptFile(root *os.Root, id string) (deskReceipt, error) {
+func (s *Server) readReceiptFile(root *os.Root, id string) (deskReceipt, error) {
 	var rec deskReceipt
 	info, e := root.Lstat(id + ".json")
 	if e != nil {
 		return rec, e
 	}
 	if !info.Mode().IsRegular() || info.Size() > 2<<20 {
-		return rec, library.ErrStudyInvalid
+		return rec, board.ErrStudyInvalid
 	}
 	f, e := root.Open(id + ".json")
 	if e != nil {
@@ -98,14 +98,14 @@ func readReceiptFile(root *os.Root, id string) (deskReceipt, error) {
 	defer f.Close()
 	actual, e := f.Stat()
 	if e != nil || !os.SameFile(info, actual) {
-		return rec, library.ErrStudyInvalid
+		return rec, board.ErrStudyInvalid
 	}
 	b, e := io.ReadAll(io.LimitReader(f, (2<<20)+1))
 	if e != nil {
 		return rec, e
 	}
-	if len(b) > 2<<20 || json.Unmarshal(b, &rec) != nil || rec.ID != id || !trackedWrite(rec.Name) || rec.Created <= 0 {
-		return rec, library.ErrStudyInvalid
+	if len(b) > 2<<20 || json.Unmarshal(b, &rec) != nil || rec.ID != id || !s.deskPolicyFor(rec.Name).receipt || rec.Created <= 0 {
+		return rec, board.ErrStudyInvalid
 	}
 	return rec, nil
 }
@@ -123,20 +123,14 @@ func (s *Server) saveReceipt(rec deskReceipt) error {
 		return e
 	}
 	if len(b) > 2<<20 {
-		return library.ErrStudyLimit
+		return board.ErrStudyLimit
 	}
 	return filecommit.PrivateBytes(root, rec.ID+".json", b)
 }
-func trackedWrite(name string) bool {
-	switch name {
-	case "create_course", "create_lecture", "attach_lecture_materials", "create_canvas", "open_canvas", "import_materials", "organize_folder", "request_material_prepare", "propose_schedule", "request_lecture_download", "propose", "note_learning_progress", "create_quiz":
-		return true
-	}
-	return false
-}
+func trackedWrite(name string) bool { return deskPolicies[name].receipt }
 func (s *Server) trackedDeskTool(w http.ResponseWriter, r *http.Request, g appGrant) (any, error) {
 	name := r.PathValue("tool")
-	if !trackedWrite(name) {
+	if !s.deskPolicyFor(name).receipt {
 		return s.runAppTool(w, r, g)
 	}
 	var body map[string]json.RawMessage
@@ -144,13 +138,13 @@ func (s *Server) trackedDeskTool(w http.ResponseWriter, r *http.Request, g appGr
 		return nil, e
 	}
 	if body == nil {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	var nonce, group string
 	for key, target := range map[string]*string{"request_id": &nonce, "task_id": &group} {
 		if raw, ok := body[key]; ok {
 			if json.Unmarshal(raw, target) != nil || *target == "" || len(*target) > 128 {
-				return nil, library.ErrStudyInvalid
+				return nil, board.ErrStudyInvalid
 			}
 		}
 	}
@@ -173,10 +167,10 @@ func (s *Server) trackedDeskTool(w http.ResponseWriter, r *http.Request, g appGr
 	rec, e := s.readReceipt(id)
 	if e == nil {
 		if a := s.bridge.actions[strings.TrimPrefix(id, "receipt-")]; a != nil && a.State == "pending" && a.Session != g.Session {
-			return nil, library.ErrStudyConflict
+			return nil, board.ErrStudyConflict
 		}
 		if rec.InputHash != digest(canonical) {
-			return nil, library.ErrStudyConflict
+			return nil, board.ErrStudyConflict
 		}
 		if rec.Result != nil {
 			// A navigation binding belongs to its original session and view.
@@ -203,7 +197,7 @@ func (s *Server) trackedDeskTool(w http.ResponseWriter, r *http.Request, g appGr
 		return nil, e
 	}
 	delete(body, "task_id")
-	body["request_id"], _ = json.Marshal(nonce)
+	body["request_id"], _ = json.Marshal(nonce) // A string nonce always encodes as JSON.
 	raw, e := json.Marshal(body)
 	if e != nil {
 		return nil, e
@@ -215,7 +209,7 @@ func (s *Server) trackedDeskTool(w http.ResponseWriter, r *http.Request, g appGr
 	}
 	out, ok := value.(map[string]any)
 	if !ok {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	out["receipt_id"] = id
 	if out["state"] == "accepted" {
@@ -314,7 +308,7 @@ func (s *Server) receiptsMatching(match func(deskReceipt) bool) ([]deskReceipt, 
 			if !ok || !receiptPattern.MatchString(id) {
 				continue
 			}
-			item, e := readableReceipt(root, id)
+			item, e := s.readableReceipt(root, id)
 			if e != nil {
 				skipped++
 				continue
@@ -355,7 +349,7 @@ func (s *Server) undoReceipt(ctx context.Context, id string, grant *appGrant) (a
 			return nil, apiError{403, "撤销目标尚未授权"}
 		}
 		if m.Result == nil {
-			return nil, library.ErrStudyConflict
+			return nil, board.ErrStudyConflict
 		}
 	}
 	slices.SortFunc(members, func(a, b deskReceipt) int {
@@ -396,7 +390,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 	receipt, _ := r.Result["receipt"].(map[string]any)
 	switch r.Name {
 	case "propose":
-		k, id, e := library.SplitCanvasID(r.Canvas)
+		k, id, e := s.Lib.Boards.ResolveCanvas(r.Canvas)
 		if e != nil {
 			return nil, e
 		}
@@ -415,14 +409,14 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 			return nil, nil
 		}
 		_, e := s.undoDeskSchedule(ctx, strings.TrimPrefix(r.ID, "receipt-"))
-		if errors.Is(e, library.ErrStudyConflict) {
+		if errors.Is(e, board.ErrStudyConflict) {
 			id, _ := receipt["item_id"].(string)
 			return []string{id}, nil
 		}
 		return nil, e
 	case "import_materials", "organize_folder", "attach_lecture_materials":
 		id, _ := receipt["request_id"].(string)
-		f, e := s.Lib.UndoDeskFolder(ctx, id)
+		f, e := s.Lib.Boards.UndoDeskFolder(ctx, id)
 		if e != nil {
 			return nil, e
 		}
@@ -451,7 +445,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 				return nil, err
 			}
 		}
-		removed, e := s.Lib.UndoDeskCreation(ctx, kind, strings.TrimPrefix(id, "nb:"), hash, strings.TrimPrefix(r.ID, "receipt-"))
+		removed, e := s.Lib.Courses.UndoDeskCreation(ctx, kind, id, hash, strings.TrimPrefix(r.ID, "receipt-"))
 		if e != nil {
 			return nil, e
 		}
@@ -470,7 +464,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 		return s.undoDeskMemory(ctx, r)
 	case "create_quiz":
 		id, _ := receipt["quiz_id"].(string)
-		removed, e := s.Lib.UndoDeskQuiz(ctx, digest([]byte(strings.TrimPrefix(r.ID, "receipt-"))), id)
+		removed, e := s.Lib.Courses.UndoDeskQuiz(ctx, digest([]byte(strings.TrimPrefix(r.ID, "receipt-"))), id)
 		if e != nil {
 			return nil, e
 		}
@@ -481,7 +475,9 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 			s.quizzesChanged(id)
 		}
 		return nil, nil
-	case "request_lecture_download":
+	case "bind_canvas_course":
+		return s.undoBindCourse(ctx, r, receipt)
+	case "request_lecture_transcribe", "request_lecture_download":
 		var jobs []string
 		b, e := json.Marshal(receipt["job_ids"])
 		if e != nil {
@@ -512,7 +508,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 		}
 		version, _ := receipt["entry_version"].(string)
 		if version != "" {
-			ok, e := s.Lib.UndoDeskTranscript(ctx, r.Canvas, rel, version, r.ID)
+			ok, e := s.Lib.Boards.UndoDeskTranscript(ctx, r.Canvas, rel, version, r.ID)
 			if e != nil {
 				return nil, e
 			}
@@ -523,7 +519,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 		}
 		return []string{rel}, nil
 	case "open_canvas":
-		if r.Canvas != focusCanvas(s.activeDesk()) {
+		if r.Canvas != s.focusCanvas(s.activeDesk()) {
 			return []string{r.Canvas}, nil
 		}
 		s.restoreDeskNavigation(r)
@@ -534,7 +530,7 @@ func (s *Server) reverseDeskReceipt(ctx context.Context, r deskReceipt) ([]strin
 
 // The UI can safely pop only the route pushed on behalf of this action.
 func (s *Server) restoreDeskNavigation(r deskReceipt) {
-	if s.Bus != nil && r.Canvas == focusCanvas(s.activeDesk()) {
+	if s.Bus != nil && r.Canvas == s.focusCanvas(s.activeDesk()) {
 		s.Bus.Publish("desk_restore_canvas", map[string]any{"request_id": strings.TrimPrefix(r.ID, "receipt-")})
 	}
 }

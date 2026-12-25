@@ -6,12 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // Use is one parse attempt, kept to show daily usage.
@@ -55,23 +58,38 @@ type Status struct {
 
 // Service keeps MinerU settings (token sealed at rest) and usage.
 type Service struct {
-	mu     sync.Mutex
-	path   string
-	seal   func(string) (string, error)
-	unseal func(string) (string, error)
-	st     saved
-	token  string
-	hc     *http.Client
+	mu       sync.Mutex
+	path     string
+	seal     func(string) (string, error)
+	unseal   func(string) (string, error)
+	st       saved
+	token    string
+	loadErr  error
+	tokenErr error
+	hc       *http.Client
 }
 
 func NewService(path string, seal, unseal func(string) (string, error)) *Service {
 	s := &Service{path: path, seal: seal, unseal: unseal,
 		st: saved{Opts: Options{Model: "vlm", Formula: true, Table: true, Language: "ch"}, Auto: true}}
 	if b, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(b, &s.st)
+		// Decode into a separate value. Unmarshal can partially fill a struct on error.
+		candidate := s.st
+		next := &candidate
+		if json.Unmarshal(b, &next) != nil || next == nil {
+			s.loadErr = errors.New("无法读取 MinerU 设置，请修复设置文件后重启")
+		} else {
+			s.st = candidate
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		s.loadErr = errors.New("无法打开 MinerU 设置，请检查文件权限后重启")
 	}
 	if s.st.Token != "" {
-		s.token, _ = unseal(s.st.Token)
+		if token, err := unseal(s.st.Token); err == nil && token != "" {
+			s.token = token
+		} else {
+			s.tokenErr = errors.New("无法读取 MinerU 凭据，请重新填写或清除令牌")
+		}
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = (&net.Dialer{Timeout: 15 * time.Second}).DialContext
@@ -80,12 +98,15 @@ func NewService(path string, seal, unseal func(string) (string, error)) *Service
 	return s
 }
 
-func (s *Service) saveLocked() {
-	b, _ := json.MarshalIndent(s.st, "", "  ")
-	tmp := s.path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, s.path)
+func (s *Service) saveLocked() error {
+	if s.loadErr != nil {
+		return s.loadErr
 	}
+	b, err := json.MarshalIndent(s.st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return filecommit.WriteFile(s.path, b, 0600)
 }
 
 // tokenExp reads the exp claim when the token is a JWT.
@@ -108,7 +129,7 @@ func tokenExp(tok string) int64 {
 func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{CredentialFingerprint: sha256.Sum256([]byte(s.token)), Configured: s.token != "", Mode: "flash", Options: s.st.Opts.normalized(), Auto: s.st.Auto,
+	st := Status{CredentialFingerprint: sha256.Sum256([]byte(s.token)), Configured: s.token != "", Mode: "flash", Options: s.st.Opts.normalized(), Auto: s.st.Auto && s.loadErr == nil && s.tokenErr == nil,
 		DailyPages: DailyPages, MaxBytes: FlashMaxBytes, MaxPages: FlashMaxPages, Recent: []Use{}}
 	if s.token != "" {
 		st.Mode, st.MaxBytes, st.MaxPages = "precise", MaxBytes, MaxPages
@@ -138,6 +159,13 @@ func (s *Service) Status() Status {
 func (s *Service) Update(token *string, opts *Options, auto *bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	if token == nil && s.tokenErr != nil {
+		return s.tokenErr
+	}
+	before, oldToken := s.st, s.token
 	if token != nil {
 		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(*token), "Bearer "))
 		if t == "" {
@@ -156,22 +184,29 @@ func (s *Service) Update(token *string, opts *Options, auto *bool) error {
 	if auto != nil {
 		s.st.Auto = *auto
 	}
-	s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		s.st, s.token = before, oldToken
+		return errors.New("无法保存 MinerU 设置，请检查磁盘空间和目录权限")
+	}
+	s.tokenErr = nil
 	return nil
 }
 
 func (s *Service) AutoParse() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.st.Auto
+	return s.st.Auto && s.loadErr == nil && s.tokenErr == nil
 }
 
 // Test checks the token by asking for a task that does not exist: a valid
 // token gets "task not found", an invalid one an auth error.
 func (s *Service) Test(ctx context.Context) error {
 	s.mu.Lock()
-	tok := s.token
+	tok, problem := s.token, errors.Join(s.loadErr, s.tokenErr)
 	s.mu.Unlock()
+	if problem != nil {
+		return problem
+	}
 	if tok == "" {
 		return errors.New("还没有填写 MinerU Token")
 	}
@@ -184,12 +219,23 @@ func (s *Service) Test(ctx context.Context) error {
 	return err
 }
 
+// ParseDirect parses a file directly initiated by the local user (such as
+// lecture courseware parse jobs), pinning current settings and authorizing the
+// resolved HTTPS upload destination.
+func (s *Service) ParseDirect(ctx context.Context, file, out string, p Progress) (int, string, error) {
+	return s.Parse(AuthorizeDirectUpload(ctx, s.Status()), file, out, p)
+}
+
 // Parse converts file into out/full.md (plus images for the precise API)
 // and returns the page count when known.
 func (s *Service) Parse(ctx context.Context, file, out string, p Progress) (int, string, error) {
 	s.mu.Lock()
 	tok, opts := s.token, s.st.Opts.normalized()
+	problem := errors.Join(s.loadErr, s.tokenErr)
 	s.mu.Unlock()
+	if problem != nil {
+		return 0, "", problem
+	}
 	fi, err := os.Stat(file)
 	if err != nil {
 		return 0, "", err
@@ -198,16 +244,20 @@ func (s *Service) Parse(ctx context.Context, file, out string, p Progress) (int,
 	if tok != "" {
 		mode = "precise"
 	}
-	httpClient := s.hc
-	if guard, ok := ctx.Value(uploadReviewKey{}).(uploadReview); ok {
-		if mode != guard.mode || opts != guard.options || guard.credential != sha256.Sum256([]byte(tok)) {
-			return 0, mode, errors.New("云服务设置已变更，请重新确认")
-		}
-		// A redirect would choose a new endpoint outside the reviewed transaction.
-		pinned := *s.hc
-		pinned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		httpClient = &pinned
+	guard, ok := ctx.Value(uploadReviewKey{}).(uploadReview)
+	if !ok {
+		return 0, mode, errors.New("缺少上传审批")
 	}
+	if mode != guard.mode || opts != guard.options || guard.credential != sha256.Sum256([]byte(tok)) {
+		return 0, mode, errors.New("云服务设置已变更，请重新确认")
+	}
+	if guard.authorize == nil {
+		return 0, mode, errors.New("上传尚未获得同意")
+	}
+	// A redirect would choose a new endpoint outside the reviewed transaction.
+	pinned := *s.hc
+	pinned.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	httpClient := &pinned
 	switch {
 	case mode == "precise" && fi.Size() > MaxBytes:
 		return 0, mode, Error{Code: "-60005"}
@@ -234,8 +284,12 @@ func (s *Service) Parse(ctx context.Context, file, out string, p Progress) (int,
 	}
 	s.mu.Lock()
 	s.recordLocked(u)
-	s.saveLocked()
+	saveErr := s.saveLocked()
 	s.mu.Unlock()
+	if saveErr != nil {
+		// A usage write failure must not trigger a second upload of a completed job.
+		log.Print("MinerU: 无法保存用量记录，请检查磁盘空间和目录权限")
+	}
 	return pages, mode, err
 }
 

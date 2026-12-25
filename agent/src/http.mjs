@@ -35,9 +35,10 @@ export function readJson(req, max = MAX_BODY, timeoutMs = BODY_TIMEOUT_MS) {
 			else chunks.push(c);
 		};
 		const onEnd = () => {
-			const raw = Buffer.concat(chunks).toString("utf8");
-			if (!raw) return settle(null, {});
+			if (!size) return settle(null, {});
 			try {
+				const bytes = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
+				const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 				settle(null, JSON.parse(raw));
 			} catch {
 				settle(httpError(400, "请求体不是 JSON"));
@@ -62,4 +63,20 @@ export function replyError(req, res, e) {
 	}
 	res.writeHead(e?.status ?? 500, headers);
 	res.end(JSON.stringify({ error: String(e?.message ?? e) }));
+}
+
+/** Bind upstream work to the response before the first asynchronous preparation. */
+export async function withResponseSignal(res, run) {
+	const controller = new AbortController();
+	const close = () => {
+		if (!res.writableFinished) controller.abort();
+	};
+	res.once("close", close);
+	try {
+		if (res.destroyed || res.closed) close();
+		controller.signal.throwIfAborted();
+		return await run(controller.signal);
+	} finally {
+		res.off("close", close);
+	}
 }

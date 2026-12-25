@@ -8,7 +8,7 @@ Each device stores its chat provider, model and vision model in `model-choice.js
 
 With no saved provider or model, the assistant selects an available ordinary text model. It prefers lightweight families such as Flash, Lite, Mini and Nano. Within each group it prefers the lowest combined input and output price, followed by candidates with unknown prices. Deep research, embedding and dedicated media models remain available for explicit selection.
 
-When you save a provider, the app uses its recommended text model for one connection test. If no model qualifies, the app saves the configuration and prompts you to choose a model. The result names the model and reports connection errors separately from credential storage. Testing an explicit model ID that has disappeared returns HTTP 404.
+When you save a provider, the app uses its recommended text model for one connection test. If no model qualifies, the app saves the configuration and prompts you to choose a model. The result names the model and reports connection errors separately from credential storage. A saved provider can be tested again from its setup page without saving; that test uses the same recommended model. Testing an explicit model ID that has disappeared returns HTTP 404.
 
 An explicit selection remains visible when its credentials expire or its model becomes unavailable; sending then fails with a settings hint instead of routing the question to another provider. The app serializes preference writes and waits for them before sending. A chat request may include `model_choice: {provider, model}`; the host rejects a mismatch with HTTP 409 before calling a model and updates an existing conversation to the current selection.
 

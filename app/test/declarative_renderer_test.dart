@@ -3,6 +3,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/features/plugins/declarative_renderer.dart';
 
 void main() {
+  for (final kind in ['sourceRef','mediaRef']) {
+    testWidgets('malformed nested onPress cannot throw on $kind tap', (t) async {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: DeclarativeRenderer(
+        document:{'schemaVersion':1,'body':{'type':kind, 'label':'S1','action':'open','onPress':'bad'}},
+      ))));
+      await t.tap(find.text('S1'));
+      expect(t.takeException(), isNull);
+    });
+  }
+
   testWidgets('a binding with no value renders empty, not "null"', (
     tester,
   ) async {

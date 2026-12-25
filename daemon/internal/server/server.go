@@ -7,17 +7,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +21,8 @@ import (
 	"github.com/walkerkiller/coursive/daemon/internal/agent"
 	"github.com/walkerkiller/coursive/daemon/internal/agentenv"
 	"github.com/walkerkiller/coursive/daemon/internal/asr"
+	canvaspkg "github.com/walkerkiller/coursive/daemon/internal/canvas"
+	coursepkg "github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/datasync"
 	"github.com/walkerkiller/coursive/daemon/internal/dl"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
@@ -35,6 +32,7 @@ import (
 	"github.com/walkerkiller/coursive/daemon/internal/localasr"
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 	"github.com/walkerkiller/coursive/daemon/internal/notify"
+	"github.com/walkerkiller/coursive/daemon/internal/notion"
 	"github.com/walkerkiller/coursive/daemon/internal/pluginbridge"
 	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
@@ -45,9 +43,13 @@ import (
 var Version = "0.1.0"
 
 type Server struct {
-	Speech pluginfabric.Speech
-	// Returns currently enabled and granted local OCR bindings and user preference.
-	DocumentParsers func(context.Context) ([]pluginfabric.LocalDocumentParser, string)
+	// Production servers use only the generated Spec 0052 policy. A separate
+	// fixture can exercise proposed additions without changing that policy.
+	draftDeskTools map[string]deskPolicy
+	Launch         func(func())
+	Speech         pluginfabric.Speech
+	// Returns currently enabled and granted local OCR bindings.
+	DocumentParsers func(context.Context) []pluginfabric.LocalDocumentParser
 	Token           string
 	// HostKey is private to the supervised assistant process; see hostOnly.
 	HostKey        string
@@ -76,6 +78,8 @@ type Server struct {
 	Notes *notify.Feed
 	// LMS keeps learning-platform data from sources that announce lms.
 	LMS *lms.Service
+	// Notion syncs notes and transcripts into a Notion workspace.
+	Notion *notion.Service
 	// Data makes backups and syncs the library over WebDAV.
 	Data *datasync.Service
 	// PluginActions answers declarative UI actions. A nil bridge answers
@@ -92,12 +96,19 @@ type Server struct {
 	desk                     deskSessions
 	bridge                   appBridge
 	syncMu                   sync.Mutex
+	courseDone               chan struct{}
 	lastCourse               time.Time
 	relayed                  relayCache
 	slideHeaders             sync.Map // lecture id -> map[slide url]headers
 	web                      webSessions
 	watchOnceInit            sync.Once
 	w                        *watchState
+
+	obsidianMu      sync.Mutex
+	obsidianTimer   *time.Timer
+	obsidianRunning bool // an automatic export is in progress
+	obsidianPending bool // notes changed during it; export again after
+	notionTimer     *time.Timer
 }
 
 func (s *Server) Handler() http.Handler {
@@ -113,7 +124,14 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 			if s.Data != nil && r.Method != "GET" && pattern != "POST /api/desk/{kind}/{id}/focus/{view}/{action}" && pattern != "POST /api/courses/{id}/material-files/batches" && !strings.HasPrefix(r.URL.Path, "/api/sync") && !strings.HasPrefix(r.URL.Path, "/api/data") {
-				s.Data.Soon(s.Ctx)
+				var dir string
+				if pattern == "PUT /api/canvases/{id}/document" && s.Lib != nil && s.Lib.Native != nil {
+					graph := s.Lib.Native.Snapshot()
+					if board, ok := graph.Canvases[r.PathValue("id")]; ok {
+						dir = board.Dir(graph.Spaces[board.SpaceID])
+					}
+				}
+				s.Data.CanvasSaved(s.Ctx, dir)
 			}
 			if v != nil {
 				writeJSON(w, http.StatusOK, v)
@@ -121,6 +139,10 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 	h("GET /api/health", s.health)
+	h("POST /api/attachments", s.attach)
+	h("DELETE /api/attachments/{id}", s.deleteAttachment)
+	h("POST /api/attachments/{action}", s.attachment)
+	h("GET /api/attachments/draft", s.attachment)
 	h("POST /api/speech/speak", s.speak)
 	h("GET /api/plugins/resolved", s.pluginCatalog)
 	h("GET /api/profile", s.profile)
@@ -153,6 +175,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources/links/stream", s.linkStream)
 	s.lmsRoutes(h)
 
+	h("GET /api/spaces", s.spaces)
+	h("GET /api/links/resolve", s.resolveLink)
+	mux.HandleFunc("GET /api/materials/{id}/file", s.materialFile)
+	h("POST /api/spaces/{id}", s.spaces)
 	h("GET /api/courses", s.courses)
 	h("POST /api/local-courses", s.createLocalCourse)
 	h("POST /api/courses/{id}/local-videos", s.importLocalVideo)
@@ -160,6 +186,9 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/courses/{id}/lectures", s.lectures)
 	h("GET /api/lectures/{id}", s.lecture)
 	h("GET /api/lectures/{id}/media", s.media)
+	h("POST /api/lectures/{id}/restore-video", s.restoreLecture)
+	h("GET /api/video-recovery/{task}", s.recoveryStatus)
+	h("DELETE /api/video-recovery/{task}", s.recoveryStatus)
 	h("GET /api/lectures/{id}/slides", s.slides)
 	h("GET /api/lectures/{id}/transcript", s.transcript)
 	h("PUT /api/lectures/{id}/playback", s.playback)
@@ -170,10 +199,10 @@ func (s *Server) Handler() http.Handler {
 	})
 	h("GET /api/recent", func(_ http.ResponseWriter, r *http.Request) (any, error) { return s.St.RecentLectures(r.Context(), 20) })
 	h("GET /api/recent/canvases", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return s.Lib.RecentCanvases(r.Context(), 20)
+		return s.Lib.Boards.RecentCanvases(r.Context(), 20)
 	})
 	h("POST /api/recent/canvases/{kind}/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		err := s.Lib.VisitCanvas(r.Context(), r.PathValue("kind"), r.PathValue("id"))
+		err := s.Lib.Boards.VisitCanvas(r.Context(), r.PathValue("kind"), r.PathValue("id"))
 		if err == nil {
 			s.Bus.Publish("canvas_opened", map[string]string{"kind": r.PathValue("kind"), "id": r.PathValue("id")})
 		}
@@ -237,10 +266,11 @@ func (s *Server) Handler() http.Handler {
 		return s.St.Note(r.Context(), r.PathValue("id"))
 	})
 	h("PUT /api/notes", s.putNote)
-	h("GET /api/notebooks", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return s.Lib.Notebooks(r.URL.Query().Get("course_id"))
+	h("GET /api/canvases/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		v, e := s.Lib.Boards.CanvasSummaryOf(r.Context(), r.PathValue("id"))
+		return v, studyError(e)
 	})
-	h("POST /api/notebooks", s.createNotebook)
+	h("GET /api/canvases/{id}/drafts", s.canvasRequest(false, s.deskDraftList))
 	h("GET /api/canvases/{id}/folder", s.canvasFolder)
 	h("POST /api/canvases/{id}/folder", s.canvasFolder)
 	h("PATCH /api/canvases/{id}/folder", s.canvasFolder)
@@ -271,7 +301,7 @@ func (s *Server) Handler() http.Handler {
 	h("PATCH /api/canvases/{id}/memory/cards/{card}", s.patchCardMemory)
 	h("GET /api/unified-search", s.unifiedSearch)
 	h("DELETE /api/notes/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		err := s.Lib.DeleteNote(r.Context(), r.PathValue("id"))
+		err := s.Lib.Courses.DeleteNote(r.Context(), r.PathValue("id"))
 		if err == nil {
 			s.Bus.Publish("notes_changed", map[string]string{"id": r.PathValue("id")})
 			s.knowledgeChanged()
@@ -283,15 +313,15 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/settings", s.putSettings)
 	h("GET /api/library", s.library)
 	h("GET /api/library/catalog", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		return s.Lib.CourseCatalog(r.Context(), r.URL.Query().Get("course_id"))
+		return s.Lib.Boards.CourseCatalog(r.Context(), r.URL.Query().Get("course_id"))
 	})
 	h("GET /api/lectures/{id}/transcript-review", s.transcriptReview)
 	h("PUT /api/lectures/{id}/transcript-review", s.transcriptReview)
 	h("PATCH /api/lectures/{id}/transcript-review", s.transcriptReview)
 	h("GET /api/lectures/{id}/transcript-review/context", s.transcriptReviewContext)
 	h("POST /api/library/reindex", func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		n, err := s.Lib.RepairAndReindex(r.Context())
-		var pending *library.MirrorRepairPending
+		n, err := s.Lib.Courses.RepairAndReindex(r.Context())
+		var pending *coursepkg.MirrorRepairPending
 		if errors.As(err, &pending) {
 			return nil, apiError{http.StatusConflict, pending.Error()}
 		}
@@ -301,10 +331,18 @@ func (s *Server) Handler() http.Handler {
 		return map[string]int{"indexed": n}, err
 	})
 	h("POST /api/library/export", s.export)
+	h("POST /api/library/obsidian", s.exportObsidian)
+	h("GET /api/notion", s.notionStatus)
+	h("PUT /api/notion", s.notionConfigure)
+	h("POST /api/notion/connect", s.notionConnect)
+	h("POST /api/notion/disconnect", s.notionDisconnect)
+	h("GET /api/notion/pages", s.notionPages)
+	h("POST /api/notion/sync", s.notionSync)
 	h("GET /api/asr", func(http.ResponseWriter, *http.Request) (any, error) {
 		cfg, chans, events := s.Jobs.ASR.Status()
 		return map[string]any{"config": cfg, "channels": chans, "events": events}, nil
 	})
+	h("POST /api/asr/transcribe", s.transcribeVoice)
 	h("GET /api/asr/local", s.localASRStatus)
 	h("POST /api/asr/local/install", s.localASRInstall)
 	h("POST /api/asr/local/cancel", func(http.ResponseWriter, *http.Request) (any, error) {
@@ -341,6 +379,10 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/activity/day", s.activityDay)
 	h("POST /api/activity", s.addActivity)
 	h("POST /api/agent/event", s.agentEvent)
+	h("GET /api/agent/conversations", s.hostOnly(s.assistantHistory))
+	h("GET /api/agent/conversations/{session}", s.hostOnly(s.assistantHistory))
+	h("PUT /api/agent/conversations/{session}", s.hostOnly(s.assistantHistory))
+	h("DELETE /api/agent/conversations/{session}", s.hostOnly(s.assistantHistory))
 	h("PUT /api/agent/session-metadata/{session}", s.hostOnly(s.editAgentSession))
 	h("DELETE /api/agent/session-metadata/{session}", s.hostOnly(s.editAgentSession))
 	h("PUT /api/agent/task-index", s.hostOnly(s.publishAgentTaskIndex))
@@ -372,7 +414,15 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/schedule", s.schedule)
 	h("GET /api/schedule/{id}", s.scheduleItem)
 	h("POST /api/schedule", s.addSchedule)
+	h("POST /api/schedule/import", s.importSchedule)
 	h("PATCH /api/schedule/{id}", s.patchSchedule)
+	h("PATCH /api/lms/items/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		id := r.PathValue("id")
+		if s.LMS == nil || !lms.IsItem(id) {
+			return nil, badRequest("学习平台作业无效")
+		}
+		return s.patchLMSItem(r, id)
+	})
 	h("DELETE /api/schedule/{id}", s.deleteSchedule)
 	h("POST /api/schedule/{id}/confirmed-delete", s.deleteConfirmedSchedule)
 
@@ -387,7 +437,6 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/lectures/{id}/courseware/search", s.searchCourseware)
 	h("GET /api/lectures/{id}/courseware/displayed-page", s.displayedCoursewarePage)
 	h("GET /api/lectures/{id}/courseware/page-preview", s.classroomPagePreview)
-	h("POST /api/courses/{id}/review-handout", s.courseReview)
 	h("POST /api/courses/{id}/canvas-note", s.linkCourseNote)
 	h("POST /api/courses/{id}/material-folder", s.courseFolder)
 	h("GET /api/courses/{id}/material-files", s.courseFiles)
@@ -414,6 +463,20 @@ func (s *Server) Handler() http.Handler {
 	})
 	h("GET /api/sync", func(http.ResponseWriter, *http.Request) (any, error) { return s.Data.Status(), nil })
 	h("PUT /api/sync", s.syncConfigure)
+	h("POST /api/sync/host", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in struct {
+			USB bool `json:"usb"`
+		}
+		if e := decode(r, &in); e != nil {
+			return nil, e
+		}
+		codes, e := s.Data.Host(r.Context(), in.USB)
+		if e != nil {
+			return nil, badRequest(e.Error())
+		}
+		s.Data.Soon(s.Ctx)
+		return map[string]any{"invites": codes}, nil
+	})
 	h("POST /api/sync/auto", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in struct {
 			Auto bool `json:"auto"`
@@ -548,6 +611,9 @@ func decode(r *http.Request, v any) error {
 func ok() map[string]bool { return map[string]bool{"ok": true} }
 
 func (s *Server) health(http.ResponseWriter, *http.Request) (any, error) {
+	return s.HealthSnapshot(), nil
+}
+func (s *Server) HealthSnapshot() map[string]any {
 	tools, backend := mediaTools(), pdfBackend()
 	if s.Lib.PDF != nil {
 		tools["study_pdf"] = true
@@ -557,390 +623,7 @@ func (s *Server) health(http.ResponseWriter, *http.Request) (any, error) {
 		tools["native_media"] = true
 	}
 	return map[string]any{"version": Version, "ffmpeg": s.Lib.Media != nil || asr.HasFFmpeg(), "agent": s.Agent.Status(),
-		"sources": s.sourceState(), "library": s.Lib.Root, "media_tools": tools, "pdf_backend": backend}, nil
-}
-
-// ---- courses ----
-
-func (s *Server) courses(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ctx := r.Context()
-	cs, err := s.St.Courses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if isScheduled(ctx) || len(s.Sources.SignedIn()) == 0 {
-		return s.markRefreshable(cs), nil
-	}
-	if r.URL.Query().Get("sync") == "1" || len(cs) == 0 {
-		if err := s.syncCourses(ctx); err != nil {
-			if len(cs) == 0 {
-				return nil, err
-			}
-			slog.Warn("course sync failed, serving cache", "err", err)
-		}
-		cs, err = s.St.Courses(ctx)
-		return s.markRefreshable(cs), err
-	}
-	if time.Since(s.lastCourse) > 10*time.Minute {
-		go s.syncCourses(context.Background())
-	}
-	return s.markRefreshable(cs), nil
-}
-
-func (s *Server) markRefreshable(cs []store.Course) []store.Course {
-	for i := range cs {
-		cs[i].Refreshable = s.refreshable(cs[i])
-	}
-	return cs
-}
-
-func (s *Server) patchCourse(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var patch map[string]any
-	if err := decode(r, &patch); err != nil {
-		return nil, err
-	}
-	if err := s.St.PatchCourse(r.Context(), r.PathValue("id"), patch); err != nil {
-		return nil, badRequest(err.Error())
-	}
-	s.Bus.Publish("courses_changed", nil)
-	return s.St.Course(r.Context(), r.PathValue("id"))
-}
-
-func (s *Server) lectures(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ctx, id := r.Context(), r.PathValue("id")
-	ls, err := s.St.Lectures(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if !isScheduled(ctx) && (r.URL.Query().Get("sync") == "1" || len(ls) == 0) {
-		if err := s.syncLectures(ctx, id); err != nil && len(ls) == 0 {
-			return nil, err
-		}
-		if ls, err = s.St.Lectures(ctx, id); err != nil {
-			return nil, err
-		}
-	}
-	c, err := s.St.Course(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	c.Refreshable = s.refreshable(c)
-	return map[string]any{"course": c, "lectures": ls}, nil
-}
-
-func (s *Server) lecture(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ctx, id := r.Context(), r.PathValue("id")
-	l, err := s.St.Lecture(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	c, _ := s.St.Course(ctx, l.CourseID)
-	assets, _ := s.St.Assets(ctx, id)
-	pb, _ := s.St.Playback(ctx, id)
-	bms, _ := s.St.Bookmarks(ctx, id)
-	notes, _ := s.St.Notes(ctx, "", id)
-	var js []store.Job
-	all, _ := s.Jobs.List(ctx)
-	for _, j := range all {
-		if j.LectureID == id {
-			js = append(js, j)
-		}
-	}
-	tl, _ := s.St.Timeline(ctx, id)
-	attached, err := s.Lib.LectureAttachments(ctx, l)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"lecture": l, "course": c, "assets": assets, "attached_materials": attached, "playback": pb, "bookmarks": bms,
-		"notes": notes, "jobs": js, "timeline": tl, "library_root": s.Lib.Root}, nil
-}
-
-// playStream is a stream as the player gets it: never with headers.
-type playStream struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind,omitempty"`
-	Label    string `json:"label"`
-	URL      string `json:"url"`
-	Thumb    string `json:"thumb,omitempty"`
-	Duration int64  `json:"duration,omitempty"`
-}
-
-func (s *Server) media(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ctx, id := r.Context(), r.PathValue("id")
-	l, err := s.St.Lecture(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	localStream := s.localVideoStream(r, id)
-	localResult := func() (any, error) {
-		return map[string]any{"streams": []playStream{*localStream}, "duration": l.DurationS,
-			"allow_drag": true, "local_path": "", "relayed": false}, nil
-	}
-	if store.IsLocalCourse(l.CourseID) {
-		if localStream == nil {
-			source, err := url.Parse(l.URL)
-			external := ""
-			if err == nil && source.Hostname() != "" && source.User == nil && (source.Scheme == "http" || source.Scheme == "https") {
-				external = source.String()
-			}
-			if external != "" || l.Segments > 0 || slices.Contains(l.Assets, "transcript") {
-				return map[string]any{"streams": []playStream{}, "duration": l.DurationS, "transcript_only": true, "source_url": external}, nil
-			}
-			return nil, apiError{404, "无法播放：本地视频文件不存在，请重新导入"}
-		}
-		return localResult()
-	}
-	p, err := s.source(ctx, l.CourseID)
-	if err != nil || !p.SignedIn() {
-		if localStream != nil {
-			return localResult()
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	m, err := p.Media(ctx, l.CourseID, id)
-	if err != nil {
-		if localStream != nil {
-			return localResult()
-		}
-		return nil, err
-	}
-	thumb := ""
-	if len(m.Streams) > 0 {
-		thumb = m.Streams[0].Thumb
-	}
-	s.St.SetLectureMedia(ctx, id, m.Duration, thumb)
-	local := ""
-	if as, err := s.St.Assets(ctx, id); err == nil {
-		for _, a := range as {
-			if a.Kind == "video" {
-				if _, err := os.Stat(s.Lib.Abs(a.Path)); err == nil {
-					local = s.Lib.Abs(a.Path)
-				}
-			}
-		}
-	}
-	relay := relayed(m)
-	if relay {
-		// The streams need headers, which stay in the daemon: the player
-		// gets daemon's relay instead (see relayStream).
-		s.relayed.put(id, m)
-	}
-	streams := make([]playStream, len(m.Streams))
-	for i, st := range m.Streams {
-		streams[i] = playStream{ID: st.ID, Kind: st.Kind, Label: st.Label, URL: st.URL, Thumb: st.Thumb, Duration: st.Duration}
-		if relay {
-			streams[i].URL = fmt.Sprintf("/api/lectures/%s/streams/%d", id, i)
-		}
-	}
-	return map[string]any{"streams": streams, "duration": m.Duration, "allow_drag": m.Seekable,
-		"local_path": local, "relayed": relay}, nil
-}
-
-// Downloaded video remains readable after the source signs out. The existing
-// authenticated /files endpoint confines it to the library and supports Range.
-func (s *Server) localVideoStream(r *http.Request, id string) *playStream {
-	assets, err := s.St.Assets(r.Context(), id)
-	if err != nil {
-		return nil
-	}
-	root, err := os.OpenRoot(s.Lib.Root)
-	if err != nil {
-		return nil
-	}
-	defer root.Close()
-	for _, a := range assets {
-		if a.Kind != "video" {
-			continue
-		}
-		info, err := root.Stat(a.Path)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		parts := strings.Split(filepath.ToSlash(a.Path), "/")
-		for i := range parts {
-			parts[i] = url.PathEscape(parts[i])
-		}
-		return &playStream{ID: "local", Label: "本机录像", URL: fmt.Sprintf("http://%s/files/%s?token=%s", r.Host, strings.Join(parts, "/"), s.Token)}
-	}
-	return nil
-}
-
-// slides returns downloaded slides, or the remote list (indexed without
-// files) so the player can show slides while streaming.
-func (s *Server) slides(_ http.ResponseWriter, r *http.Request) (any, error) {
-	ctx, id := r.Context(), r.PathValue("id")
-	var sl []store.Slide
-	var err error
-	if r.URL.Query().Get("local") == "1" {
-		sl, err = s.St.Slides(ctx, id)
-	} else {
-		sl, err = s.lectureSlides(ctx, id)
-	}
-	if err != nil {
-		return nil, err
-	}
-	type out struct {
-		store.Slide
-		Abs string `json:"abs,omitempty"`
-	}
-	res := make([]out, len(sl))
-	for i, x := range sl {
-		res[i] = out{Slide: x}
-		if x.Path != "" {
-			res[i].Abs = s.Lib.Abs(x.Path)
-		}
-	}
-	return res, nil
-}
-
-// lectureSlides returns the indexed slides, fetching the remote list (and
-// indexing it without files) the first time.
-func (s *Server) lectureSlides(ctx context.Context, id string) ([]store.Slide, error) {
-	sl, err := s.St.Slides(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if len(sl) == 0 && !isScheduled(ctx) {
-		l, err := s.St.Lecture(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if store.IsLocalCourse(l.CourseID) {
-			return sl, nil
-		}
-		snaps, err := s.remoteSlides(ctx, l.CourseID, id)
-		if err != nil {
-			return nil, err
-		}
-		for i, sn := range snaps {
-			sl = append(sl, store.Slide{Idx: i + 1, TSec: sn.TSec, IsKey: sn.Key, RemoteURL: sn.URL})
-		}
-		if len(sl) > 0 {
-			if err := s.St.SeedRemoteSlides(ctx, id, sl); err != nil {
-				return nil, err
-			}
-			return s.St.Slides(ctx, id)
-		}
-	}
-	return sl, nil
-}
-
-// remoteSlides lists a lecture's slides from its source and keeps their
-// headers in memory for slideImage.
-func (s *Server) remoteSlides(ctx context.Context, course, lecture string) ([]sources.Slide, error) {
-	p, err := s.source(ctx, course)
-	if err != nil {
-		return nil, err
-	}
-	snaps, err := p.Slides(ctx, course, lecture)
-	if err != nil {
-		return nil, err
-	}
-	hs := map[string]map[string]string{}
-	for _, sn := range snaps {
-		if len(sn.Headers) > 0 {
-			hs[sn.URL] = sn.Headers
-		}
-	}
-	s.slideHeaders.Store(lecture, hs)
-	return snaps, nil
-}
-
-// slideHeader returns the headers a remote slide image needs.
-func (s *Server) slideHeader(ctx context.Context, lecture, u string) http.Header {
-	v, ok := s.slideHeaders.Load(lecture)
-	if !ok {
-		if l, err := s.St.Lecture(ctx, lecture); err == nil {
-			s.remoteSlides(ctx, l.CourseID, lecture)
-		}
-		v, _ = s.slideHeaders.Load(lecture)
-	}
-	hs, _ := v.(map[string]map[string]string)
-	return sources.Address{Headers: hs[u]}.Header()
-}
-
-var slideClient = &http.Client{Timeout: 30 * time.Second}
-
-// slideImage serves one slide: the downloaded file, or the source's image
-// fetched on the fly (for the assistant and for notes that embed slides).
-func (s *Server) slideImage(w http.ResponseWriter, r *http.Request) {
-	ctx, id := r.Context(), r.PathValue("id")
-	idx, _ := strconv.Atoi(r.PathValue("idx"))
-	sl, err := s.lectureSlides(ctx, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	for _, x := range sl {
-		if x.Idx != idx {
-			continue
-		}
-		w.Header().Set("Cache-Control", "private, max-age=86400")
-		if x.Path != "" {
-			if isScheduled(ctx) {
-				if s.serveCourseImage(w, r, x.Path) {
-					return
-				}
-			} else if abs := s.Lib.Abs(x.Path); fileExists(abs) {
-				http.ServeFile(w, r, abs)
-				return
-			}
-		}
-		if !strings.HasPrefix(x.RemoteURL, "https://") && !strings.HasPrefix(x.RemoteURL, "http://") {
-			break
-		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, x.RemoteURL, nil)
-		req.Header = s.slideHeader(ctx, id, x.RemoteURL)
-		res, err := slideClient.Do(req)
-		if err != nil {
-			writeErr(w, apiError{http.StatusBadGateway, "无法获取 PPT 图片"})
-			return
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			writeErr(w, apiError{http.StatusBadGateway, fmt.Sprintf("无法获取 PPT 图片：HTTP %d", res.StatusCode)})
-			return
-		}
-		if ct := res.Header.Get("Content-Type"); ct != "" {
-			w.Header().Set("Content-Type", ct)
-		}
-		io.Copy(w, io.LimitReader(res.Body, 20<<20))
-		return
-	}
-	writeErr(w, apiError{http.StatusNotFound, "没有这张 PPT"})
-}
-
-func fileExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
-func (s *Server) transcript(_ http.ResponseWriter, r *http.Request) (any, error) {
-	q := r.URL.Query()
-	from, _ := strconv.ParseInt(q.Get("from_ms"), 10, 64)
-	to, _ := strconv.ParseInt(q.Get("to_ms"), 10, 64)
-	return s.St.Segments(r.Context(), r.PathValue("id"), from, to)
-}
-
-func (s *Server) playback(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var p store.Playback
-	if err := decode(r, &p); err != nil {
-		return nil, err
-	}
-	return ok(), s.St.SavePlayback(r.Context(), r.PathValue("id"), p)
-}
-
-func (s *Server) addBookmark(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var b store.Bookmark
-	if err := decode(r, &b); err != nil {
-		return nil, err
-	}
-	b.LectureID = r.PathValue("id")
-	id, err := s.St.AddBookmark(r.Context(), b)
-	b.ID = id
-	return b, err
+		"sources": s.sourceState(), "library": s.Lib.Root, "media_tools": tools, "pdf_backend": backend}
 }
 
 // ---- jobs ----
@@ -1011,8 +694,8 @@ func (s *Server) putNote(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &n); err != nil {
 		return nil, err
 	}
-	n, err := s.Lib.SaveNote(r.Context(), n)
-	if errors.Is(err, library.ErrStudyConflict) {
+	n, err := s.Lib.Courses.SaveNote(r.Context(), n)
+	if errors.Is(err, canvaspkg.ErrStudyConflict) {
 		return nil, apiError{409, "其他设备已修改此笔记，请另存本机编辑"}
 	}
 	if err == nil {
@@ -1059,9 +742,9 @@ func (s *Server) ApplySettings(ctx context.Context) {
 	}
 	s.Jobs.ASR.SetConfig(pc)
 	s.applyLocalASR(ctx)
-	var tpl library.Templates
+	var tpl coursepkg.Templates
 	if get("library.templates", &tpl) {
-		s.Lib.SetTemplates(tpl)
+		s.Lib.Courses.SetTemplates(tpl)
 	}
 }
 
@@ -1074,6 +757,9 @@ func (s *Server) putSettings(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, badRequest(err.Error())
 	}
 	s.ApplySettings(r.Context())
+	if _, ok := kv["knowledge.scope"]; ok {
+		s.refreshKnowledgeExports()
+	}
 	s.Bus.Publish("settings_changed", kv)
 	return s.St.Settings(r.Context())
 }
@@ -1081,59 +767,6 @@ func (s *Server) putSettings(_ http.ResponseWriter, r *http.Request) (any, error
 func (s *Server) library(_ http.ResponseWriter, r *http.Request) (any, error) {
 	st, err := s.St.Stats(r.Context())
 	return map[string]any{"root": s.Lib.Root, "stats": st}, err
-}
-
-func (s *Server) export(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Root string `json:"root"`
-	}
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	if in.Root == "" || !filepath.IsAbs(in.Root) {
-		return nil, badRequest("请提供绝对路径")
-	}
-	n, err := s.Lib.ExportSkill(r.Context(), in.Root)
-	return map[string]any{"exported": n, "root": in.Root}, err
-}
-
-// knowledgeChanged queues device sync after notes change.
-func (s *Server) knowledgeChanged() {
-	if s.Data != nil {
-		s.Data.Soon(s.Ctx)
-	}
-}
-
-// ---- events & files ----
-
-func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	fl, okf := w.(http.Flusher)
-	if !okf {
-		http.Error(w, "streaming unsupported", 500)
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	ch, unsub := s.Bus.Subscribe()
-	defer unsub()
-	hello, _ := json.Marshal(map[string]any{"type": "hello", "data": map[string]any{"sources": s.sourceState(), "agent": s.Agent.Status()}})
-	fmt.Fprintf(w, "data: %s\n\n", hello)
-	fl.Flush()
-	ping := time.NewTicker(20 * time.Second)
-	defer ping.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case msg := <-ch:
-			fmt.Fprintf(w, "data: %s\n\n", msg)
-			fl.Flush()
-		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
-			fl.Flush()
-		}
-	}
 }
 
 func (s *Server) files(w http.ResponseWriter, r *http.Request) {
@@ -1153,8 +786,11 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for _, open := range []func(string) (*os.File, bool, error){s.Lib.OpenLegacyFolderMaterial, s.Lib.OpenDerivedMaterial} {
+	for _, open := range []func(string) (*os.File, bool, error){s.Lib.OpenSpaceFile, s.Lib.OpenDerivedMaterial} {
 		if file, handled, err := open(name); handled {
+			if errors.Is(err, os.ErrNotExist) {
+				file, err = s.Lib.Courses.OpenFormerCourseware(r.Context(), name)
+			}
 			if err != nil {
 				http.NotFound(w, r)
 				return
@@ -1165,29 +801,29 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 				http.NotFound(w, r)
 				return
 			}
-			http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+			serveContent(w, r, info.Name(), info.ModTime(), file)
 			return
 		}
 	}
-	abs := s.Lib.Abs(name)
+	abs := s.Lib.Boards.Abs(name)
 	if !strings.HasPrefix(abs, filepath.Clean(s.Lib.Root)+string(filepath.Separator)) {
 		http.NotFound(w, r)
 		return
 	}
-	if strings.HasSuffix(abs, ".db") || strings.Contains(abs, "library.db") {
+	if strings.HasSuffix(strings.ToLower(abs), ".db") || strings.Contains(strings.ToLower(abs), ".db-") || strings.Contains(abs, "library.db") {
 		http.NotFound(w, r)
 		return
 	}
 	if _, err := os.Lstat(abs); os.IsNotExist(err) {
-		if f, err := s.Lib.OpenFormerCourseware(r.Context(), strings.TrimPrefix(rel, "/")); err == nil {
+		if f, err := s.Lib.Courses.OpenFormerCourseware(r.Context(), strings.TrimPrefix(rel, "/")); err == nil {
 			defer f.Close()
 			if info, err := f.Stat(); err == nil {
-				http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+				serveContent(w, r, info.Name(), info.ModTime(), f)
 				return
 			}
 		}
 	}
-	http.ServeFile(w, r, abs)
+	serveFile(w, r, abs)
 }
 
 var windowsPDFReady = sync.OnceValue(func() bool {
@@ -1204,6 +840,11 @@ var windowsPDFReady = sync.OnceValue(func() bool {
 // mediaTools reports executables available to the same process that runs jobs.
 // On Windows the bundled PDF helper must also load its renderer.
 func mediaTools() map[string]bool {
+	exe, _ := os.Executable()
+	return mediaToolsAt(exe)
+}
+
+func mediaToolsAt(exe string) map[string]bool {
 	tools := make(map[string]bool)
 	for _, name := range []string{"ffmpeg", "ffprobe", "pdfinfo", "pdftoppm", "pdftotext"} {
 		_, err := exec.LookPath(name)
@@ -1214,8 +855,8 @@ func mediaTools() map[string]bool {
 	case "pdfium":
 		tools["study_pdf"] = windowsPDFReady()
 	case "pdfkit":
-		if exe, err := os.Executable(); err == nil {
-			_, err = exec.LookPath(filepath.Join(filepath.Dir(exe), "coursive-study-pdf"))
+		if exe != "" {
+			_, err := exec.LookPath(filepath.Join(filepath.Dir(exe), "coursive-study-pdf"))
 			tools["study_pdf"] = err == nil
 		}
 	case "poppler":

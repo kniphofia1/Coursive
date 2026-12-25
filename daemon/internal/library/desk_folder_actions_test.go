@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	boardpkg "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func deskFile(t *testing.T, dir, name, body string) string {
@@ -23,6 +25,7 @@ func deskFile(t *testing.T, dir, name, body string) string {
 	}
 	return p
 }
+
 func TestDeskImportsRecheckIdentityAndStreamLimits(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -31,12 +34,12 @@ func TestDeskImportsRecheckIdentityAndStreamLimits(t *testing.T) {
 	key := deskFile(t, private, "secret.md", "private")
 	alias := filepath.Join(filepath.Dir(src), "alias.md")
 	if e := os.Symlink(src, alias); e == nil {
-		if _, e = PlanDeskImport(ctx, []string{alias}, nil); e == nil {
+		if _, e = boardpkg.PlanDeskImport(ctx, []string{alias}, nil); e == nil {
 			t.Fatal("symlink accepted")
 		}
 	}
 	for _, p := range []string{dir, key, "/private/etc/settings.md", "/etc/config.md"} {
-		if _, e := PlanDeskImport(ctx, []string{p}, []string{filepath.Dir(key)}); e == nil {
+		if _, e := boardpkg.PlanDeskImport(ctx, []string{p}, []string{filepath.Dir(key)}); e == nil {
 			t.Fatal("restricted input accepted")
 		}
 	}
@@ -45,31 +48,31 @@ func TestDeskImportsRecheckIdentityAndStreamLimits(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, p := range []string{".ssh", ".aws", ".kube", ".gnupg", ".local/share/coursive", "Library/Keychains", "AppData/Roaming/Microsoft/Credentials"} {
-		if allowedDeskSource(filepath.Join(home, p, "private.md"), nil) {
+		if boardpkg.AllowedDeskSource(filepath.Join(home, p, "private.md"), nil) {
 			t.Fatal(p)
 		}
 	}
-	if _, e := boundedDeskCopy(ctx, io.Discard, strings.NewReader("overshoot"), 4); e == nil {
+	if _, e := boardpkg.BoundedDeskCopy(ctx, io.Discard, strings.NewReader("overshoot"), 4); e == nil {
 		t.Fatal("streamed extra bytes")
 	}
-	if _, e := PlanDeskImport(ctx, make([]string, 33), nil); !errors.Is(e, ErrStudyLimit) {
+	if _, e := boardpkg.PlanDeskImport(ctx, make([]string, 33), nil); !errors.Is(e, boardpkg.ErrStudyLimit) {
 		t.Fatal(e)
 	}
 	var big []string
 	for _, name := range []string{"a.bin.md", "b.bin.md", "c.bin.md"} {
 		p := deskFile(t, dir, name, "")
-		if e := os.Truncate(p, deskFileLimit); e != nil {
+		if e := os.Truncate(p, boardpkg.DeskFileLimit); e != nil {
 			t.Fatal(e)
 		}
 		big = append(big, p)
 	}
-	if _, e := PlanDeskImport(ctx, big, nil); !errors.Is(e, ErrStudyLimit) {
+	if _, e := boardpkg.PlanDeskImport(ctx, big, nil); !errors.Is(e, boardpkg.ErrStudyLimit) {
 		t.Fatal("batch size", e)
 	}
-	if e := os.Truncate(big[0], deskFileLimit+1); e != nil {
+	if e := os.Truncate(big[0], boardpkg.DeskFileLimit+1); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := PlanDeskImport(ctx, big[:1], nil); !errors.Is(e, ErrStudyLimit) {
+	if _, e := boardpkg.PlanDeskImport(ctx, big[:1], nil); !errors.Is(e, boardpkg.ErrStudyLimit) {
 		t.Fatal("file size", e)
 	}
 	l, _ := newTestLibrary(t)
@@ -77,7 +80,7 @@ func TestDeskImportsRecheckIdentityAndStreamLimits(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	plan, e := PlanDeskImport(ctx, []string{src}, nil)
+	plan, e := boardpkg.PlanDeskImport(ctx, []string{src}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -85,7 +88,7 @@ func TestDeskImportsRecheckIdentityAndStreamLimits(t *testing.T) {
 		t.Fatal(e)
 	}
 	deskFile(t, dir, "a.md", "source")
-	if _, e = l.ApplyDeskFolder(ctx, c.ID, "0123456789abcdef", "", plan, nil, nil); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.ApplyDeskFolder(ctx, c.ID, "0123456789abcdef", "", plan, nil, nil); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("replaced source", e)
 	}
 	list, e := l.BrowseDeskFolder(ctx, c.ID, "", "")
@@ -104,7 +107,7 @@ func TestDeskFolderRetryAndReversibleReceipts(t *testing.T) {
 	dir := t.TempDir()
 	first := deskFile(t, dir, "notes.md", "source")
 	second := deskFile(t, dir, "copy.md", "source")
-	plan, e := PlanDeskImport(ctx, []string{first, second}, nil)
+	plan, e := boardpkg.PlanDeskImport(ctx, []string{first, second}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -123,11 +126,11 @@ func TestDeskFolderRetryAndReversibleReceipts(t *testing.T) {
 		return
 	}
 	org := "abcdef0123456789"
-	ops := []DeskFolderOp{{Op: "mkdir", Path: "unit"}, {Op: "move", Path: "notes.md", To: "unit/notes.md"}, {Op: "rename", Path: "unit/notes.md", To: "unit/lesson.md"}}
+	ops := []boardpkg.DeskFolderOp{{Op: "mkdir", Path: "unit"}, {Op: "move", Path: "notes.md", To: "unit/notes.md"}, {Op: "rename", Path: "unit/notes.md", To: "unit/lesson.md"}}
 	if _, e = l.ApplyDeskFolder(ctx, c.ID, org, "", nil, ops, nil); e != nil {
 		t.Fatal(e)
 	}
-	reopened := &Library{Root: l.Root, Store: l.Store}
+	reopened := reopenNative(t, l)
 	r, e := reopened.UndoDeskFolder(ctx, org)
 	if e != nil || r.Changes[0].State != "undone" {
 		t.Fatalf("undo org %+v %v", r, e)
@@ -165,7 +168,7 @@ func TestDeskFolderRetryAndReversibleReceipts(t *testing.T) {
 	if e != nil || r.Changes[0].State != "retained" {
 		t.Fatal(r, e)
 	}
-	if _, e = l.ApplyDeskFolder(ctx, c.ID, "fedcba9876543211", "", plan, nil, nil); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.ApplyDeskFolder(ctx, c.ID, "fedcba9876543211", "", plan, nil, nil); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("collision", e)
 	}
 	b, _ := os.ReadFile(name)
@@ -182,7 +185,7 @@ func TestImportCreatesOwnedDirectoriesAndUndoesOnlyUnchangedContents(t *testing.
 		t.Fatal(e)
 	}
 	src := deskFile(t, t.TempDir(), "lecture.md", "original")
-	plan, e := PlanDeskImport(ctx, []string{src}, nil)
+	plan, e := boardpkg.PlanDeskImport(ctx, []string{src}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -192,13 +195,13 @@ func TestImportCreatesOwnedDirectoriesAndUndoesOnlyUnchangedContents(t *testing.
 	if e != nil || len(r.Changes) != 3 || r.Changes[2].To != folder+"/lecture.md" {
 		t.Fatal(r, e)
 	}
-	top, _, e := l.openCanvasFolderRoot(ctx, canvas.ID, false)
+	top, _, e := l.OpenCanvasFolderRoot(ctx, canvas.ID, false)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer top.Close()
 	for _, path := range []string{"NLP全量资料", folder} {
-		if _, e := top.Stat(path + "/" + materialDirectoryMarker); e != nil {
+		if _, e := top.Stat(path + "/" + boardpkg.MaterialDirectoryMarker); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -252,11 +255,11 @@ func TestImportDirectoryPrefixDoesNotSkipExplicitOperations(t *testing.T) {
 		t.Fatal(e)
 	}
 	src := deskFile(t, t.TempDir(), "file.md", "contents")
-	sources, e := PlanDeskImport(ctx, []string{src}, nil)
+	sources, e := boardpkg.PlanDeskImport(ctx, []string{src}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
-	ops := []DeskFolderOp{{Op: "mkdir", Path: "sorted"}, {Op: "move", Path: "new/notes/file.md", To: "sorted/file.md"}}
+	ops := []boardpkg.DeskFolderOp{{Op: "mkdir", Path: "sorted"}, {Op: "move", Path: "new/notes/file.md", To: "sorted/file.md"}}
 	receipt, e := l.ApplyDeskFolder(ctx, canvas.ID, "request1234567890", "new/notes", sources, ops, nil)
 	if e != nil || !receipt.Complete || len(receipt.Changes) != 5 {
 		t.Fatal(receipt, e)

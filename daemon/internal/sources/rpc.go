@@ -8,6 +8,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // MaxMessage is the largest protocol message, in bytes, either way.
@@ -37,10 +38,10 @@ type handler func(method string, params json.RawMessage) (any, error)
 
 // conn is one JSON-RPC session with a provider process.
 type conn struct {
-	w      io.Writer
-	wmu    sync.Mutex
-	next   atomic.Int64
-	handle handler
+	w       io.WriteCloser
+	writing chan struct{}
+	next    atomic.Int64
+	handle  handler
 
 	mu      sync.Mutex
 	pending map[int64]chan message
@@ -48,8 +49,11 @@ type conn struct {
 	err     error
 }
 
-func newConn(r io.Reader, w io.Writer, h handler) *conn {
-	c := &conn{w: w, handle: h, pending: map[int64]chan message{}, closed: make(chan struct{})}
+func newConn(r io.Reader, w io.WriteCloser, h handler) *conn {
+	c := &conn{
+		w: w, handle: h, writing: make(chan struct{}, 1),
+		pending: map[int64]chan message{}, closed: make(chan struct{}),
+	}
 	go c.read(r)
 	return c
 }
@@ -58,6 +62,11 @@ func (c *conn) read(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), MaxMessage)
 	for sc.Scan() {
+		select {
+		case <-c.closed:
+			return
+		default:
+		}
 		var m message
 		if err := json.Unmarshal(sc.Bytes(), &m); err != nil || m.JSONRPC != "2.0" {
 			c.close(errorf(KindUnavailable, "无法读取来源插件的回应：消息格式无效"))
@@ -93,12 +102,19 @@ func (c *conn) serve(m message) {
 	if err != nil {
 		out.Error = &rpcError{Code: -32000, Message: err.Error()}
 	} else {
-		out.Result, _ = json.Marshal(result)
+		out.Result, err = json.Marshal(result)
+		if err != nil {
+			out.Error = &rpcError{Code: -32603, Message: "无法编码来源插件的回应"}
+		}
 	}
-	c.write(out)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := c.write(ctx, out); err != nil {
+		c.close(errorf(KindUnavailable, "无法发送来源插件的回应"))
+	}
 }
 
-func (c *conn) write(m message) error {
+func (c *conn) write(ctx context.Context, m message) error {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -106,22 +122,56 @@ func (c *conn) write(m message) error {
 	if len(b) > MaxMessage {
 		return errorf(KindInvalid, "无法发送请求：消息超过 1 MiB")
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	_, err = c.w.Write(append(b, '\n'))
+	// A queued caller may leave without affecting the current writer. Once
+	// writing starts, interruption can leave a partial JSON line. Abandon the
+	// connection so another request cannot append to that line.
+	select {
+	case c.writing <- struct{}{}:
+		defer func() { <-c.writing }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closed:
+		return c.err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-c.closed:
+		return c.err
+	default:
+	}
+	abort := func() { c.close(errorf(KindUnavailable, "发送来源插件消息中断")) }
+	stop := context.AfterFunc(ctx, abort)
+	b = append(b, '\n')
+	n, err := c.w.Write(b)
+	stop()
+	if n != len(b) && err == nil {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		abort()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	return err
 }
 
 func (c *conn) close(err error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	select {
 	case <-c.closed:
+		c.mu.Unlock()
 		return
 	default:
 	}
 	c.err = err
 	close(c.closed)
+	c.mu.Unlock()
+	// Closing stdin interrupts a blocked write. The first failure already
+	// determines the error reported to every waiting request.
+	c.w.Close()
 }
 
 // call sends one request and decodes its result into out (which may be nil).
@@ -146,7 +196,10 @@ func (c *conn) call(ctx context.Context, method string, params, out any) error {
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}()
-	if err := c.write(message{JSONRPC: "2.0", ID: &id, Method: method, Params: raw}); err != nil {
+	if err := c.write(ctx, message{JSONRPC: "2.0", ID: &id, Method: method, Params: raw}); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
 		return errorf(KindUnavailable, "无法联系来源插件：%v", err)
 	}
 	select {

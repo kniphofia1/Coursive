@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/walkerkiller/coursive/daemon/internal/datasync"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
 )
 
 func TestNodeAndFolderSyncPreserveBothSessionEdits(t *testing.T) {
@@ -19,7 +20,7 @@ func TestNodeAndFolderSyncPreserveBothSessionEdits(t *testing.T) {
 	sender, receiver := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
 	putFolderIntegration(t, sender.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
 	putFolderIntegration(t, sender.Data.Roots.Data, "agent/sessions-meta.json", `{"imported":{"kind":"course","course_id":"pilot"}}`)
-	putFolderIntegration(t, sender.Data.Roots.Data, "agent/sessions/imported.jsonl", "{\"type\":\"session\",\"id\":\"imported\"}\n")
+	putAssistantLog(t, sender, "imported", "{\"type\":\"session\",\"id\":\"imported\"}\n")
 	syncIntegrated(t, sender)
 	node := startAgentProcessTest(t, receiver, `
 import assert from "node:assert/strict";
@@ -69,7 +70,7 @@ process.stdin.pause();
 	}
 	putFolderIntegration(t, sender.Data.Roots.Data, "agent/sessions-meta.json", `{"imported":{"kind":"course","course_id":"pilot"},"imported-later":{"kind":"course","course_id":"pilot"}}`)
 	const secondLog = "{\"type\":\"session\",\"id\":\"imported-later\"}\n"
-	putFolderIntegration(t, sender.Data.Roots.Data, "agent/sessions/imported-later.jsonl", secondLog)
+	putAssistantLog(t, sender, "imported-later", secondLog)
 	syncIntegrated(t, sender)
 	syncIntegrated(t, receiver)
 	// The canonical full index has been installed before Node resumes its edit.
@@ -103,7 +104,11 @@ func TestAgentSessionDeletionValidatesAndWaitsBeforeChangingDisk(t *testing.T) {
 	s.HostKey = "host-fixture"
 	handler := s.Handler()
 	remove := func(log, token string) int {
-		r := httptest.NewRequest(http.MethodDelete, "/api/agent/session-metadata/target?log="+url.QueryEscape(log), nil)
+		endpoint := "/api/agent/session-metadata/target"
+		if log != "" {
+			endpoint += "?log=" + url.QueryEscape(log)
+		}
+		r := httptest.NewRequest(http.MethodDelete, endpoint, nil)
 		if token != "" {
 			r.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -124,29 +129,17 @@ func TestAgentSessionDeletionValidatesAndWaitsBeforeChangingDisk(t *testing.T) {
 	assertIntegrationBytes(t, root, logPath, wrongLog)
 
 	putFolderIntegration(t, root, logPath, rightLog)
-	if err := s.Data.WithLibraryWrite(func() error {
-		if code := remove("target.jsonl", s.Token); code != http.StatusConflict {
-			t.Fatalf("deletion while a sync owns the gate: %d", code)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	assertIntegrationBytes(t, root, metaPath, meta)
-	assertIntegrationBytes(t, root, logPath, rightLog)
-
 	putFolderIntegration(t, root, metaPath, "null")
-	if code := remove("target.jsonl", s.Token); code != http.StatusInternalServerError {
+	if code := remove("", s.Token); code != http.StatusInternalServerError {
 		t.Fatalf("deletion with an unreadable index: %d", code)
 	}
 	assertIntegrationBytes(t, root, logPath, rightLog)
 	putFolderIntegration(t, root, metaPath, meta)
-	if code := remove("target.jsonl", s.Token); code != http.StatusOK {
+	if code := remove("", s.Token); code != http.StatusOK {
 		t.Fatalf("retry after repairing the index: %d", code)
 	}
-	if _, err := os.Stat(filepath.Join(root, logPath)); !os.IsNotExist(err) {
-		t.Fatalf("log survived deletion: %v", err)
-	}
+	// The metadata route must never delete a log by its path.
+	assertIntegrationBytes(t, root, logPath, rightLog)
 	raw, err := os.ReadFile(filepath.Join(root, metaPath))
 	if err != nil || strings.Contains(string(raw), "target") || !strings.Contains(string(raw), "9007199254740993") {
 		t.Fatalf("unrelated metadata was changed: %s, %v", raw, err)
@@ -154,7 +147,7 @@ func TestAgentSessionDeletionValidatesAndWaitsBeforeChangingDisk(t *testing.T) {
 
 	// Represent a crash after removing the log but before publishing the index.
 	putFolderIntegration(t, root, metaPath, meta)
-	if code := remove("target.jsonl", s.Token); code != http.StatusOK {
+	if code := remove("", s.Token); code != http.StatusOK {
 		t.Fatalf("retry after removing the log: %d", code)
 	}
 	assertIntegrationBytes(t, root, metaPath, string(raw))
@@ -179,6 +172,15 @@ func TestAgentSessionDeletionValidatesAndWaitsBeforeChangingDisk(t *testing.T) {
 
 func TestFolderSessionCacheCannotUndoLocalReassignment(t *testing.T) {
 	root, data := t.TempDir(), t.TempDir()
+	library, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = spaces.Initialize(library)
+	library.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	sync := &datasync.Service{Roots: datasync.Roots{Library: root, Data: data}}
 	if _, err := sync.Configure(context.Background(), datasync.Settings{Kind: "folder", LocalFolder: t.TempDir()}); err != nil {
 		t.Fatal(err)

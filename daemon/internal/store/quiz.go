@@ -18,13 +18,15 @@ type QuizOption struct {
 }
 
 type QuizQuestion struct {
-	ID      string       `json:"id"`
-	Stem    string       `json:"stem"`
-	Options []QuizOption `json:"options"`
-	Answer  int          `json:"answer"`
-	Hint    string       `json:"hint,omitempty"`
-	Topic   string       `json:"topic,omitempty"`
-	Ref     string       `json:"ref,omitempty"`
+	Kind            string       `json:"kind,omitempty"`
+	ReferencePoints []string     `json:"reference_points,omitempty"`
+	ID              string       `json:"id"`
+	Stem            string       `json:"stem"`
+	Options         []QuizOption `json:"options"`
+	Answer          int          `json:"answer"`
+	Hint            string       `json:"hint,omitempty"`
+	Topic           string       `json:"topic,omitempty"`
+	Ref             string       `json:"ref,omitempty"`
 }
 
 // QuizScore is one finished attempt's result; Answers is set on the last
@@ -132,6 +134,31 @@ func ValidateQuiz(q *Quiz) error {
 			return QuizError(fmt.Sprintf("第 %d 题与前面的题目重复", n))
 		}
 		stems[x.Stem] = true
+		switch x.Kind {
+		case "", "single_choice":
+			if len(x.ReferencePoints) > 0 {
+				return QuizError("选择题请使用选项和正确答案")
+			}
+		case "short_answer", "flashcard":
+			if len(x.ReferencePoints) == 0 || len(x.ReferencePoints) > 12 {
+				return QuizError("请提供 1–12 个采分点")
+			}
+			seenPoints := map[string]bool{}
+			for i, point := range x.ReferencePoints {
+				point = strings.TrimSpace(point)
+				if point == "" || tooLong(point, 240) || seenPoints[point] {
+					return QuizError("采分点重复、为空或过长")
+				}
+				seenPoints[point] = true
+				x.ReferencePoints[i] = point
+			}
+			// Keep native attempt and older client semantics: self-assess after
+			// revealing the reference, using the same indexed score wire format.
+			x.Answer = 0
+			x.Options = []QuizOption{{Text: "已掌握", Rationale: "已覆盖采分点"}, {Text: "还需复习", Rationale: "请对照参考要点复习"}}
+		default:
+			return QuizError("未知题型")
+		}
 		if len(x.Options) < 2 || len(x.Options) > 6 {
 			return QuizError(fmt.Sprintf("第 %d 题应有 2–6 个选项", n))
 		}

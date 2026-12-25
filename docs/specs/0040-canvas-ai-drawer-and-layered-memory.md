@@ -90,6 +90,12 @@ The app submits an interactive receipt to `POST /api/canvases/{id}/signals` and 
 
 External MCP learning-memory reads use the authorized course, canvas and real card. Every result carries `is_evidence: false` and `provenance: "learning_memory"`. No evidence token is issued. Updates share the card patch and course/canvas memory stores with the built-in assistant. Each line of an external observation stored in course or canvas memory carries the `[外部助手]` label, including after a client-supplied line break. Enforce scope, field and byte bounds and the sensitive-data filter before persistence or auditing. Profile and preferences are outside external write authority. Undo restores the prior value only when the after-state still matches.
 
+### Custom shortcuts
+
+The learner can manage local shortcuts scoped to quotes, video, ink or all selections. The bubble shows the label. The assistant receives at most 2,000 characters of template text as user input. A shortcut selects a reply, a reviewed [widget proposal](0041-external-mcp-canvas-and-material-bridge.md#widget-proposals), or an append to one chosen editable text card. Appends preserve existing text and sources, include a local source link and anchor, and participate in undo. Image consent still applies. A quote or PDF also offers the built-in interactive demo shortcut.
+
+Store shortcuts per canvas. Send `intent=custom` with `shortcut` containing `label` (up to 24 characters), `scope` (`quote`, `video`, `ink`, `all`), `promptTemplate`, `outputMode` (`reply`, `widget`, `collect`) and the target card ID in `target` for collection. The built-in demonstration sends `intent=widget`. If a target becomes unavailable or no source can be linked, keep the answer in chat. See [drawer request tests](../../agent/src/canvas-drawer.test.mjs) and [collection and undo](../../app/test/generative_cards_test.dart).
+
 ## Plan
 
 Land the daemon projection, guarded session ownership and client access first. Add turn-scoped orchestration, cited retrieval and signal learning in the agent. Integrate the drawer with the split canvas controllers, focused readers and reviewed proposal transactions.
@@ -107,3 +113,5 @@ Exercise byte-accurate multibyte truncation, viewport priority, edge closure, ne
 [Turn and memory regressions](../../agent/src/canvas-drawer.test.mjs) exercise the provider boundary and persisted receipts. [Material passage regressions](../../daemon/internal/library/material_passage_test.go) cover UTF-16 boundaries and cache-only PDF reads.
 
 [Drawer widget regressions](../../app/test/canvas_assistant_drawer_test.dart) cover the saved viewport, writing while pinned, per-turn file chips, reviewed batches, corrections, cited navigation and read-only continuation. [Drawer on a fixture canvas](../images/canvas-assistant-drawer.png).
+
+[Card and shortcut regressions](../../app/test/generative_cards_test.dart) cover the [vector card, interactive cover and quote action](../images/canvas-widget-cards.png), the [shortcut editor](../images/canvas-shortcut-editor.png), retry and collection with undo.

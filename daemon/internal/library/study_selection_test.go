@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestStudyImageQuarterTurnsPersistAndRejectDowngrade(t *testing.T) {
@@ -41,17 +43,17 @@ func TestStudyImageQuarterTurnsPersistAndRejectDowngrade(t *testing.T) {
 	}
 	read.Version = 3
 	read.Objects[1].QuarterTurns = 0
-	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("downgrade accepted", e)
 	}
 	read.Version = 4
 	read.Objects[1].QuarterTurns = 4
-	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("bad rotation accepted", e)
 	}
 	read.Objects[1].QuarterTurns = 0
 	read.Objects[0].QuarterTurns = 1
-	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("video rotation accepted in v4", e)
 	}
 	read.Version = 6
@@ -87,13 +89,13 @@ func TestStudyUniformScalePersistsAndRejectsLegacyWrites(t *testing.T) {
 	}
 	for _, scale := range []float64{0.01, 21} {
 		read.Objects[0].ContentScale = scale
-		if _, err = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(err, ErrStudyInvalid) {
+		if _, err = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(err, canvas.ErrStudyInvalid) {
 			t.Fatal("bad scale accepted", scale, err)
 		}
 	}
 	read.Version = 6
 	read.Objects[0].ContentScale = 1.75
-	if _, err = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.SaveStudyCanvas(ctx, "one", read); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("format 6 accepted content scale", err)
 	}
 }

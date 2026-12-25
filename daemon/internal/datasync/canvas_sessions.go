@@ -53,16 +53,6 @@ func (s *Service) BindCanvasSession(ctx context.Context, canvas, course, id stri
 			}
 			entry["course_id"] = course
 		} else {
-			// An older Pi chat can have a log without a metadata entry.
-			logs, _, err := s.folderSessionHeaders(ctx)
-			if err != nil {
-				return err
-			}
-			for _, old := range logs {
-				if old == id {
-					return ErrSessionOwner
-				}
-			}
 			entry := map[string]any{"kind": "canvas", "canvas_id": canvas}
 			if course != "" {
 				entry["course_id"] = course

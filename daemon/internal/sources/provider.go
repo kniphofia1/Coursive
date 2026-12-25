@@ -58,6 +58,7 @@ type Provider struct {
 	Changed func()
 
 	mu        sync.Mutex
+	retired   bool
 	run       *providerRun
 	init      *InitResult
 	state     string
@@ -151,6 +152,14 @@ func (p *Provider) Stop() {
 	p.stop(false)
 }
 
+// A detached handle must not restart an uninstalled or disabled provider.
+func (p *Provider) retire() {
+	p.mu.Lock()
+	p.retired = true
+	p.mu.Unlock()
+	p.Stop()
+}
+
 func (p *Provider) stop(reset bool) {
 	p.mu.Lock()
 	p.authEpoch++
@@ -177,6 +186,9 @@ func (p *Provider) ensure(ctx context.Context) (*conn, error) {
 		p.mu.Lock()
 		run := p.run
 		switch {
+		case p.retired:
+			p.mu.Unlock()
+			return nil, errorf(KindUnavailable, "来源插件已停用或更新")
 		case run != nil:
 			next := run.started
 			var child *os.Process

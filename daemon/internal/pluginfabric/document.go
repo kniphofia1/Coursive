@@ -13,10 +13,9 @@ type LocalDocumentParser struct {
 	Parse    func(ctx context.Context, page int, png []byte) (string, error)
 }
 
-func ResolveDocumentParser(local []LocalDocumentParser, cloud Availability, preference string) (Result, *LocalDocumentParser, error) {
-	r := New()
+// ResolveDocumentParser registers a page snapshot in a fresh registry.
+func (r *Registry) ResolveDocumentParser(local []LocalDocumentParser, cloud Availability) (Result, *LocalDocumentParser, error) {
 	r.Grant("library.read", "network")
-	r.Prefer("document.parse", preference)
 	if err := r.Register(MinerUProvider(cloud)); err != nil {
 		return Result{}, nil, err
 	}

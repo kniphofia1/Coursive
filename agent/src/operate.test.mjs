@@ -24,7 +24,7 @@ async function setup(over = {}) {
 			{ id: "j3", state: "queued", title: "第 3 节", kind: "slides" },
 		],
 		"GET /api/courses": [{ id: "c1", title: "高等数学", alias: "", pinned: false, hidden: false, color: "" }],
-		"GET /api/lectures/l1": { lecture: { id: "l1", title: "第 1 节", date: "2026-09-01", has_playback: true, assets: [] } },
+		"GET /api/lectures/l1": { lecture: { id: "l1", canvasId:"lec:l1", title: "第 1 节", date: "2026-09-01", has_playback: true, assets: [] } },
 		"GET /api/courses/c1/lectures": {
 			course: { id: "c1", title: "高等数学" },
 			lectures: [
@@ -553,16 +553,14 @@ test("workspace tools disclose irreversible writes and preserve later card moves
 	const conv = {course_id:"c1", context:{lecture_id:"l1", study_canvas:"yes"}, lastUser:"新建文件夹，将笔记添加到画布，打开复习讲义，移动卡片"};
 	const card = {id:"card",title:"笔记",x:10,y:20};
 	const note = {id:"note",title:"笔记",course_id:"c1",lecture_id:"l1"};
-	const {courseReviewId}=await import("./course-review.mjs");
 	const {tools,bot,calls,deps,done}=await setup({conv, daemon:{
-		"GET /api/lectures/l1":{lecture:{course_id:"c1"}},
+		"GET /api/lectures/l1":{lecture:{id:"l1",canvasId:"lec:l1",course_id:"c1"}},
 		"GET /api/canvases/lec%3Al1/document":{objects:[card],base_hash:"current"},
 		"GET /api/notes/note":note,
-		["GET /api/notes/"+courseReviewId("c1")]:note,
 		"GET /api/courses/c1/lectures":{course:{id:"c1",title:"课程"},lectures:[{id:"l1",course_id:"c1"}]},
 	}});
 	try {
-		for (const [name,args] of [["create_course_folder",{name:"习题"}],["prepare_course_review",{}],["pin_course_note",{note_id:"note",lecture_id:"l1"}]]) {
+		for (const [name,args] of [["create_course_folder",{name:"习题"}],["pin_course_note",{note_id:"note",lecture_id:"l1"}]]) {
 			const result=await tools[name].execute("1",args);
 			assert.equal(result.details.proposal.state,"pending");
 			assert.match(result.details.proposal.lines.join(" "),/无法.*撤销/);

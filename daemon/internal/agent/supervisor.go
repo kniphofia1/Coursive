@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,13 +36,14 @@ type Supervisor struct {
 	// daemon's own calls to the host send it.
 	Token string
 
-	mu       sync.Mutex
-	status   Status
-	proxy    *httputil.ReverseProxy
-	starting chan struct{}
-	logTail  []string
-	wake     chan struct{} // Restart signals the run loop
-	stopRun  context.CancelFunc
+	mu           sync.Mutex
+	inkObservers *atomic.Bool // scoped to one host process
+	status       Status
+	proxy        *httputil.ReverseProxy
+	starting     chan struct{}
+	logTail      []string
+	wake         chan struct{} // Restart signals the run loop
+	stopRun      context.CancelFunc
 }
 
 func (s *Supervisor) wakeCh() chan struct{} {
@@ -196,26 +198,61 @@ func (s *Supervisor) once(ctx context.Context, node, script string) error {
 	if err != nil {
 		return err
 	}
-	stderr, _ := cmd.StderrPipe()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go s.drain(stderr)
+	var observers atomic.Bool
+	s.mu.Lock()
+	s.inkObservers = &observers
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.inkObservers = nil; s.mu.Unlock() }()
+	stderrDone := make(chan struct{})
+	go func() {
+		defer close(stderrDone)
+		s.drain(stderr)
+	}()
+	stdoutDone := make(chan struct{})
 	ready := make(chan int, 1)
 	go func() {
+		defer close(stdoutDone)
+		defer close(ready)
+		sent := false
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
 			line := sc.Text()
-			var port int
-			if _, err := fmt.Sscanf(line, "AGENT_READY %d", &port); err == nil {
-				ready <- port
+			if line == "AGENT_INK 1" || line == "AGENT_INK 0" {
+				observers.Store(line == "AGENT_INK 1")
 				continue
+			}
+			var port int
+			if !sent {
+				if _, err := fmt.Sscanf(line, "AGENT_READY %d", &port); err == nil {
+					sent = true
+					ready <- port
+					continue
+				}
 			}
 			s.log(line)
 		}
 	}()
+	waitPipes := func(timeout time.Duration) {
+		select {
+		case <-stderrDone:
+		case <-time.After(timeout):
+		}
+	}
 	select {
-	case port := <-ready:
+	case port, ok := <-ready:
+		if !ok {
+			waitPipes(2 * time.Second)
+			err := cmd.Wait()
+			<-stderrDone
+			return err
+		}
 		target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 		p := httputil.NewSingleHostReverseProxy(target)
 		p.FlushInterval = -1 // stream SSE immediately
@@ -223,13 +260,25 @@ func (s *Supervisor) once(ctx context.Context, node, script string) error {
 		slog.Info("agent host ready", "port", port)
 	case <-ctx.Done():
 		cmd.Wait()
+		<-stdoutDone
+		<-stderrDone
 		return ctx.Err()
 	case <-time.After(45 * time.Second):
 		cmd.Process.Kill()
 		cmd.Wait()
+		<-stdoutDone
+		<-stderrDone
 		return fmt.Errorf("agent host 启动超时")
 	}
-	return cmd.Wait()
+	select {
+	case <-stdoutDone:
+		waitPipes(2 * time.Second)
+	case <-ctx.Done():
+	}
+	err = cmd.Wait()
+	<-stdoutDone
+	<-stderrDone
+	return err
 }
 
 func (s *Supervisor) drain(r io.Reader) {
@@ -267,6 +316,8 @@ func (s *Supervisor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"error":%q,"state":%q}`, strings.TrimSpace("助手未就绪 "+st.Error), st.State)
 		return
 	}
+	// Preserve escaped slashes inside opaque session and tool identifiers.
+	r.URL.RawPath = strings.TrimPrefix(r.URL.EscapedPath(), "/agent")
 	r.URL.Path = strings.TrimPrefix(r.URL.Path, "/agent")
 	if bridgeRoute.MatchString(r.URL.Path) {
 		// Only the daemon's action bridge calls this, after its own checks and,

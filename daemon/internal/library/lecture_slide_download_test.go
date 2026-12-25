@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -23,14 +25,14 @@ func TestSlideDownloadSettlesFilesAndIndexesTogether(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir := lec.Dir + "/" + slideDirectory
-			first := SlideDownload{Name: "0001.jpg", TSec: 17, RemoteURL: "https://example.test/first"}
-			second := SlideDownload{Name: "0002.png", TSec: 23, IsKey: true, RemoteURL: "https://example.test/second"}
-			fallback := SlideDownload{Name: "0003.webp", TSec: 29, RemoteURL: "https://example.test/fallback"}
+			dir := lec.Dir + "/" + courses.SlideDirectory
+			first := courses.SlideDownload{Name: "0001.jpg", TSec: 17, RemoteURL: "https://example.test/first"}
+			second := courses.SlideDownload{Name: "0002.png", TSec: 23, IsKey: true, RemoteURL: "https://example.test/second"}
+			fallback := courses.SlideDownload{Name: "0003.webp", TSec: 29, RemoteURL: "https://example.test/fallback"}
 			const oldFrame = "existing image"
 			const newFrame = "new image"
 			if installed {
-				if err := l.DownloadSlides(ctx, lec.ID, []SlideDownload{first}, func(targets []SlideDownloadTarget) error {
+				if err := l.DownloadSlides(ctx, lec.ID, []courses.SlideDownload{first}, func(targets []courses.SlideDownloadTarget) error {
 					return os.WriteFile(targets[0].Destination, []byte(oldFrame), 0600)
 				}); err != nil {
 					t.Fatal(err)
@@ -67,18 +69,18 @@ func TestSlideDownloadSettlesFilesAndIndexesTogether(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			indexPath := dir + "/" + slideIndexName
+			indexPath := dir + "/" + courses.SlideIndexName
 			oldIndex, err := os.ReadFile(l.Abs(indexPath))
 			if err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
-			if err := l.DownloadSlides(ctx, lec.ID, []SlideDownload{fallback}, func([]SlideDownloadTarget) error { return nil }); err == nil {
+			if err := l.DownloadSlides(ctx, lec.ID, []courses.SlideDownload{fallback}, func([]courses.SlideDownloadTarget) error { return nil }); err == nil {
 				t.Fatal("download with no usable images was reported as successful")
 			}
 			check(manifest, oldManifest)
 			check(indexPath, oldIndex)
 			download := func() error {
-				return l.DownloadSlides(ctx, lec.ID, []SlideDownload{first, second, fallback}, func(targets []SlideDownloadTarget) error {
+				return l.DownloadSlides(ctx, lec.ID, []courses.SlideDownload{first, second, fallback}, func(targets []courses.SlideDownloadTarget) error {
 					if installed {
 						if targets[0].CachedBytes != int64(len(oldFrame)) {
 							t.Fatal("installed frame was not offered for reuse")
@@ -158,18 +160,18 @@ func TestSlideDownloadLeaseIsScopedToTheLecture(t *testing.T) {
 	if err := l.Store.UpsertLectures(ctx, []store.Lecture{{ID: "two", CourseID: "os", Title: "下一节"}}); err != nil {
 		t.Fatal(err)
 	}
-	inputs := []SlideDownload{{Name: "sample.jpg", TSec: 3}}
-	write := func(targets []SlideDownloadTarget) error {
+	inputs := []courses.SlideDownload{{Name: "sample.jpg", TSec: 3}}
+	write := func(targets []courses.SlideDownloadTarget) error {
 		return os.WriteFile(targets[0].Destination, []byte("frame"), 0600)
 	}
-	err := l.DownloadSlides(ctx, "one", inputs, func(blocked []SlideDownloadTarget) error {
+	err := l.DownloadSlides(ctx, "one", inputs, func(blocked []courses.SlideDownloadTarget) error {
 		if err := write(blocked); err != nil {
 			return err
 		}
-		if err := l.DownloadSlides(ctx, "one", inputs, write); !errors.Is(err, ErrStudyConflict) {
+		if err := l.DownloadSlides(ctx, "one", inputs, write); !errors.Is(err, canvas.ErrStudyConflict) {
 			t.Fatalf("competing download acquired the active lease: %v", err)
 		}
-		if _, err := l.RemoveAsset(ctx, "one", "slides"); !errors.Is(err, ErrStudyConflict) {
+		if _, err := l.RemoveAsset(ctx, "one", "slides"); !errors.Is(err, canvas.ErrStudyConflict) {
 			t.Fatalf("deletion acquired the active lease: %v", err)
 		}
 		reopened, err := Open(l.Root, l.Store)
@@ -201,8 +203,8 @@ func TestSlideDownloadRecoverySettlesAnAddedFrame(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			l, _ := reviewFixture(t)
 			ctx := t.Context()
-			old := []SlideDownload{{Name: "existing.jpg", TSec: 4}}
-			if err := l.DownloadSlides(ctx, "one", old, func(targets []SlideDownloadTarget) error {
+			old := []courses.SlideDownload{{Name: "existing.jpg", TSec: 4}}
+			if err := l.DownloadSlides(ctx, "one", old, func(targets []courses.SlideDownloadTarget) error {
 				return os.WriteFile(targets[0].Destination, []byte("old frame"), 0600)
 			}); err != nil {
 				t.Fatal(err)
@@ -212,41 +214,41 @@ func TestSlideDownloadRecoverySettlesAnAddedFrame(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			pending, err := l.beginSlideDownload(ctx, root, "one", []SlideDownload{{Name: "added.png"}})
+			pending, err := l.BeginSlideDownload(ctx, root, "one", []courses.SlideDownload{{Name: "added.png"}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer pending.lease.Close()
-			mirror := pending.mirror
-			stage := mirror.j.CoursewareStage
-			ready, installed := stage+"/output/added.png", pending.dir+"/added.png"
+			defer pending.Lease.Close()
+			mirror := pending.Mirror
+			stage := mirror.J.CoursewareStage
+			ready, installed := stage+"/output/added.png", pending.Dir+"/added.png"
 			if err := root.WriteFile(ready, []byte("new frame"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := mirror.move(root, ready, installed); err != nil {
+			if err := mirror.Move(root, ready, installed); err != nil {
 				t.Fatal(err)
 			}
-			index := pending.dir + "/" + slideIndexName
-			if err := mirror.replaceRooted(root, index, pending.oldIndex, []byte("{}")); err != nil {
+			index := pending.Dir + "/" + courses.SlideIndexName
+			if err := mirror.ReplaceRooted(root, index, pending.OldIndex, []byte("{}")); err != nil {
 				t.Fatal(err)
 			}
 			if alreadyRestored {
-				for i := len(mirror.j.Entries) - 1; i >= 0; i-- {
-					if err := l.restoreEntry(ctx, mirror.j.Entries[i], stage, false); err != nil {
+				for i := len(mirror.J.Entries) - 1; i >= 0; i-- {
+					if err := l.RestoreEntry(ctx, mirror.J.Entries[i], stage, false); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if err := l.discardCoursewareStage(stage); err != nil {
+				if err := l.DiscardCoursewareStage(stage); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := pending.lease.Close(); err != nil {
+			if err := pending.Lease.Close(); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := Open(l.Root, l.Store); err != nil {
 				t.Fatal(err)
 			}
-			if b, err := root.ReadFile(index); err != nil || !bytes.Equal(b, pending.oldIndex) {
+			if b, err := root.ReadFile(index); err != nil || !bytes.Equal(b, pending.OldIndex) {
 				t.Fatalf("recovering the slide index = %s, %v", b, err)
 			}
 			for _, removed := range []string{stage, installed} {
@@ -254,7 +256,7 @@ func TestSlideDownloadRecoverySettlesAnAddedFrame(t *testing.T) {
 					t.Fatalf("recovery retained %s: %v", removed, err)
 				}
 			}
-			if b, err := root.ReadFile(pending.dir + "/existing.jpg"); err != nil || string(b) != "old frame" || journals(t, l) != 0 {
+			if b, err := root.ReadFile(pending.Dir + "/existing.jpg"); err != nil || string(b) != "old frame" || journals(t, l) != 0 {
 				t.Fatalf("existing frame lost or recovery did not settle: %q, %v", b, err)
 			}
 		})

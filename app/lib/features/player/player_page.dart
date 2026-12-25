@@ -20,6 +20,7 @@ import 'player_view.dart';
 import 'recording_page_builder.dart';
 import 'playback_focus.dart';
 import 'side_panel.dart';
+import '../library/markdown_material.dart' show MarkdownNoteFormState;
 import '../library/notebooks.dart' show createBlankCanvas;
 import '../study_canvas/study_canvas.dart';
 import '../study_canvas/study_canvas_surface.dart';
@@ -31,32 +32,42 @@ final _playerRoutes = Expando<ModalRoute<dynamic>>('playerRoute');
 /// Closes the pages that cover [p]'s player (a note or practice opened from it).
 void revealPlayer(PlayerHandle p) {
   final r = _playerRoutes[p];
-  if (r != null && r.isActive && !r.isCurrent)
-    r.navigator?.popUntil((x) => x == r);
+  if (r != null && r.isActive && !r.isCurrent) {
+    // popUntil bypasses PopScope. A reference can seek behind an editor,
+    // but must never dismiss a route protecting unsaved work.
+    r.navigator?.popUntil(
+      (x) => x == r || x.popDisposition == RoutePopDisposition.doNotPop,
+    );
+  }
 }
 
-/// Seeks the open player when it shows [lectureId] (any lecture when empty)
-/// and brings it on top; otherwise opens that lecture at [seconds].
-void seekOrOpen(BuildContext context, String lectureId, int seconds) {
+/// Time references in existing links are expressed in seconds.
+void seekOrOpen(BuildContext context, String lectureId, int seconds) =>
+    seekOrOpenMs(context, lectureId, seconds * 1000);
+
+/// Seeks a matching player (any lecture when empty) or opens the cited lecture.
+/// An explicit zero starts at the beginning even when a saved position exists.
+void seekOrOpenMs(BuildContext context, String lectureId, int milliseconds) {
+  final startMs = milliseconds < 0 ? 0 : milliseconds;
   final p = context.read<PlayerHub>().value;
   if (p != null && (lectureId.isEmpty || p.lectureId == lectureId)) {
     revealPlayer(p);
     if (p is LecturePlayer) {
-      unawaited(p.openCitedTime(seconds * 1000));
+      unawaited(p.openCitedTime(startMs));
     } else {
-      p.seekTo(seconds * 1000);
+      p.seekTo(startMs);
     }
     return;
   }
   if (lectureId.isEmpty) {
-    showSnack(context, l10n.playerNoLectureAtTime);
+    showToast(context, l10n.playerNoLectureAtTime, kind: ToastKind.warning);
     return;
   }
   Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute(
       builder: (_) => PlayerPage(
         lectureId: lectureId,
-        startMs: seconds * 1000,
+        startMs: startMs,
         openCitedSource: true,
       ),
     ),
@@ -73,7 +84,10 @@ class PlayerPage extends StatefulWidget {
     this.openTranscript = false,
     this.openCitedSource = false,
     this.playbackTicket,
+    this.onClosed,
   });
+  /// Called after the final playback position has finished saving.
+  final VoidCallback? onClosed;
   final String lectureId;
   final int? startMs, playbackTicket;
   final String? canvasCardId;
@@ -93,6 +107,9 @@ class _PlayerPageState extends State<PlayerPage> {
   late bool _seedMaterials = widget.startInCanvas;
   String? _initialCanvasCard;
   final _canvas = GlobalKey<StudyCanvasState>();
+  // Keep the active tab and its draft when the panel moves below the video.
+  final _panelKey = GlobalKey();
+  final _noteEditor = GlobalKey<MarkdownNoteFormState>();
   bool _panel = true;
   StreamSubscription? _sub;
   late final PlayerHub _hub;
@@ -191,14 +208,18 @@ class _PlayerPageState extends State<PlayerPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _playerRoutes[ctl] = ModalRoute.of(context);
+    // Keep the panel visible after expanding back to desktop so an editor
+    // opened in the compact layout stays reachable.
+    if (MediaQuery.sizeOf(context).width < 900) _panel = true;
   }
 
   void _onCtl() {
     if (_resumeShown ||
         ctl.loading ||
         ctl.resumedFrom <= 0 ||
-        widget.startMs != null)
+        widget.startMs != null) {
       return;
+    }
     _resumeShown = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -209,21 +230,30 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   void dispose() {
     _sub?.cancel();
+    FocusManager.instance.removeListener(_checkArrowFocus);
     _holdTimer?.cancel();
     _focus.dispose();
     if (_reportRecordingPosition case final listener?) ctl.position.removeListener(listener);
     ctl.removeListener(_onCtl);
-    if (_hub.value == ctl) {
-      final previous = _previousPlayer;
-      _hub.value = previous != null && _playerRoutes[previous]?.isActive == true
-          ? previous : null;
+    // Route disposal locks the widget tree. Restore a previous live player
+    // only after unlock, and never displace a newer one.
+    final previous = _previousPlayer;
+    if (previous != null && _hub.value == ctl) {
+      scheduleMicrotask(() {
+        if (_hub.value == ctl && _playerRoutes[previous]?.isActive == true) {
+          _hub.value = previous;
+        }
+      });
     }
+    _hub.detach(ctl);
     if (_fullscreen) _setFullscreen(false);
-    ctl.close();
+    final onClosed = widget.onClosed;
+    unawaited(ctl.close().whenComplete(() => onClosed?.call()));
     super.dispose();
   }
 
   Future<void> _setFullscreen(bool v) async {
+    if (v && (!await _canHidePanel() || !mounted)) return;
     if (_desktop) {
       await DesktopWindow.fullscreen(v);
     } else {
@@ -249,34 +279,54 @@ class _PlayerPageState extends State<PlayerPage> {
             ctx.findAncestorStateOfType<EditableTextState>() != null);
   }
 
+  void _checkArrowFocus() {
+    if (!_focus.hasFocus || _typing() || _canvas.currentState?.readingDocument == true) {
+      _releaseRightArrow();
+    }
+  }
+
+  void _releaseRightArrow() {
+    FocusManager.instance.removeListener(_checkArrowFocus);
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    if (_held) ctl.endBoost();
+    _held = false;
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    if (_typing()) return KeyEventResult.ignored;
-    if (_canvasMode && (_canvas.currentState?.handleKey(e) ?? false))
+    // A card nudge consumes key down. Only a press started by this player
+    // may seek on release, even if the selection has changed in between.
+    if (e.logicalKey == LogicalKeyboardKey.arrowRight && e is KeyUpEvent) {
+      if (_holdTimer == null) return KeyEventResult.ignored;
+      final seek = !_held && !_typing() && _canvas.currentState?.readingDocument != true;
+      _releaseRightArrow();
+      if (seek) _view.currentState?.seekBy(context.read<UiPrefs>().seekStepSec);
       return KeyEventResult.handled;
+    }
+    if (_typing()) return KeyEventResult.ignored;
+    if (_canvasMode && (_canvas.currentState?.handleKey(e) ?? false)) {
+      return KeyEventResult.handled;
+    }
     if (_canvas.currentState?.readingDocument == true) return KeyEventResult.ignored;
     final prefs = context.read<UiPrefs>();
     final k = e.logicalKey;
     final v = _view.currentState;
     if (k == LogicalKeyboardKey.arrowRight) {
       if (e is KeyDownEvent) {
-        _held = false;
+        _releaseRightArrow();
+        FocusManager.instance.addListener(_checkArrowFocus);
         _holdTimer = Timer(const Duration(milliseconds: 350), () {
+          _checkArrowFocus();
+          if (_holdTimer == null) return;
           _held = true;
           ctl.startBoost();
         });
-      } else if (e is KeyUpEvent) {
-        _holdTimer?.cancel();
-        if (_held) {
-          ctl.endBoost();
-        } else {
-          v?.seekBy(prefs.seekStepSec);
-        }
-        _held = false;
       }
       return KeyEventResult.handled;
     }
-    if (e is! KeyDownEvent && e is! KeyRepeatEvent)
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
+    }
     if (k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.keyK) {
       if (e is KeyDownEvent) ctl.togglePlayback();
     } else if (k == LogicalKeyboardKey.arrowLeft ||
@@ -306,14 +356,16 @@ class _PlayerPageState extends State<PlayerPage> {
       prefs.update((p) => p.showSubtitles = !p.showSubtitles);
     } else if (k == LogicalKeyboardKey.keyB && e is KeyDownEvent) {
       ctl.addBookmark().then((b) {
-        if (b != null)
+        if (b != null) {
           v?.toast(
             l10n.playerBookmarkAdded(fmtClock(b.tMs)),
             Icons.bookmark_added_rounded,
           );
+        }
       });
-    } else if (k == LogicalKeyboardKey.keyP && e is KeyDownEvent) {
-      setState(() => _panel = !_panel);
+    } else if (k == LogicalKeyboardKey.keyP && e is KeyDownEvent &&
+        !_canvasMode && !_fullscreen && MediaQuery.sizeOf(context).width >= 900) {
+      unawaited(_togglePanel());
     } else {
       return KeyEventResult.ignored;
     }
@@ -323,6 +375,10 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _leave() async {
     if (_fullscreen) {
       await _setFullscreen(false);
+      return;
+    }
+    if (!_canvasMode) {
+      await Navigator.of(context).maybePop();
       return;
     }
     if (!await _flushCanvas() || !mounted) return;
@@ -361,10 +417,21 @@ class _PlayerPageState extends State<PlayerPage> {
     setState(() => _canvasMode = false);
   }
 
-  void _toCanvas() => setState(() {
-    _seedMaterials = true;
-    _canvasMode = true;
-  });
+  Future<bool> _canHidePanel() async =>
+      await _noteEditor.currentState?.confirmLeave() ?? true;
+
+  Future<void> _togglePanel() async {
+    if (!await _canHidePanel() || !mounted) return;
+    setState(() => _panel = !_panel);
+  }
+
+  Future<void> _toCanvas() async {
+    if (!await _canHidePanel() || !mounted) return;
+    setState(() {
+      _seedMaterials = true;
+      _canvasMode = true;
+    });
+  }
 
   void _ask(String text) {
     final a = context.read<AssistantController>();
@@ -456,13 +523,13 @@ class _PlayerPageState extends State<PlayerPage> {
               unawaited(_leave());
             },
             panelOpen: wide ? _panel : null,
-            onTogglePanel: wide && !_fullscreen
-                ? () => setState(() => _panel = !_panel)
-                : null,
+            onTogglePanel: wide && !_fullscreen ? _togglePanel : null,
             onCanvas: _canvasMode || _fullscreen ? null : _toCanvas,
           );
           final view = playerView();
           final panel = PlayerSidePanel(
+            key: _canvasMode ? null : _panelKey,
+            noteEditorKey: _canvasMode ? null : _noteEditor,
             ctl: ctl,
             onAsk: _ask,
             assistant: buildAssistantView(context, AssistantPlacement.embedded),
@@ -506,7 +573,8 @@ class _PlayerPageState extends State<PlayerPage> {
         return PopScope(
           canPop: !_canvasMode || _allowPop,
           onPopInvokedWithResult: (didPop, result) {
-            if (didPop) return;
+            // In classic mode the note editor handles a blocked route pop.
+            if (didPop || !_canvasMode) return;
             // System back returns from a followed citation before leaving.
             if (_canvas.currentState?.returnFromSource() ?? false) return;
             _leave();

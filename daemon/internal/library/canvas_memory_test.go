@@ -7,8 +7,9 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestCanvasMemoryFollowsTheCardsAndTravelsInPackages(t *testing.T) {
@@ -18,32 +19,32 @@ func TestCanvasMemoryFollowsTheCardsAndTravelsInPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := strings.TrimPrefix(nb.ID, "nb:")
+	raw := nb.ID
 	d, err := l.NotebookCanvas(ctx, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"a", "b", "c"} {
-		d.Objects = append(d.Objects, StudyObject{ID: id, Type: "text", Layer: d.Layers[0].ID, Title: "卡片 " + id, Text: id, W: 200, H: 100})
+		d.Objects = append(d.Objects, canvas.StudyObject{ID: id, Type: "text", Layer: d.Layers[0].ID, Title: "卡片 " + id, Text: id, W: 200, H: 100})
 	}
-	d.Connections = []StudyConnection{{ID: "ab", From: "a", To: "b"}}
+	d.Connections = []canvas.StudyConnection{{ID: "ab", From: "a", To: "b"}}
 	if d, err = l.NotebookCanvas(ctx, raw, &d); err != nil {
 		t.Fatal(err)
 	}
 	summary, mastery, questions := "页表把虚拟页映射到物理页", "learning", []string{"多级页表为什么省空间？"}
-	m, err := l.PatchCardMemory(ctx, nb.ID, "a", CardMemoryPatch{Summary: &summary, Mastery: &mastery, OpenQuestions: &questions})
+	m, err := l.PatchCardMemory(ctx, nb.ID, "a", canvas.CardMemoryPatch{Summary: &summary, Mastery: &mastery, OpenQuestions: &questions})
 	if err != nil || m.Revision != 1 || m.Cards["a"].Summary != summary || m.Cards["a"].UpdatedAt == 0 {
 		t.Fatal(m, err)
 	}
-	if _, err = l.PatchCardMemory(ctx, nb.ID, "missing", CardMemoryPatch{Summary: &summary}); !errors.Is(err, os.ErrNotExist) {
+	if _, err = l.PatchCardMemory(ctx, nb.ID, "missing", canvas.CardMemoryPatch{Summary: &summary}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	bad := "expert"
-	if _, err = l.PatchCardMemory(ctx, nb.ID, "b", CardMemoryPatch{Mastery: &bad}); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.PatchCardMemory(ctx, nb.ID, "b", canvas.CardMemoryPatch{Mastery: &bad}); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal(err)
 	}
 	m, err = l.CanvasMemory(ctx, nb.ID)
-	if err != nil || len(m.Cards) != 1 || !reflect.DeepEqual(m.Clusters, []MemoryCluster{{Title: "卡片 a", CardIDs: []string{"a", "b"}}}) {
+	if err != nil || len(m.Cards) != 1 || !reflect.DeepEqual(m.Clusters, []canvas.MemoryCluster{{Title: "卡片 a", CardIDs: []string{"a", "b"}}}) {
 		t.Fatal(m, err)
 	}
 
@@ -60,7 +61,7 @@ func TestCanvasMemoryFollowsTheCardsAndTravelsInPackages(t *testing.T) {
 		t.Fatal(imported, err)
 	}
 
-	d.Objects = slices.DeleteFunc(d.Objects, func(o StudyObject) bool { return o.ID == "a" })
+	d.Objects = slices.DeleteFunc(d.Objects, func(o canvas.StudyObject) bool { return o.ID == "a" })
 	d.Connections = nil
 	if d, err = l.NotebookCanvas(ctx, raw, &d); err != nil {
 		t.Fatal(err)
@@ -68,11 +69,11 @@ func TestCanvasMemoryFollowsTheCardsAndTravelsInPackages(t *testing.T) {
 	if m, err = l.CanvasMemory(ctx, nb.ID); err != nil || len(m.Cards) != 0 || m.Clusters != nil {
 		t.Fatal(m, err)
 	}
-	if _, err = l.PatchCardMemory(ctx, nb.ID, "b", CardMemoryPatch{Summary: &summary}); err != nil {
+	if _, err = l.PatchCardMemory(ctx, nb.ID, "b", canvas.CardMemoryPatch{Summary: &summary}); err != nil {
 		t.Fatal(err)
 	}
 	empty := ""
-	if m, err = l.PatchCardMemory(ctx, nb.ID, "b", CardMemoryPatch{Summary: &empty}); err != nil || len(m.Cards) != 0 {
+	if m, err = l.PatchCardMemory(ctx, nb.ID, "b", canvas.CardMemoryPatch{Summary: &empty}); err != nil || len(m.Cards) != 0 {
 		t.Fatal(m, err)
 	}
 }

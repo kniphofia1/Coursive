@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/core/android_bridge.dart';
+import 'package:coursive/core/android_bridge.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -48,8 +48,9 @@ void main() {
   test('provider error releases the selected stream', () async {
     var closed = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'nextMaterialChunk')
+      if (call.method == 'nextMaterialChunk') {
         throw PlatformException(code: 'read');
+      }
       if (call.method == 'releaseCanvasMaterials') closed = true;
       return null;
     });

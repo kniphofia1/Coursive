@@ -207,7 +207,7 @@ func TestThreePlatformDamagedAvatarIsolated(t *testing.T) {
 			} else {
 				a.write(t, asset, "wrong bytes", 0)
 			}
-			const note = "library/notes/during-repair.md"
+			const note = "library/" + testContent + "notes/during-repair.md"
 			a.write(t, note, "new note", 0)
 			res, err := a.Sync(t.Context())
 			if err == nil || !res.Partial || a.cfg.Base[asset] != old {
@@ -255,10 +255,10 @@ func TestThreePlatformDamagedAvatarIsolated(t *testing.T) {
 	}
 }
 
-func TestThreePlatformUpgradeV3(t *testing.T) {
+func TestThreePlatformRefusesImplicitV3Upgrade(t *testing.T) {
 	peers, dir := platformExchange(t, "folder")
 	a, b := peers[0], peers[1]
-	const note = "library/notes/pre-upgrade.md"
+	const note = "library/" + testContent + "notes/pre-upgrade.md"
 	a.write(t, note, "before", 0)
 	a.sync(t)
 	markerPath := filepath.Join(dir, "library.json")
@@ -288,13 +288,11 @@ func TestThreePlatformUpgradeV3(t *testing.T) {
 	}
 	id := load(markerPath)["id"]
 	writePeerPhoto(t, b, "New", 42, 0)
-	b.sync(t)
-	marker := load(markerPath)
-	if marker["version"] != float64(4) || marker["id"] != id || b.read(note) != "before" {
-		t.Fatal(marker)
+	if _, e := b.Sync(t.Context()); e == nil {
+		t.Fatal("version 3 accepted as a native marker")
 	}
-	own := load(filepath.Join(dir, "devices", b.cfg.DeviceID+".json"))
-	if own["version"] != float64(4) || own["library"] != id {
-		t.Fatal(own)
+	marker := load(markerPath)
+	if marker["version"] != float64(3) || marker["id"] != id || b.read(note) != "<missing>" {
+		t.Fatal(marker)
 	}
 }

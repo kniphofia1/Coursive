@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:coursive/widgets/toast.dart';
 import 'package:coursive/core/api.dart';
 import 'package:coursive/core/app_state.dart';
 import 'package:coursive/core/daemon_service.dart';
@@ -14,6 +15,7 @@ import 'package:coursive/features/study_canvas/study_document.dart';
 
 import 'support/study_canvas.dart' as fixture;
 import 'support/desk_capture.dart';
+import 'support/toasts.dart';
 
 class _Actions extends Api {
   _Actions() : super('http://127.0.0.1:9', 'fixture');
@@ -59,6 +61,33 @@ class _App extends AppState {
   final stream = StreamController<Map<String, dynamic>>.broadcast();
   @override
   Stream<Map<String, dynamic>> get events => stream.stream;
+}
+
+Future<_App> _showReceipts(WidgetTester t, {int count = 5}) async {
+  final app = _App();
+  await t.pumpWidget(
+    const MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      locale: Locale('zh'),
+      home: Scaffold(),
+    ),
+  );
+  final inbox = ExternalActionInbox(app, t.element(find.byType(Scaffold)));
+  addTearDown(() async {
+    inbox.dispose();
+    await app.stream.close();
+  });
+
+  // The daemon can deliver several receipts before Flutter builds one frame.
+  for (var i = 1; i <= count; i++) {
+    app.stream.add({
+      'type': 'desk_receipt',
+      'data': {'receipt_id': 'receipt-$i'},
+    });
+  }
+  await t.pumpAndSettle();
+  return app;
 }
 
 void main() {
@@ -128,6 +157,55 @@ void main() {
     await app.stream.close();
   });
 
+  final undoCard = find.byKey(const ValueKey('external-action-undo-card'));
+
+  testWidgets('one close dismisses a burst of task receipts without undo', (
+    t,
+  ) async {
+    final app = await _showReceipts(t);
+    expect(undoCard, findsOneWidget);
+    await t.tap(find.text('关闭'));
+    await t.pumpAndSettle();
+    expect(undoCard, findsNothing);
+    expect(app.api.decisions, isEmpty);
+  });
+
+  testWidgets('expiry leaves no older receipt under the latest one', (t) async {
+    final app = await _showReceipts(t);
+    await t.pump(const Duration(seconds: 7));
+    await t.pumpAndSettle();
+    expect(undoCard, findsNothing);
+    expect(app.api.decisions, isEmpty);
+  });
+
+  testWidgets('only the latest receipt can be undone after a burst', (t) async {
+    final app = await _showReceipts(t);
+    await t.tap(find.text('撤销'));
+    await t.pumpAndSettle();
+    expect(app.api.decisions, ['/api/desk-actions/receipt-5/undo']);
+    expect(undoCard, findsNothing);
+  });
+
+  testWidgets('a late tap cannot undo or dismiss a replacement receipt', (
+    t,
+  ) async {
+    final app = await _showReceipts(t, count: 1);
+    final tap = await t.startGesture(t.getCenter(find.text('撤销')));
+    app.stream.add({
+      'type': 'desk_receipt',
+      'data': {'receipt_id': 'replacement'},
+    });
+    await t.idle();
+    await tap.up();
+    await t.pumpAndSettle();
+    expect(app.api.decisions, isEmpty);
+    expect(undoCard, findsOneWidget);
+    await t.tap(find.text('撤销'));
+    await t.pumpAndSettle();
+    expect(app.api.decisions, ['/api/desk-actions/replacement/undo']);
+    expect(undoCard, findsNothing);
+  });
+
   testWidgets(
     'one request follows a pushed canvas and accepts or dismisses there',
     (t) async {
@@ -159,7 +237,7 @@ void main() {
       );
       final inbox = ExternalActionInbox(app, shell);
       final api = fixture.FixtureApi(StudyDocument().json());
-      api.responses['${api.notebookCanvasPath('fixture')}/document'] = api.doc;
+      api.responses['${api.canvasPath('fixture')}/document'] = api.doc;
       for (final action in ['dismiss', 'accept']) {
         app.api.pending.add({
           'remember_canvas': action == 'accept',
@@ -331,7 +409,7 @@ void main() {
     await inbox.refresh();
     expect(opened, hasLength(1));
     expect(find.byType(MaterialBanner), findsNothing);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(toastText, findsNothing);
     expect(app.api.decisions, ['/api/desk-actions/request-1/accept']);
     expect(app.api.bodies.single, {'trust_canvas': true});
     inbox.dispose();
@@ -407,8 +485,9 @@ void main() {
           );
         }
         expect(app.api.decisions.length, approve ? 1 : 0);
-        if (!approve)
+        if (!approve) {
           await captureDeskWidget(t, boundary, 'COURSIVE_CLOUD_CAPTURE');
+        }
         final button = find.descendant(
           of: dialog,
           matching: find.widgetWithText(
@@ -459,7 +538,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('external-action-undo-card')), findsOneWidget);
     expect(find.text('已添加日程'), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(toastText, findsNothing);
     expect(find.byType(MaterialBanner), findsNothing);
     await t.tap(find.text('撤销'));
     await t.pumpAndSettle();
@@ -499,20 +578,19 @@ void main() {
       app.api.failOnce = true;
       await inbox.refresh();
       await t.pumpAndSettle();
-      ScaffoldMessenger.of(host)
-          .showSnackBar(const SnackBar(content: Text('旧反馈')));
+      Toast.show(host, '旧反馈');
       await t.pumpAndSettle();
       await t.tap(find.text('确认执行'));
       await t.pumpAndSettle();
       expect(find.text('旧反馈'), findsNothing);
       expect(find.textContaining('下载队列不可用'), findsOneWidget);
-      expect(find.byType(SnackBarAction), findsNothing);
+      expect(toastAction, findsNothing);
       await t.tap(find.text('确认执行'));
       await t.pumpAndSettle();
       expect(find.byType(MaterialBanner), findsNothing);
-      await t.pump(const Duration(seconds: 3));
+      await t.pump(const Duration(seconds: 7));
       await t.pumpAndSettle();
-      expect(find.byType(SnackBar), findsNothing);
+      expect(toastText, findsNothing);
       inbox.dispose();
       await app.stream.close();
     },

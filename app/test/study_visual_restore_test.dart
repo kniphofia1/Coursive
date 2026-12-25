@@ -18,7 +18,7 @@ Map<String, dynamic> source() => {
   'text': '',
   'image_path': 'source/page-4.png',
   'anchor': {
-    'object_id': 'page',
+    'objectId': 'page',
     'page': 4,
     'region': [0.5, 0.0, 0.5, 1.0],
     'fingerprint': 'empty-text',
@@ -120,8 +120,9 @@ class RestoredApi extends fixture.FixtureApi {
       (item['anchor'] as Map).remove('region');
       if (selected is Map &&
           selected['object_id'] == 'page' &&
-          selected['region'] != null)
+          selected['region'] != null) {
         item['anchor']['region'] = selected['region'];
+      }
     }
     return {
       'sources': (query['objects'] as List).contains('page') ? [item] : [],

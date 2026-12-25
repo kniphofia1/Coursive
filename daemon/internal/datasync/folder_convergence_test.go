@@ -21,8 +21,8 @@ func TestFolderThreeDeviceOfflineEditsAndDeletion(t *testing.T) {
 				devices[i], _ = folderFixture(t)
 				configureTest(t, devices[i], remote)
 			}
-			rel := "courses/pilot/note.md"
-			writeFolderTest(t, devices[0].Roots.Library, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+			rel := testContent + "courses/pilot/note.md"
+			writeFolderTest(t, devices[0].Roots.Library, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 			writeFolderTest(t, devices[0].Roots.Library, rel, "base")
 			for round := 0; round < 2; round++ {
 				for _, d := range devices {

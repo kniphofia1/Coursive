@@ -1,147 +1,153 @@
-part of 'study_canvas.dart';
+import '../../widgets/ui_fabric/fabric_fallback.dart';
+import 'canvas_ports.dart';
+import '../../core/android_bridge.dart';
+import '../../core/api.dart';
+import '../../core/mobile_platform.dart';
+import '../../l10n/l10n.dart';
+import '../../widgets/states.dart';
+import '../export/bundle_exporter.dart';
+import '../export/canvas_scene_renderer.dart';
+import '../export/export_destination.dart';
+import '../export/export_menu.dart';
+import '../export/export_snapshot.dart';
+import '../export/markdown_exporter.dart';
 
-extension _StudySelectionExport on StudyCanvasState {
-  CanvasRef _exportReference(String id, {bool ink = false}) => CanvasRef(
-    widget.notebookId ?? widget.apiWorkspace,
-    id,
-    notebook: widget.standalone,
-    ink: ink,
-  );
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
-  bool _showExportTarget(String id) {
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:path/path.dart' as file_path;
+
+
+mixin StudySelectionExport on ImportExportBase {
+  @override
+  bool showExportTarget(String id) {
     final d = document;
-    if (d == null || _viewport.isEmpty) return false;
+    if (d == null || canvasScope.viewport.size.isEmpty) return false;
     if (id.startsWith('ink/')) {
-      final stroke = d.strokes
-          .where((s) => s.id == id.substring(4) && d.visible(s.layer))
-          .firstOrNull;
+      final stroke = d.strokes.where((s) => s.id == id.substring(4) && d.visible(s.layer)).firstOrNull;
       if (stroke == null || stroke.points.isEmpty) return false;
       final bounds = stroke.bounds.inflate(32);
       final zoom = math
-          .min(_viewport.width / bounds.width, _viewport.height / bounds.height)
+          .min(
+            canvasScope.viewport.size.width / bounds.width,
+            canvasScope.viewport.size.height / bounds.height,
+          )
           .clamp(.05, 1.5)
           .toDouble();
-      _flyTo(_viewport.center(Offset.zero) - bounds.center * zoom, zoom);
+      canvasScope.viewport.flyTo(canvasScope.viewport.size.center(Offset.zero) - bounds.center * zoom, zoom);
       return true;
     }
-    final card = d.cards
-        .where((c) => c.id == id && c.onCanvas && d.visible(c.layer))
-        .firstOrNull;
+    final card = d.cards.where((c) => c.id == id && c.onCanvas && d.visible(c.layer)).firstOrNull;
     if (card == null) return false;
-    _showAssistantCard(card);
+    canvasScope.drawer.showAssistantCard(card);
     return true;
   }
 
-  Future<void> _exportSelectionMarkdown() async {
+  @override
+  Future<void> chooseExport() async {
+    final choice = await showDialog<ExportChoice>(
+      context: context,
+      builder: (_) => ExportMenu(
+        hasSelection: canvasScope.edits.selection.isNotEmpty || canvasScope.edits.detail.strokeIds.isNotEmpty,
+      ),
+    );
+    if (mounted && choice != null) await _writeExport(choice);
+  }
+
+  @override
+  Future<void> exportSelectionMarkdown() =>
+      _writeExport((format: CanvasFormat.markdown, selected: true, mode: 'share', dpi: 192));
+
+  Future<void> _writeExport(ExportChoice choice) async {
     final d = document;
     if (d == null) return;
-    final cards = d.cards
-        .where((c) => _selection.contains(c.id) && d.visible(c.layer))
-        .toList();
-    final ink = d.strokes
-        .where(
-          (s) =>
-              _detail.strokeIds.contains(s.id) &&
-              s.points.isNotEmpty &&
-              d.strokeVisible(s),
-        )
-        .toList();
-    if (cards.isEmpty && ink.isEmpty) return;
-    final title = l10n.studySelectionNote;
-    final markdown = StringBuffer('# $title\n');
-    for (final card in cards) {
-      markdown.writeln(
-        '\n## ${_cardHeader(card).replaceAll(RegExp(r'[\r\n]+'), ' ')}\n',
-      );
-      if (card.text.isNotEmpty) markdown.writeln(card.text);
-      if (card.type == 'conversation' && card.conversationId.isNotEmpty) {
-        final data = await widget.api.studyConversation(
-          widget.apiWorkspace,
-          card.conversationId,
-        ) as Map;
-        for (final turn
-            in (data['turns'] as List? ?? const []).whereType<Map>()) {
-          markdown.writeln(
-            '\n${turn['question'] ?? ''}\n\n${studyPlainAnswer('${turn['answer'] ?? ''}')}',
-          );
-        }
-      }
-      markdown.writeln(
-        '\n[${l10n.studySelectionOrigin}](${_exportReference(card.id).external})',
-      );
-    }
-    if (ink.isNotEmpty) {
-      final bounds = ink
-          .map((s) => s.bounds)
-          .reduce((a, b) => a.expandToInclude(b))
-          .inflate(4);
-      final scale = math.min(2.0, 1600 / bounds.longestSide);
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder)
-        ..scale(scale)
-        ..translate(-bounds.left, -bounds.top);
-      canvas.drawRect(bounds, Paint()..color = Colors.white);
-      for (final stroke in ink) {
-        stroke.paint(canvas);
-      }
-      final picture = recorder.endRecording();
-      try {
-        final image = await picture.toImage(
-          math.max(1, (bounds.width * scale).ceil()),
-          math.max(1, (bounds.height * scale).ceil()),
-        );
-        try {
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          if (data == null) throw StateError(l10n.studyInkSource);
-          markdown.writeln(
-            '\n![${l10n.studyInkSource}](data:image/png;base64,${base64Encode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes))})',
-          );
-        } finally {
-          image.dispose();
-        }
-      } finally {
-        picture.dispose();
-      }
-      markdown.writeln(
-        '\n[${l10n.studyInkSource}](${_exportReference(ink.first.id, ink: true).external})',
-      );
-    }
-    if (!mounted || document != d) return;
+    final cards = {...canvasScope.edits.selection};
+    final ink = {...canvasScope.edits.detail.strokeIds};
+    final api = widget.api;
+    final canvasId = widget.canvasId;
+    final title = choice.selected
+        ? l10n.studySelectionNote
+        : widget.title ?? widget.player?.lecture?.shortTitle ?? l10n.canvasUntitled;
+    const destination = ExportDestination();
     try {
-      await _saveCanvasText(
-        markdown.toString(),
-        name: '$title.md',
-        mime: 'text/markdown',
-        types: const [
-          XTypeGroup(label: 'Markdown', extensions: ['md']),
-        ],
-      );
+      String? saved;
+      if (choice.format == CanvasFormat.bundle) {
+        if (!await canvasScope.mount.flush() || document != d || !context.mounted) {
+          if (mounted) toast(l10n.exportPending, kind: ToastKind.error);
+          return;
+        }
+        final edit = d.edit;
+        saved = await destination.save(context, title, choice.format, (file) async {
+          if (!mounted || document != d || edit != d.edit) {
+            throw StateError(l10n.exportPending);
+          }
+          await BundleExporter(api).write(canvasId, file, mode: choice.mode, saved: d);
+        });
+      } else {
+        if (!await canvasScope.edits.saveText() || document != d || !mounted) return;
+        final snapshot = await ExportSnapshot.capture(
+          d,
+          canvasId: canvasId,
+          title: title,
+          selection: choice.selected ? cards : null,
+          ink: ink,
+          asset: api.studyImageBytes,
+          conversation: (id) async => await api.studyConversation(canvasId, id) as Map,
+        );
+        if (!context.mounted || document != d) return;
+        if (choice.format == CanvasFormat.markdown) {
+          saved = await destination.markdown(
+            context,
+            title,
+            (dir, stem) => const MarkdownExporter().write(snapshot, dir, stem),
+          );
+        } else {
+          final scene = CanvasSceneRenderer(snapshot);
+          saved = await destination.save(
+            context,
+            title,
+            choice.format,
+            (file) => choice.format == CanvasFormat.pdf ? scene.pdf(file) : scene.png(file, dpi: choice.dpi),
+          );
+        }
+      }
+      if (mounted && saved != null) {
+        toast(l10n.exportSaved, kind: ToastKind.success);
+      }
     } catch (e) {
-      if (mounted) _toast(l10n.studyExportError('$e'));
+      if (mounted) {
+        toast(l10n.studyExportError(errorText(e)), kind: ToastKind.error);
+      }
     }
   }
 
-  Future<bool> _saveCanvasText(
+  @override
+  Future<bool> saveCanvasText(
     String content, {
     required String name,
     required String mime,
     List<XTypeGroup> types = const [],
   }) async {
+    if (mime.startsWith('text/markdown') || name.toLowerCase().endsWith('.md')) {
+      content = portableFabricMarkdown(content);
+    }
     if (MobilePlatform.embedded || defaultTargetPlatform == TargetPlatform.android) {
       final temp = await Directory.systemTemp.createTemp('coursive-export-');
       try {
-        final file = await File(file_path.join(temp.path, file_path.basename(name)))
-            .writeAsString(content);
-        if (MobilePlatform.embedded) return await MobilePlatform.share(file.path);
+        final file = await File(file_path.join(temp.path, file_path.basename(name))).writeAsString(content);
+        if (MobilePlatform.embedded) {
+          return await MobilePlatform.share(file.path);
+        }
         return await AndroidBridge.saveAs(file.path, name: name, mime: mime);
       } finally {
         await temp.delete(recursive: true);
       }
     }
-    final destination = await getSaveLocation(
-      suggestedName: name,
-      acceptedTypeGroups: types,
-    );
+    final destination = await getSaveLocation(suggestedName: name, acceptedTypeGroups: types);
     if (destination == null || !mounted) return false;
     await File(destination.path).writeAsString(content);
     return true;

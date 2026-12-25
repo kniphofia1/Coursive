@@ -42,6 +42,23 @@ Map<String, dynamic> object(
   'interactionPolicy': {'mode': 'select'},
 };
 
+/// The last slot is occupied by a plugin object outside the current viewport.
+void fillWithPlugin(StudyDocument document) {
+  document.pluginObjects.add(StudyPluginObject.fromJson(
+    object('plugin-final', rect: const Rect.fromLTWH(6000, 5000, 300, 120)),
+  ));
+  final start = document.cards.length;
+  document.cards.addAll([
+    for (int i = start; i < 1999; i++)
+      StudyCard(
+        id: 'filler-$i',
+        type: 'text',
+        layer: 'main',
+        rect: Rect.fromLTWH(6000 + i * 200, 6000, 180, 100),
+      ),
+  ]);
+}
+
 StudyDocument withObjects(List<Map<String, dynamic>> objects) =>
     StudyDocument.fromJson({
       ...sheet().json(),

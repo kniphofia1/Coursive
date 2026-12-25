@@ -42,7 +42,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     try {
       await context.read<UserProfile>().setFile(f.path);
     } catch (e) {
-      if (mounted) showSnack(context, l10n.profileImageFailed(e));
+      if (mounted) showToast(context, l10n.profileImageFailed(e), kind: ToastKind.error);
     }
   }
 
@@ -189,7 +189,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
                     await p.restoreOfflineEdit();
                     if (mounted) _name.text = p.nickname;
                   } catch (e) {
-                    if (mounted) showSnack(context, e.toString());
+                    if (context.mounted) showToast(context, e.toString(), kind: ToastKind.error);
                   }
                 },
               ),

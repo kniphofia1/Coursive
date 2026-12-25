@@ -63,13 +63,16 @@ class PluginStore extends ChangeNotifier {
     if (_sub != null || !app.agentReady) return;
     _sub = app.events.listen((e) {
       if (e['type'] != 'plugin_event') return;
-      final d = (e['data'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final Object? d = e['data'];
+      if (d is! Map<String, Object?> || d['plugin'] is! String) return;
       switch (d['kind']) {
         case 'status':
           setStatus('${d['plugin']}', d['status']);
         case 'notify':
           final p = byId('${d['plugin']}');
-          _notices.add(p == null ? '${d['text']}' : l10n.pluginContextLine(p['title'], d['text']));
+          final text = d['text'];
+          if (text is! String) return;
+          _notices.add(p == null ? text : l10n.pluginContextLine('${p['title']}', text));
       }
     });
     load();
@@ -110,10 +113,11 @@ class PluginStore extends ChangeNotifier {
   Future<void> load() async {
     final generation = ++_generation;
     try {
-      final r = (await app.api.get('/api/plugins/resolved') as Map).cast<String, dynamic>();
+      final Object? r = await app.api.get('/api/plugins/resolved');
       if (generation != _generation) return;
-      services = [for (final v in jsonList(r['services'])) (v as Map).cast<String, dynamic>()];
-      installed = [for (final p in jsonList(r['plugins'])) (p as Map).cast<String, dynamic>()];
+      if (r is! Map<String, Object?>) throw FormatException(l10n.commonTryAgain);
+      services = jsonList(r['services']).whereType<Map<String, Object?>>().toList();
+      installed = jsonList(r['plugins']).whereType<Map<String, Object?>>().toList();
       allowThirdParty = r['allow_third_party'] == true;
       error = null;
     } catch (e) {
@@ -129,7 +133,8 @@ class PluginStore extends ChangeNotifier {
   /// Contributions of active plugins. [kind] is a key of `contributes`.
   List<PluginEntry> entries(String kind, {String? surface, String? scope}) => [
         for (final p in active)
-          for (final e in jsonList((p['contributes'] as Map?)?[kind]))
+          if (p['contributes'] case final Map<String, Object?> contributions)
+          for (final e in jsonList(contributions[kind]))
             if (e is Map && (surface == null || e['surface'] == surface) && (scope == null || e['scope'] == scope)) PluginEntry(p, kind, e),
       ];
 
@@ -147,7 +152,10 @@ class PluginStore extends ChangeNotifier {
   }
 
   /// Whether an active plugin renders `coursive-view` blocks of [kind] in Markdown.
-  bool rendersBlock(String kind) => active.any((p) => jsonList((p['contributes'] as Map?)?['blocks']).contains(kind));
+  bool rendersBlock(String kind) => active.any((p) {
+    final Object? contributions = p['contributes'];
+    return contributions is Map<String, Object?> && jsonList(contributions['blocks']).contains(kind);
+  });
 
   Future<Map<String, dynamic>> catalog() async => (await app.api.get('/agent/plugins/catalog') as Map).cast<String, dynamic>();
 

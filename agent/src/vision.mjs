@@ -68,6 +68,7 @@ async function describe(pipeline, vm, img, signal, prompt = PROMPT) {
 	if (res.stopReason === "error") throw new Error(res.errorMessage ?? "识图失败");
 	const text = res.content.filter((x) => x.type === "text").map((x) => x.text).join("").trim();
 	c[key] = { text, at: Date.now() };
+	// A cache miss can be retried without discarding this completed image result.
 	await saveCache().catch(() => {});
 	return text;
 }

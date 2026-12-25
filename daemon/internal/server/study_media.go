@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,15 +13,20 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 type studyMediaTask struct {
+	recovery                    bool
 	notebook                    bool
 	owner                       *Server
 	lecture, id, state, message string
 	result                      any
 	review                      *documentReview
 	permit                      chan struct{}
+	approveAll                  bool
+	approvedHost                string
 	document                    bool
 	cancel                      context.CancelFunc
 }
@@ -44,7 +48,7 @@ func (s *Server) studyMedia(w http.ResponseWriter, r *http.Request) (any, error)
 		studyMediaTasks.Lock()
 		defer studyMediaTasks.Unlock()
 		j := studyMediaTasks.jobs[r.PathValue("media")]
-		if j == nil || j.owner != s || j.lecture != r.PathValue("id") || j.notebook != library.InNotebook(r.Context(), r.PathValue("id")) {
+		if j == nil || j.owner != s || j.lecture != r.PathValue("id") || j.notebook != canvas.IsStandalone(r.Context(), r.PathValue("id")) {
 			return nil, apiError{404, "片段任务不存在，请重试"}
 		}
 		if r.Method == "DELETE" {
@@ -69,8 +73,8 @@ func (s *Server) studyMedia(w http.ResponseWriter, r *http.Request) (any, error)
 	id, cancel := job.id, job.cancel
 	s.studyMediaWorkers.Go(func() {
 		defer cancel()
-		result, e := s.Lib.PrepareStudyClip(ctx, job.lecture, q.ObjectID, q.From, q.To, q.Frame, q.Transcribe, func(ctx context.Context, f *os.File, temp string) (library.StudyMediaClip, error) {
-			var out library.StudyMediaClip
+		result, e := s.Lib.Boards.PrepareStudyClip(ctx, job.lecture, q.ObjectID, q.From, q.To, q.Frame, q.Transcribe, func(ctx context.Context, f *os.File, temp string) (canvas.StudyMediaClip, error) {
+			var out canvas.StudyMediaClip
 			from, to := float64(q.From)/1000, float64(q.To)/1000
 			var nativeSource string
 			if s.Lib.Media != nil {
@@ -149,7 +153,7 @@ func (s *Server) studyMedia(w http.ResponseWriter, r *http.Request) (any, error)
 }
 
 func (s *Server) studyMediaFile(w http.ResponseWriter, r *http.Request) {
-	f, e := s.Lib.StudyVideoSource(r.Context(), r.PathValue("id"), r.PathValue("object"))
+	f, e := s.Lib.Boards.StudyVideoSource(r.Context(), r.PathValue("id"), r.PathValue("object"))
 	if e != nil {
 		http.Error(w, "视频文件不可用", 404)
 		return
@@ -160,7 +164,7 @@ func (s *Server) studyMediaFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "视频文件不可用", 404)
 		return
 	}
-	http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+	serveContent(w, r, st.Name(), st.ModTime(), f)
 }
 
 func clipFFmpeg(ctx context.Context, f *os.File, from float64, args ...string) error {
@@ -216,12 +220,12 @@ func (s *Server) newMediaJobLocked(r *http.Request, timeout time.Duration, messa
 	if base == nil {
 		base = context.Background()
 	}
-	notebook := library.InNotebook(r.Context(), r.PathValue("id"))
+	notebook := canvas.IsStandalone(r.Context(), r.PathValue("id"))
 	if notebook {
-		base = library.WithNotebook(base, r.PathValue("id"))
+		base = canvas.StandaloneContext(base, r.PathValue("id"))
 	}
 	ctx, cancel := context.WithTimeout(base, timeout)
-	job := &studyMediaTask{notebook: notebook, owner: s, lecture: r.PathValue("id"), id: id, state: "running", message: message, result: library.StudyMediaClip{}, cancel: cancel}
+	job := &studyMediaTask{notebook: notebook, owner: s, lecture: r.PathValue("id"), id: id, state: "running", message: message, result: canvas.StudyMediaClip{}, cancel: cancel}
 	studyMediaTasks.jobs[id] = job
 	return job, ctx, nil
 }

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestManifestFilesMarksOnlyExtraRegularFiles(t *testing.T) {
@@ -28,7 +30,7 @@ func TestManifestFilesMarksOnlyExtraRegularFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		files, more, err := manifestFiles(t.Context(), root)
+		files, more, err := canvas.ManifestFiles(t.Context(), root)
 		if err != nil || len(files) != 1024 || more != wantMore {
 			t.Fatalf("count=%d more=%t err=%v", len(files), more, err)
 		}

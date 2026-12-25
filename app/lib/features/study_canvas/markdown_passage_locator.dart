@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
-import 'outline_document.dart';
+import 'text_fingerprint.dart';
 
 typedef PassageRange = ({int start, int end});
 
@@ -43,7 +43,7 @@ bool _valid(String text, PassageRange range) =>
 class PassageRevision {
   PassageRevision(this.text);
   final String text;
-  late final hash = outlineNoteHash(text);
+  late final hash = textFingerprint(text);
   late final _daemonHash = sha256.convert(utf8.encode(text)).toString();
 
   bool accepts(String fingerprint) {
@@ -270,8 +270,9 @@ class MarkdownPassageLocator {
         ) ||
         !_delimiters.hasMatch(
           revision.text.substring(_offsets[last]! + 1, raw.end),
-        ))
+        )) {
       return null;
+    }
     return (start: first, end: last + 1);
   }
 
@@ -299,8 +300,9 @@ class MarkdownPassageEdit {
 
   PassageRange? move(PassageRange range, String quote, String fingerprint) {
     if (range.end <= range.start ||
-        old.source(quote, range, fingerprint) == null)
+        old.source(quote, range, fingerprint) == null) {
       return null;
+    }
     if (range.end <= _prefix) return range;
     if (range.start < old.text.length - _suffix) return null;
     final delta = next.text.length - old.text.length;

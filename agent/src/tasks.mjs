@@ -5,7 +5,7 @@ import { commitTaskIndex } from "./daemon.mjs";
 import { createSerialQueue } from "./serial-queue.mjs";
 import { parseStoredJSON, readStoredBytes } from "./stored-json.mjs";
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, readFile } from "node:fs/promises";
+import { chmod, lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
@@ -133,7 +133,16 @@ export function due(task, now) {
 
 // Tasks and run history hold the user's prompts and assistant summaries.
 const PRIVATE = 0o600;
-const keepPrivate = (path) => chmod(path, PRIVATE).catch(() => {});
+async function keepPrivate(path) {
+	try {
+		// Never chmod an obstruction or follow a link during the legacy upgrade.
+		const info = await lstat(path);
+		if (info.isFile() && (info.mode & 0o777) !== PRIVATE) await chmod(path, PRIVATE);
+	} catch (error) {
+		// New stores have neither file yet.
+		if (error.code !== "ENOENT") throw error;
+	}
+}
 
 function retainRecentRuns(runs) {
 	const ids = new Set();
@@ -194,9 +203,9 @@ export class TaskScheduler {
 		// Files written before modes were set.
 		await keepPrivate(this.file);
 		await this.#history(async () => {
+			await keepPrivate(this.runsFile);
 			try {
 				this.runs = retainRecentRuns([...await this.#readHistory(), ...this.#pendingRuns]);
-				await keepPrivate(this.runsFile);
 			} catch {
 				// A temporarily unavailable file does not discard the last readable history.
 			}

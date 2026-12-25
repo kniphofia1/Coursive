@@ -29,6 +29,7 @@ void main() {
     final label = find.textContaining('本地登录 · 云端推理');
     final destination = find.textContaining('发送至 Google');
     await t.ensureVisible(destination);
+    await t.pumpAndSettle();
     expect(label, findsOneWidget);
     await t.tap(destination);
     await t.pumpAndSettle();

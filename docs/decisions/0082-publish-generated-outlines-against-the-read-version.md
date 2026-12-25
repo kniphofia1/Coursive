@@ -29,6 +29,6 @@ A client read cannot protect a later write. A guarded endpoint makes the compari
 
 ## Links
 
-- [Journaled timeline writes](../../daemon/internal/library/timeline.go)
+- [Journaled timeline writes](../../daemon/internal/courses/timeline.go)
 - [Confirmed timeline HTTP regression](../../daemon/internal/server/timeline_confirmation_test.go)
 - [Assistant card regression](../../agent/src/workspace-writes.test.mjs)

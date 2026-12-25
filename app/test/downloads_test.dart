@@ -109,7 +109,7 @@ void main() {
     expect(app.bulk.last.$2, ['1']);
     expect(find.text('已选 2 项'), findsNothing);
 
-    await tester.tap(find.text('选择任务'));
+    await tester.tap(find.byIcon(Icons.checklist_rounded));
     await tester.pump();
     await tester.tap(find.byTooltip('全选'));
     await tester.pump();

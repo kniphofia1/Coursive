@@ -400,13 +400,14 @@ class _UsagePageState extends State<UsagePage> {
     final format = _metric == _Metric.cost
         ? (double v) => fmtUsd(v)
         : (double v) => fmtCompact(v);
-    if (_table)
+    if (_table) {
       return _DailyTable(
         dates: dates,
         values: values,
         series: series,
         format: format,
       );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -437,11 +438,12 @@ class _UsagePageState extends State<UsagePage> {
       _Breakdown.session => 'by_session',
     };
     final rows = jsonList(s[key]).whereType<Map>().take(12).toList();
-    if (rows.isEmpty)
+    if (rows.isEmpty) {
       return Padding(
         padding: EdgeInsets.all(Space.lg),
         child: Text(l10n.commonNoRecords),
       );
+    }
     final byCost = rows.any((r) => _n(r, 'cost') > 0);
     final maxV = rows
         .map((r) => byCost ? _n(r, 'cost') : _allTokens(r))

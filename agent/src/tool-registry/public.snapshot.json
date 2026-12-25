@@ -1,0 +1,1160 @@
+{
+  "scoped": [
+    "canvas_map",
+    "source_slice",
+    "locate",
+    "propose"
+  ],
+  "app": [
+    {
+      "name": "canvas_map",
+      "description": "Read visible card titles, positions, summaries, layers and relationships. Each connection gives the source and destination card IDs and, when set, their local edges. An omitted direction means forward; both and none describe two-way and undirected relationships. The optional color and show_label fields control appearance. Use base for proposals and revision for reading. Paginate with offset.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canvas_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "source_slice",
+      "description": "Read a visible card at a revision. Text offsets are UTF-16, PDF page numbers start at 1, recording ranges are milliseconds. To inspect the one user-approved selection image, pass image=true.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "canvas_id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "locate",
+      "description": "Move the open canvas to a verified card or source range.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "card": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "card",
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "propose",
+      "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "stage_only": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "base": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "add",
+                    "move",
+                    "connect",
+                    "add_material_card",
+                    "add_lecture_card",
+                    "update",
+                    "remove",
+                    "disconnect",
+                    "add_quiz_card",
+                    "add_widget_card"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "markdown",
+                    "text",
+                    "html",
+                    "svg"
+                  ]
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 16
+                },
+                "path": {
+                  "type": "string"
+                },
+                "lecture_id": {
+                  "type": "string"
+                },
+                "quiz_id": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 240,
+                  "maximum": 1400
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 120,
+                  "maximum": 1800
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "layer": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "from_edge": {
+                  "type": "string",
+                  "enum": [
+                    "top",
+                    "right",
+                    "bottom",
+                    "left"
+                  ]
+                },
+                "to_edge": {
+                  "type": "string",
+                  "enum": [
+                    "top",
+                    "right",
+                    "bottom",
+                    "left"
+                  ]
+                }
+              },
+              "required": [
+                "op",
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 80
+          }
+        },
+        "required": [
+          "title",
+          "base",
+          "operations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_canvas",
+      "description": "Read the authorized canvas and base without opening it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_material_pages",
+      "description": "Inspect a local document's page count and a window of page dimensions and titles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_material_page",
+      "description": "Read one page and its text boxes. Request a PNG when visual details matter.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "include_image": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "page"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_canvas_region",
+      "description": "Render one visible-layer card or a rectangle clipped to the target canvas viewport, including handwriting.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_annotations",
+      "description": "List visible highlights and asides with their anchor state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_course",
+      "description": "Create a local course.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "term": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_lecture",
+      "description": "Create a lesson in the specified course.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "course_id",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "attach_lecture_materials",
+      "description": "Copy explicit local originals to the lesson's materials folder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "lecture_id": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "lecture_id",
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_quizzes",
+      "description": "List practice sets and scores in the authorized courses.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "lecture_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_quiz_results",
+      "description": "Read a set's scores, actual attempts and mistakes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "quiz_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "quiz_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_quiz",
+      "description": "Create a native practice set. Each question needs a source_token issued after reading original material.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "canvas_id": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "lecture_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "difficulty": {
+            "enum": [
+              "easy",
+              "medium",
+              "hard"
+            ]
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "stem": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      },
+                      "rationale": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "rationale"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "answer": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "hint": {
+                  "type": "string"
+                },
+                "topic": {
+                  "type": "string"
+                },
+                "source_token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "stem",
+                "options",
+                "answer",
+                "source_token"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "title",
+          "difficulty",
+          "questions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_learning_memory",
+      "description": "Read scoped study notes and preferences. Memory is never evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "note_learning_progress",
+      "description": "Update a real card's memory or append an observation to the authorized course or canvas.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "canvas_id": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "card_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "mastery": {
+            "enum": [
+              "learning",
+              "review",
+              "mastered",
+              ""
+            ]
+          },
+          "open_questions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "observation": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "undo_action",
+      "description": "Undo the task containing this receipt. Full trust accepts known receipts across paired sessions. Returns retained items and the number of unreadable receipts skipped.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receipt_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_canvases",
+      "description": "Discover canvas metadata.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_courses",
+      "description": "List synced courses.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_lectures",
+      "description": "List lessons and local recording/transcript readiness.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "course_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_schedule",
+      "description": "Read schedule entries for courses in the authorized canvas, within an optional inclusive date range.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "propose_schedule",
+      "description": "Add a reversible calendar item under the configured trust policy.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "due_date": {
+            "type": "string"
+          },
+          "due_time": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "homework",
+              "exam",
+              "activity",
+              "deadline"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "lecture_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "due_date"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "request_lecture_download",
+      "description": "Request local video, slides or courseware within the session quota.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lecture_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "video",
+                "slides",
+                "courseware"
+              ]
+            }
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lecture_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "request_material_prepare",
+      "description": "Request local transcription or separately consented MinerU processing of the bound file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "asr_clip",
+              "asr_full",
+              "mineru"
+            ]
+          },
+          "range_ms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "canvas_id",
+          "path",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_materials",
+      "description": "Copy up to 32 explicit local study files into the bound canvas folder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 32
+          },
+          "target_subdir": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "organize_folder",
+      "description": "Apply reversible mkdir, move or rename operations in the bound materials tree.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "ops": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "enum": [
+                    "mkdir",
+                    "move",
+                    "rename"
+                  ]
+                },
+                "path": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "op",
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_folder",
+      "description": "Browse the bound canvas materials folder.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_library",
+      "description": "Search indexed study material. Read a passage to obtain source evidence.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "canvas_id": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_transcript",
+      "description": "Read a bounded transcript in milliseconds and obtain a source token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "lecture_id": {
+            "type": "string"
+          },
+          "from_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "to_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lecture_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_material_passage",
+      "description": "Read UTF-16 text coordinates of a canvas material and obtain a source token.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_fingerprint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "canvas_id",
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_canvas",
+      "description": "Create a canvas. Pass open_in_app=false to keep the current view.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "course_id": {
+            "type": "string"
+          },
+          "open_in_app": {
+            "type": "boolean"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "open_canvas",
+      "description": "Open a target under the configured trust policy. Poll get_action_status for its foreground binding.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "canvas_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_action_status",
+      "description": "Read the state and receipt of a request from this session.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

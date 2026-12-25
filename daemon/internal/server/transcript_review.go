@@ -7,11 +7,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 )
 
 func reviewError(err error) error {
-	if errors.Is(err, library.ErrReviewConflict) {
+	if errors.Is(err, courses.ErrReviewConflict) {
 		return apiError{http.StatusConflict, err.Error()}
 	}
 	return err
@@ -21,16 +22,16 @@ func (s *Server) transcriptReview(_ http.ResponseWriter, r *http.Request) (any, 
 	id := r.PathValue("id")
 	switch r.Method {
 	case "GET":
-		return s.Lib.TranscriptReview(r.Context(), id)
+		return s.Lib.Courses.TranscriptReview(r.Context(), id)
 	case "PUT":
 		var in struct {
-			library.TranscriptReview
+			courses.TranscriptReview
 			BaseRunID string `json:"base_run_id"`
 		}
 		if e := decode(r, &in); e != nil {
 			return nil, e
 		}
-		out, e := s.Lib.SaveTranscriptReview(r.Context(), id, in.BaseRunID, in.TranscriptReview)
+		out, e := s.Lib.Courses.SaveTranscriptReview(r.Context(), id, in.BaseRunID, in.TranscriptReview)
 		if e != nil {
 			return nil, reviewError(e)
 		}
@@ -43,7 +44,7 @@ func (s *Server) transcriptReview(_ http.ResponseWriter, r *http.Request) (any, 
 		if e := decode(r, &in); e != nil {
 			return nil, e
 		}
-		out, e := s.Lib.DismissTranscriptSuggestion(r.Context(), id, in.ID)
+		out, e := s.Lib.Courses.DismissTranscriptSuggestion(r.Context(), id, in.ID)
 		return out, reviewError(e)
 	}
 	return nil, badRequest("不支持的审校操作")
@@ -97,12 +98,12 @@ func (s *Server) transcriptReviewContext(_ http.ResponseWriter, r *http.Request)
 		return nil, e
 	}
 	defer root.Close()
-	assets, e := s.Lib.Courseware(ctx, id)
+	assets, e := s.Lib.Courses.Courseware(ctx, id)
 	if e != nil {
 		return nil, e
 	}
 	for _, a := range assets {
-		m := library.CoursewareInfo(a)
+		m := canvas.CoursewareInfo(a)
 		if remaining <= 0 {
 			break
 		}
@@ -116,5 +117,5 @@ func (s *Server) transcriptReviewContext(_ http.ResponseWriter, r *http.Request)
 			add("file:"+a.Path, m.Name, string(b))
 		}
 	}
-	return map[string]any{"course": course.Title, "lecture": lec.Title, "date": lec.Date, "fingerprint": library.TranscriptFingerprint(segs), "segments": segs, "materials": materials}, nil
+	return map[string]any{"course": course.Title, "lecture": lec.Title, "date": lec.Date, "fingerprint": courses.TranscriptFingerprint(segs), "segments": segs, "materials": materials}, nil
 }

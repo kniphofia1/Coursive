@@ -51,11 +51,12 @@ func (n *Namespace) save(f namespaceFile) error {
 		return err
 	}
 	b, _ := json.Marshal(f)
-	tmp := n.Path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	root, err := os.OpenRoot(filepath.Dir(n.Path))
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, n.Path)
+	defer root.Close()
+	return publishSecret(root, filepath.Base(n.Path), b, false)
 }
 
 // Get returns the value stored under key, unsealed.

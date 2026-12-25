@@ -145,6 +145,7 @@ export async function discoverAgyModels(binary, { cachePath, env, timeoutMs = DI
 		// Cache offline probes briefly so repeated model-list requests share the retry delay.
 	}
 	if (cachePath) {
+		// The live listing is usable without its optional offline cache.
 		await replaceFile(cachePath, JSON.stringify({ checkedAt: Date.now(), models }) + "\n", 0o600).catch(
 			() => {},
 		);

@@ -6,15 +6,10 @@ package datasync
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -22,37 +17,7 @@ import (
 	"time"
 
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
 )
-
-const folderFormat = "coursive-folder"
-const folderVersion = 4
-const profilePath = "data/profile/profile.json"
-
-type folderMarker struct {
-	LegacyManifest string `json:"legacy_manifest,omitempty"`
-	Format         string `json:"format"`
-	Version        int    `json:"version"`
-	ID             string `json:"id"`
-}
-type folderEntry struct {
-	Entry
-	Clock    map[string]uint64 `json:"clock"`
-	Frontier []operation       `json:"frontier,omitempty"`
-}
-type folderManifest struct {
-	Format  string `json:"format"`
-	Version int    `json:"version"`
-	Library string `json:"library"`
-	Device  string `json:"device"`
-
-	Files map[string]folderEntry `json:"files"`
-	State json.RawMessage        `json:"state,omitempty"`
-}
-type folderBase struct {
-	Library string                 `json:"library"`
-	Files   map[string]folderEntry `json:"files"`
-}
 
 // New connections omit video. An existing connection keeps its
 // saved video choice, including the legacy media flag on older configurations.
@@ -70,12 +35,26 @@ func (s *Service) folderVideo(requested *bool) *bool {
 	return new(false)
 }
 
-func (s *Service) configureFolder(ctx context.Context, in Settings) (Status, error) {
+func (s *Service) configureFolder(ctx context.Context, in Settings, epoch uint64) (Status, error) {
+	if in.Pair != "" {
+		if in.Kind != "cloud" {
+			return Status{}, errLineage
+		}
+		if err := redeem(ctx, &in); err != nil {
+			return Status{}, err
+		}
+	}
 	kind := "folder"
 	if in.URL != "" {
 		kind = "webdav"
+		if in.Kind == "cloud" {
+			kind = "cloud"
+		}
 	}
-	c := config{FullLibrary: true, Kind: kind, BridgeURL: in.BridgeURL, Auto: in.Auto, Video: s.folderVideo(in.Video)}
+	if in.Kind == "cloud" && strings.TrimSpace(in.URL) == "" {
+		return Status{}, errors.New("请填写云服务地址")
+	}
+	c := config{TLSPin: in.TLSPin, Embedded: in.embedded, FullLibrary: true, Kind: kind, BridgeURL: in.BridgeURL, Auto: in.Auto, Video: s.folderVideo(in.Video)}
 	pass := ""
 	// Verify the destination before replacing the active configuration.
 	if addr := strings.TrimSpace(in.URL); addr != "" {
@@ -84,26 +63,24 @@ func (s *Service) configureFolder(ctx context.Context, in Settings) (Status, err
 			return Status{}, err
 		}
 		c.URL, c.Folder, c.User = norm, folder, strings.TrimSpace(in.User)
+		if in.Pass == nil && kind == "cloud" && c.TLSPin != s.Status().TLSPin {
+			return Status{}, errors.New("更改证书指纹需要重新配对")
+		}
+		if in.Pass == nil && s.Status().Kind != kind {
+			in.Pass = new(string)
+		}
 		pass, err = s.webdavPassword(c.URL, c.User, in.Pass)
 		if err != nil {
 			return Status{}, err
 		}
-		root, err := s.client(norm, "", c.User, pass)
-		if err != nil {
-			return Status{}, err
-		}
-		if err := root.Check(ctx); err != nil {
-			return Status{}, err
-		}
-		if err := root.MkdirAll(ctx, folder); err != nil {
-			return Status{}, err
-		}
-		dir, err := s.client(norm, folder, c.User, pass)
-		if err != nil {
-			return Status{}, err
-		}
-		if err := dir.CheckWrite(ctx, "objects/write-check"); err != nil {
-			return Status{}, err
+		if kind != "cloud" {
+			root, err := s.client(norm, "", c.User, pass)
+			if err != nil {
+				return Status{}, err
+			}
+			if err := root.Check(ctx); err != nil {
+				return Status{}, err
+			}
 		}
 		if pass != "" {
 			if s.Seal == nil {
@@ -141,16 +118,48 @@ func (s *Service) configureFolder(ctx context.Context, in Settings) (Status, err
 		return Status{}, e
 	}
 	defer f.close()
-	if _, e = exchangeMarker(ctx, f); e != nil {
+	if in.RestoreBridge {
+		// Refresh only this endpoint. A missing object must not strand the
+		// existing replica on an expired listener while its peer is publishing.
+		if _, e = readMarker(ctx, f); e != nil {
+			return Status{}, e
+		}
+	} else if e = s.preflight(ctx, f, c); e != nil {
+		if s.Adopt != nil && errors.Is(e, errLineage) && in.Switch {
+			if e = s.stageJoin(ctx, f, c, in, epoch); errors.Is(e, ErrConfirmJoin) && in.Pair != "" {
+				s.mu.Lock()
+				if epoch == s.epoch {
+					s.pairRetry = &in
+				}
+				s.mu.Unlock()
+			} else if e == nil {
+				return s.Status(), nil
+			}
+		}
 		return Status{}, e
 	}
-	empty := sha256.Sum256(nil)
-	if err := f.put(ctx, "objects/"+hex.EncodeToString(empty[:]), bytes.NewReader(nil)); err != nil {
-		return Status{}, err
+	if dav, ok := f.Transport.(*WebDAV); ok {
+		root, err := s.client(c.URL, "", c.User, pass)
+		if err != nil {
+			return Status{}, err
+		}
+		if err = root.MkdirAll(ctx, c.Folder); err != nil {
+			return Status{}, err
+		}
+		safe, err := dav.probePublication(ctx)
+		if err != nil {
+			return Status{}, err
+		}
+		c.BackupOnly = !safe
 	}
 	s.mu.Lock()
+	if ctx.Err() != nil || epoch != s.epoch {
+		s.mu.Unlock()
+		return Status{}, context.Canceled
+	}
+	c.PendingSave = s.cfg.PendingSave
 	c.refreshState = s.cfg.refreshState
-	if s.cfg.configured() && s.cfg.LocalFolder == c.LocalFolder && s.cfg.URL == c.URL && (c.URL == "" || s.cfg.Folder == c.Folder && s.cfg.User == c.User) {
+	if s.cfg.configured() && s.cfg.targetID() == c.targetID() {
 		c.Base, c.Last, c.PendingSave = s.cfg.Base, s.cfg.Last, s.cfg.PendingSave
 		if in.RestoreBridge {
 			c.FullLibrary, c.Auto, c.Video = s.cfg.FullLibrary, s.cfg.Auto, s.cfg.Video
@@ -163,47 +172,22 @@ func (s *Service) configureFolder(ctx context.Context, in Settings) (Status, err
 	if err != nil {
 		return Status{}, err
 	}
-	s.publish("sync_changed", map[string]string{"what": "folder"})
 	return s.Status(), nil
-}
-func decodeMarker(b []byte) (folderMarker, error) {
-	var m folderMarker
-	if json.Unmarshal(b, &m) != nil || m.Format != folderFormat || (m.Version < 2 || m.Version > folderVersion) || len(m.ID) != 32 {
-		return m, errors.New("同步资料库格式不兼容，请升级应用或选择新的专用目录")
-	}
-	if _, err := hex.DecodeString(m.ID); err != nil {
-		return m, errors.New("同步资料库标识无效")
-	}
-	return m, nil
-}
-func dominates(a, b map[string]uint64) bool {
-	for k, n := range b {
-		if a[k] < n {
-			return false
-		}
-	}
-	return true
-}
-func joinClock(a, b map[string]uint64) map[string]uint64 {
-	out := map[string]uint64{}
-	for k, n := range a {
-		out[k] = n
-	}
-	for k, n := range b {
-		if n > out[k] {
-			out[k] = n
-		}
-	}
-	return out
 }
 
 // Only files actually installed or removed can invalidate a local reader.
 func (scope *RefreshScope) recordFile(p string) {
-	lectureMeta, _ := path.Match("library/courses/*/*/"+library.LectureCanvasMetaFile, p)
+	parts := strings.Split(p, "/")
+	isCanvas := len(parts) >= 6 && parts[0] == "library" && parts[1] == "spaces" && parts[3] == "canvases"
 	switch {
 	case strings.HasPrefix(p, "data/"):
 		scope.Assistant = true
-	case strings.HasPrefix(p, "library/notebooks/"), lectureMeta:
+	case len(parts) == 6 && parts[0] == "library" && parts[1] == "spaces" && parts[3] == "conversations":
+		scope.Library = true
+		if parts[5] == "turns.jsonl" {
+			scope.Assistant = true
+		}
+	case isCanvas:
 		scope.Canvases = true
 	default:
 		scope.Library = true
@@ -235,19 +219,82 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 			return result, nil
 		}
 	}
-	f, e := s.folderStorage(c)
+	if c.BackupOnly {
+		return s.backupToDAV(ctx, c)
+	}
+	s.cleanSnapshots()
+	// Network transports must freeze local edits before the first request.
+	// Only real directory grants need the marker to select a digest cache.
+	var snapshot *roundSnapshot
+	var profileErr error
+	var cache *folderCache
+	if !c.localExchange() || s.seed != nil {
+		if s.seed == nil {
+			if scope, ok := s.folderScope(c, nil); ok {
+				if id, e := s.Roots.archiveLibraryID(); e == nil && id != "" {
+					scope.Library = id
+					cache = scope.load(s.Roots.Data)
+				}
+			}
+		}
+		snapshot, profileErr = s.snapshot(ctx, c.Video, cache)
+		if snapshot == nil {
+			return result, profileErr
+		}
+		defer snapshot.close()
+	}
+	var f *folderStorage
+	if s.seed != nil {
+		f = &folderStorage{s.seed}
+	} else {
+		var e error
+		f, e = s.folderStorage(c)
+		if e != nil {
+			return result, e
+		}
+	}
+	if s.seed == nil {
+		defer f.close()
+	}
+	var scope folderScope
+	var controls map[string]fileVersion
+	var localFolder *LocalFolder
+	var reusable bool
+	if c.localExchange() && s.seed == nil {
+		localFolder = f.localFolder()
+		if localFolder != nil {
+			scope, reusable = s.folderScope(c, localFolder)
+			if reusable {
+				controls = localFolder.controlVersions(ctx)
+			}
+		}
+	}
+	marker, e := s.probe(ctx, f)
 	if e != nil {
 		return result, e
 	}
-	defer f.close()
-	marker, e := exchangeMarker(ctx, f)
-	if e != nil {
-		return result, e
+	if marker.Version == 0 && len(c.Base) > 0 {
+		return result, errMissingMarker
 	}
-	basePath := filepath.Join(s.Roots.Data, "library-base-"+marker.ID+".json")
-	firstExchange := false
-	base := folderBase{Library: marker.ID, Files: map[string]folderEntry{}}
-	if b, err := os.ReadFile(basePath); err == nil {
+	if reusable {
+		scope.Library = marker.ID
+		cache = scope.load(s.Roots.Data)
+	}
+	if snapshot == nil {
+		snapshot, profileErr = s.snapshot(ctx, c.Video, cache)
+		if snapshot == nil {
+			return result, profileErr
+		}
+		defer snapshot.close()
+	}
+	local, hashes := snapshot.files, snapshot.hashes
+	enabled := func(p string) bool {
+		return (s.seed == nil || strings.HasPrefix(p, "library/")) && includeSyncFile(p, c.Video) && !(profileErr != nil && strings.HasPrefix(p, "data/profile/"))
+	}
+	basePath := filepath.Join(s.Roots.Data, c.baseName(marker.ID))
+
+	base := folderBase{Version: folderVersion, Library: marker.ID, Files: map[string]folderEntry{}}
+	if b, err := c.readBase(s.Roots.Data, marker.ID); err == nil {
 		var saved *folderBase
 		if json.Unmarshal(b, &saved) != nil || saved == nil || saved.Library != marker.ID || saved.Files == nil {
 			return result, fmt.Errorf("本机同步记录损坏，请从备份恢复：%s", basePath)
@@ -255,82 +302,38 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		base = *saved
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return result, fmt.Errorf("无法读取本机同步记录：%w", err)
-	} else {
-		firstExchange = true
 	}
-	manifests := []folderManifest{}
-	names, e := f.devices(ctx)
+	if marker.Version == 0 && len(base.Files) > 0 {
+		return result, errMissingMarker
+	}
+	cloud, _ := f.Transport.(*CloudTransport)
+	if cloud != nil {
+		if e := cloud.begin(ctx, s.Cloud, marker.ID, c.targetID()); e != nil {
+			return result, e
+		}
+	}
+	var exchangeCache *folderCache
+	if localFolder != nil {
+		exchangeCache = cache
+	}
+	manifests, mapping, e := s.roundBootstrap(ctx, f, marker, exchangeCache)
+	if errors.Is(e, os.ErrNotExist) {
+		return Result{Partial: true, Waiting: 1}, nil
+	}
 	if e != nil {
 		return result, e
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		if !strings.HasSuffix(name, ".json") || strings.Contains(name, "sync-conflict") || !validFolderPath(name) {
-			continue
-		}
-		b, e := f.get(ctx, "devices/"+name)
-		if e != nil {
-			return result, e
-		}
-		var m folderManifest
-		if json.Unmarshal(b, &m) != nil || m.Format != folderFormat || (m.Version < 2 || m.Version > folderVersion) || m.Library != marker.ID {
-			return result, errors.New("设备清单格式不兼容或传输尚未完成，请稍后重试")
-		}
-		if m.Files == nil || m.Device == "" || m.Device+".json" != name {
-			return result, errors.New("设备清单标识无效")
-		}
-		if m.Version == 2 {
-			if err := s.migrateManifest(ctx, f, &m); err != nil {
-				return result, err
-			}
-		}
-		manifests = append(manifests, m)
+	if e = s.translate(&base, mapping, hashes); e != nil {
+		return result, e
 	}
-
-	var profileErr error
-	enabled := func(p string) bool {
-		return includeSyncFile(p, c.Video) && !(profileErr != nil && strings.HasPrefix(p, "data/profile/"))
-	}
-	combined := map[string]folderEntry{}
-	for _, m := range manifests {
-		for p, v := range m.Files {
-			if _, ok := s.Roots.Abs(p); !ok || !portablePath(p) {
-				return result, fmt.Errorf("无效的同步路径：%s", p)
-			}
-			if err := validateClocks(v); err != nil {
-				return result, fmt.Errorf("%s: %w", p, err)
-			}
-			if enabled(p) {
-				combined[p] = combine(combined[p], v)
-			}
-		}
-	}
-	local, hashes, e := s.localFilesScoped(ctx, true, func(file File) bool { return enabled(file.Path) })
-	if errors.Is(e, errProfileUnavailable) {
-		// Suspend both sides of this profile. Missing bytes cannot establish a deletion.
-		profileErr = e
-		for p := range combined {
-			if !enabled(p) {
-				delete(combined, p)
-			}
-		}
-	} else if e != nil {
+	combined, manifests, e := s.mergeDeviceManifests(ctx, f, marker, manifests, len(mapping.Paths) > 0, enabled)
+	if e != nil {
 		return result, e
 	}
 	if err := s.Roots.checkLibraryBaseline(base.Files, local); err != nil {
 		return result, err
 	}
 	unavailable := map[string]error{}
-	if marker.LegacyManifest != "" {
-		if err := s.adoptWebDAV(ctx, f, marker.LegacyManifest, enabled, combined, hashes, unavailable); err != nil {
-			return result, err
-		}
-	}
-	if firstExchange {
-		if err := s.importLegacyBaseline(ctx, f, marker.ID, local, base.Files); err != nil {
-			return result, err
-		}
-	}
 	paths := map[string]bool{}
 	for p, old := range base.Files {
 		if enabled(p) {
@@ -347,7 +350,30 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	if err := validatePortableNames(paths); err != nil {
 		return result, err
 	}
+	var listed map[string]bool
+	if saf, ok := f.Transport.(*AndroidSAF); ok {
+		listed, e = saf.probeBatch(ctx, local, hashes)
+		if e != nil {
+			return result, e
+		}
+	}
 	verified := map[string]bool{}
+	if cloud != nil {
+		verified, e = cloud.objects(ctx, local, hashes)
+		if e != nil {
+			return result, e
+		}
+		listed = map[string]bool{}
+	}
+	// One lease protects downloads and temporary publication files, even
+	// when another process starts cleanup during a long transfer.
+	lease, e := newTransferLease(s.Roots.Data, stagePrefix)
+	if e != nil {
+		return result, e
+	}
+	defer lease.close()
+	stage := filepath.Join(s.Roots.Data, lease.name)
+	inventory := &objectInventory{listed: listed, snapshot: snapshot, local: localFolder, cache: exchangeCache, stage: stage}
 	checked := 0
 	for p := range paths {
 		if checked%50 == 0 {
@@ -361,7 +387,13 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		old, known := base.Files[p]
 		h := hashes[p]
 		if present && !verified[h] {
-			uploaded, err := s.ensureObject(ctx, f, lf, h)
+			var uploaded bool
+			var err error
+			if c.Embedded && s.cloneObject(ctx, lf, h) {
+				uploaded = true
+			} else {
+				uploaded, err = s.ensureObject(ctx, f, lf, h, inventory)
+			}
 			if err != nil {
 				return result, fmt.Errorf("%s (%s): %w", p, hashPrefix(h), err)
 			}
@@ -385,10 +417,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 			v.Size = lf.Size
 			v.MTime = lf.ModTime.UnixMilli()
 			if p == profilePath {
-				_, profile, err := dp.ReadLocal(lf.Abs, dp.Document)
-				if err != nil {
-					return result, err
-				}
+				profile := snapshot.profile
 				if profile.UpdatedAt == dp.AdoptedVersion {
 					// A cache adoption can seed an empty exchange. Any observed user
 					// edit or removal wins, even when this device has a newer clock.
@@ -431,27 +460,17 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		return result, err
 	}
 	// Stage and verify every incoming file before changing any working files.
-	stage, e := os.MkdirTemp(s.Roots.Data, "folder-stage-")
-	if e != nil {
-		return result, e
-	}
-	defer os.RemoveAll(stage)
 	staged := map[string]string{}
 	stageObject := func(entry Entry) error {
 		if staged[entry.Hash] != "" {
 			return nil
 		}
-		r, err := f.open(ctx, "objects/"+entry.Hash)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
 		p := filepath.Join(stage, entry.Hash)
 		w, err := os.Create(p)
 		if err != nil {
 			return err
 		}
-		err = copyVerified(ctx, w, r, entry.Size, entry.Hash)
+		err = inventory.verify(ctx, f, w, entry.Size, entry.Hash, false)
 		if closeErr := w.Close(); err == nil {
 			err = closeErr
 		}
@@ -462,18 +481,31 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		staged[entry.Hash] = p
 		return nil
 	}
+	readProfile := func(hash string) (dp.Profile, error) {
+		if hash == hashes[profilePath] {
+			return snapshot.profile, nil
+		}
+		_, profile, err := dp.ReadLocal(staged[hash], dp.Document)
+		return profile, err
+	}
 	// The selected profile owns its image. Concurrent edits may keep a photo
 	// that a different device has already retired.
 	if doc, ok := combined[profilePath]; ok && doc.Deleted == 0 {
-		source := local[profilePath].Abs
+		var profile dp.Profile
 		if doc.Hash != hashes[profilePath] {
 			if err := stageObject(doc.Entry); err != nil {
 				unavailable[profilePath] = fmt.Errorf("%s: %w", profilePath, err)
 			}
-			source = staged[doc.Hash]
 		}
 		if unavailable[profilePath] == nil {
-			if err := selectProfileImage(ctx, f, source, c.DeviceID, stage, combined, staged, unavailable); err != nil {
+			var err error
+			profile, err = readProfile(doc.Hash)
+			if err != nil {
+				unavailable[profilePath] = fmt.Errorf("%s: %w", profilePath, err)
+			}
+		}
+		if unavailable[profilePath] == nil {
+			if err := selectProfileImage(ctx, f, profile, c.DeviceID, stage, combined, staged, unavailable); err != nil {
 				return result, err
 			}
 			if err := validateFolderTransfer(combined, hashes); err != nil {
@@ -485,7 +517,11 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	next := map[string]folderEntry{}
 	retain := func(p string, cause error) {
 		unavailable[p] = cause
-		result.Errors = append(result.Errors, cause.Error())
+		if errors.Is(cause, os.ErrNotExist) {
+			result.Waiting++
+		} else {
+			result.Errors = append(result.Errors, cause.Error())
+		}
 		result.Partial = true
 		if old, ok := base.Files[p]; ok {
 			next[p] = old
@@ -518,18 +554,22 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		}
 		projected[p] = v
 	}
-	source := func(p string) string {
-		if lf, ok := local[p]; ok && hashes[p] == projected[p].Hash {
-			return lf.Abs
+	source := func(p string) (string, error) {
+		if _, ok := local[p]; ok && hashes[p] == projected[p].Hash {
+			return snapshot.source(ctx, p)
 		}
-		return staged[projected[p].Hash]
+		return staged[projected[p].Hash], nil
 	}
 	// A retained old index can temporarily disagree with a valid incoming
 	// index. Defer its dependent change while independent paths progress.
 	for {
-		err := validateIndexes(projected, source)
+		err := validateIndexes(marker.ID, projected, source, func() (dp.Profile, error) { return readProfile(projected[profilePath].Hash) }, cache)
 		if err == nil {
 			break
+		}
+		if result.Waiting > 0 && len(result.Errors) == 0 {
+			// A graph that depends on bytes still in flight cannot be committed.
+			return result, nil
 		}
 		var conflict *indexConflict
 		if !errors.As(err, &conflict) {
@@ -560,135 +600,45 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		}
 		return a < b
 	})
+	if result.Waiting > 0 {
+		s.setProgress(&Progress{Step: "等待剩余对象到达", Phase: "waiting", Total: result.Waiting})
+	}
 	sort.Strings(result.Errors)
-	var arrived RefreshScope
+	arrived := installedFiles{paths: map[string]bool{}}
+	checkMarker := func() error {
+		if marker.Version != folderVersion {
+			return nil
+		}
+		current, err := readMarker(ctx, f)
+		if err != nil {
+			return err
+		}
+		if current.Version == 0 {
+			return errMissingMarker
+		}
+		if current != marker {
+			return errLineage
+		}
+		return nil
+	}
+	if err := checkMarker(); err != nil {
+		return result, err
+	}
 
 	s.setProgress(&Progress{Step: "写入本地文件", Bytes: result.Bytes})
-	destinations := map[string]string{}
-	for _, p := range keys {
-		root := s.Roots.Library
-		if strings.HasPrefix(p, "data/") {
-			root = s.Roots.Data
-		}
-		rel := strings.SplitN(p, "/", 2)[1]
-		abs, err := portableDestination(root, rel)
-		if err != nil {
-			return result, err
-		}
-		if err := safeWorkingPath(abs, root); err != nil {
-			return result, err
-		}
-		destinations[p] = abs
+	func() {
+		defer func() { s.recordArrivals(arrived, checkRoots) }()
+		e = s.commitEntities(ctx, snapshot, keys, combined, staged, next, base.Files, &result, &arrived, checkReady)
+	}()
+	changed := arrived.RefreshScope != (RefreshScope{})
+	if changed {
+		s.setProgress(&Progress{Step: "已校验落盘", Phase: "installed", Bytes: result.Bytes})
 	}
-	currentHash := func(p string) (string, error) {
-		abs := destinations[p]
-		hash, err := hashFile(abs)
-		if errors.Is(err, os.ErrNotExist) {
-			return "", nil
-		}
-		return hash, err
-	}
-	checkCurrent := func(p string) error {
-		current, err := currentHash(p)
-		if err != nil {
-			return err
-		}
-		if current != hashes[p] {
-			return fmt.Errorf("本机文件在同步期间已修改，已保留内容，请重试：%s", p)
-		}
-		return nil
-	}
-	apply := func() error {
-		if err := checkReady(); err != nil {
-			return err
-		}
-		// Check the entire batch before writing its first file, then recheck
-		// each destination immediately before replacement.
-		for _, p := range keys {
-			v := combined[p]
-			if v.Hash == hashes[p] && (v.Deleted == 0 || hashes[p] == "") {
-				continue
-			}
-			if err := checkCurrent(p); err != nil {
-				return err
-			}
-		}
-		for _, p := range keys {
-			if err := checkReady(); err != nil {
-				return err
-			}
-			v := combined[p]
-			abs := destinations[p]
-			root := s.Roots.Library
-			if strings.HasPrefix(p, "data/") {
-				root = s.Roots.Data
-			}
-			if err := safeWorkingPath(abs, root); err != nil {
-				return err
-			}
-			if (v.Deleted == 0 && v.Hash != hashes[p]) || (v.Deleted != 0 && hashes[p] != "") {
-				if err := checkCurrent(p); err != nil {
-					return err
-				}
-				if p == "data/"+assistantPrefsRelative {
-					if err := s.Roots.preserveModelChoice(); err != nil {
-						return err
-					}
-				}
-				if hashes[p] != "" && (v.Deleted != 0 || len(v.Frontier) > 1) {
-					trash := filepath.Join(s.Roots.Library, TrashDir, "folder-"+hashPrefix(hashes[p]), filepath.FromSlash(p))
-					if err := safeWorkingPath(trash, s.Roots.Library); err != nil {
-						return err
-					}
-					if err := copyAside(abs, trash); err != nil {
-						return err
-					}
-				}
-				// Persist invalidation before the first replacement in each
-				// scope, even if the process exits before apply returns.
-				incoming := arrived
-				incoming.recordFile(p)
-				if incoming != arrived && s.Changed != nil {
-					s.savePendingRefresh(incoming, false)
-				}
-				if v.Deleted != 0 {
-					if e = removeWorkingFile(abs); e != nil && !os.IsNotExist(e) {
-						return e
-					}
-					result.Deleted++
-				} else {
-					src := staged[v.Hash]
-					if e = writeFile(abs, time.UnixMilli(v.MTime), func(w *os.File) error {
-						r, e := os.Open(src)
-						if e != nil {
-							return e
-						}
-						defer r.Close()
-						_, e = io.Copy(w, r)
-						return e
-					}); e != nil {
-						return e
-					}
-					result.Downloaded++
-					result.Bytes += v.Size
-				}
-				arrived = incoming
-			}
-			next[p] = v
-		}
-		return nil
-	}
-	if s.ApplyFiles != nil {
-		e = s.ApplyFiles(apply)
-	} else {
-		e = apply()
-	}
-	changed := arrived != (RefreshScope{})
 	var failed RefreshScope
 	if checkRoots() == nil {
 		// Even a partial apply must refresh the index; cancellation must not hide
 		// already installed files. The original error still reaches the caller.
-		failed = s.refreshFiles(ctx, arrived, syncIndexTimeout)
+		failed = s.refreshFiles(ctx, RefreshScope{}, syncIndexTimeout)
 	}
 	if e != nil {
 		result.Partial = result.Partial || changed
@@ -699,6 +649,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		return result, err
 	}
 	if failed.Library {
+		result.Phase = "indexing"
 		// Course state can only be merged after lecture identities are indexed.
 		return result, nil
 	}
@@ -760,14 +711,11 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	if int64(len(out)) > folderRecordLimit {
 		return result, errors.New("同步清单过大")
 	}
-	// Keep the previous marker active until all manifests,
-	// paths and payloads have passed validation. Keep its stable library ID.
-	if marker.Version < folderVersion {
-		marker.Version = folderVersion
-		upgraded, _ := json.Marshal(marker)
-		if err := f.put(ctx, "library.json", bytes.NewReader(upgraded)); err != nil {
-			return result, err
-		}
+	if marker.Version < folderVersion && result.Partial {
+		return result, errors.New("首次发布需要完整同步")
+	}
+	if err := checkMarker(); err != nil {
+		return result, err
 	}
 	own := "devices/" + c.DeviceID + ".json"
 	previous, readErr := f.get(ctx, own)
@@ -779,6 +727,11 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 			return result, e
 		}
 	}
+	if marker.Version < folderVersion {
+		if err := s.publishBootstrap(ctx, f, marker, mapping, manifest); err != nil {
+			return result, err
+		}
+	}
 	// Preserve the last observed video operations across an opt-out.
 	for p, v := range next {
 		base.Files[p] = v
@@ -787,55 +740,48 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		result.Partial = result.Partial || changed
 		return result, err
 	}
-	b, _ := json.Marshal(base)
+	b, e := json.Marshal(base)
+	if e != nil {
+		return result, e
+	}
 	if e = writeFile(basePath, time.Time{}, func(w *os.File) error { _, e := w.Write(b); return e }); e != nil {
 		return result, e
 	}
 	s.mu.Lock()
+	if ctx.Err() != nil {
+		s.mu.Unlock()
+		return result, ctx.Err()
+	}
+	s.cfg.BoundTarget = c.targetID()
 	s.cfg.Base = make(map[string]Entry, len(base.Files))
 	for p, v := range base.Files {
 		s.cfg.Base[p] = v.Entry
 	}
 	s.mu.Unlock()
 	if profileErr != nil {
+		// A suspended profile is not a deletion. Keep the verified working
+		// subset for repair, but never acknowledge a partial round as idle.
+		if cache != nil {
+			cache.Idle = nil
+			cache.save(s.Roots.Data)
+		}
 		result.Errors = append(result.Errors, profileErr.Error())
 		result.Partial = true
 	}
 	if len(result.Errors) > 0 {
 		return result, errors.New(result.Errors[0])
 	}
+	if cloud != nil && !result.Partial && result.Waiting == 0 && failed == (RefreshScope{}) {
+		if err := s.acknowledgeCloud(ctx, cloud.round); err != nil {
+			return result, err
+		}
+	}
+	if cache != nil && !result.Partial && result.Waiting == 0 && failed == (RefreshScope{}) {
+		if localFolder != nil {
+			s.finishFolder(ctx, f, c, cache, controls, marker, mapping, own, out, next, enabled)
+		} else {
+			cache.save(s.Roots.Data)
+		}
+	}
 	return result, nil
-}
-
-func exchangeMarker(ctx context.Context, f *folderStorage) (folderMarker, error) {
-	b, e := f.get(ctx, "library.json")
-	if os.IsNotExist(e) {
-		id := make([]byte, 16)
-		rand.Read(id)
-		m := folderMarker{Format: folderFormat, Version: folderVersion, ID: hex.EncodeToString(id)}
-		if _, dav := f.Transport.(*WebDAV); dav {
-			legacy, err := f.get(ctx, "manifest.json")
-			if err == nil {
-				if _, err := legacyWebDAVFiles(legacy); err != nil {
-					return m, err
-				}
-				sum := sha256.Sum256(legacy)
-				m.LegacyManifest = hex.EncodeToString(sum[:])
-				if err := f.put(ctx, "objects/"+m.LegacyManifest, bytes.NewReader(legacy)); err != nil {
-					return m, err
-				}
-			} else if !os.IsNotExist(err) {
-				return m, err
-			}
-		}
-		b, _ = json.Marshal(m)
-		e = f.create(ctx, "library.json", b)
-		if e == nil || os.IsExist(e) {
-			b, e = f.get(ctx, "library.json")
-		}
-	}
-	if e != nil {
-		return folderMarker{}, e
-	}
-	return decodeMarker(b)
 }

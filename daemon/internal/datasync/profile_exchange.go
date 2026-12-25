@@ -13,12 +13,7 @@ import (
 
 // A photo deletion is garbage collection. Resolve it against the winning profile
 // after the ordinary causal merge so a concurrent rename can keep the old photo.
-func selectProfileImage(ctx context.Context, f *folderStorage, document, device, stage string, files map[string]folderEntry, staged map[string]string, unavailable map[string]error) error {
-	_, profile, err := dp.ReadLocal(document, dp.Document)
-	if err != nil {
-		unavailable["data/profile/profile.json"] = fmt.Errorf("data/profile/profile.json: %w", err)
-		return nil
-	}
+func selectProfileImage(ctx context.Context, f *folderStorage, profile dp.Profile, device, stage string, files map[string]folderEntry, staged map[string]string, unavailable map[string]error) error {
 	wanted := ""
 	if profile.Kind == "file" {
 		wanted = "data/profile/" + profile.Value

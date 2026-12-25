@@ -20,9 +20,14 @@ type pendingSync struct {
 
 // Run polls the current connection after startup.
 func (s *Service) Run(ctx context.Context) {
+	s.cleanSnapshots()
 	s.cleanImports(24 * time.Hour)
 	s.mu.Lock()
 	s.loadLocked()
+	startup := 20 * time.Second
+	if s.cfg.Kind == "cloud" {
+		startup = 250 * time.Millisecond
+	}
 	dirty := s.cfg.PendingSave
 	s.mu.Unlock()
 	if dirty {
@@ -31,7 +36,7 @@ func (s *Service) Run(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-time.After(20 * time.Second):
+	case <-time.After(startup):
 	}
 	// Count from completion. A ticker can leave the next poll ready while
 	// a slow transfer is still holding the operation gate.
@@ -42,34 +47,46 @@ func (s *Service) Run(ctx context.Context) {
 		} else {
 			delay = pollInterval
 		}
-		select {
-		case <-ctx.Done():
+		deadline, cancel := context.WithTimeout(ctx, delay)
+		if delay != pollInterval || !s.waitCloud(deadline) {
+			<-deadline.Done()
+		}
+		cancel()
+		if ctx.Err() != nil {
 			return
-		case <-time.After(delay):
 		}
 	}
 }
 
 // Soon coalesces local saves into one automatic round.
-func (s *Service) Soon(ctx context.Context) {
+func (s *Service) Soon(ctx context.Context) { s.soon(ctx, "") }
+func (s *Service) soon(ctx context.Context, dir string) {
 	if ctx.Err() != nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadLocked()
-	if !s.cfg.FullLibrary || !s.cfg.Auto || !s.cfg.configured() {
-		return
+	if !s.cfg.PendingSave {
+		s.dirtyCanvas = dir
+	} else if dir != s.dirtyCanvas {
+		s.dirtyCanvas = ""
 	}
 	s.saveGeneration++
 	if !s.cfg.PendingSave {
 		s.cfg.PendingSave = true
 		s.saveLocked()
 	}
+	if !s.cfg.FullLibrary || !s.cfg.Auto || !s.cfg.configured() {
+		return
+	}
 	s.cancelPendingSyncLocked()
 	delay := webdavSaveDelay
-	if s.cfg.URL == "" {
+	if s.cfg.URL == "" || s.cfg.Kind == "cloud" {
 		delay = folderSaveDelay
+	}
+	if s.cfg.Kind == "cloud" {
+		delay = 250 * time.Millisecond
 	}
 	pending := &pendingSync{}
 	s.pendingSync = pending
@@ -85,12 +102,21 @@ func (s *Service) cancelPendingSyncLocked() {
 
 func (s *Service) resetAutomaticSyncLocked() {
 	s.cancelPendingSyncLocked()
+	s.idle = nil
+	s.restoreIdle = false
 	s.lastPoll = time.Time{}
 	s.lastResume = time.Time{}
 }
 
 func (s *Service) scheduleSyncLocked(ctx context.Context, pending *pendingSync, delay time.Duration) {
-	pending.timer = time.AfterFunc(delay, func() { s.runAutomaticSync(ctx, pending) })
+	pending.timer = time.AfterFunc(delay, func() {
+		job := func() { s.runAutomaticSync(ctx, pending) }
+		if s.Launch != nil {
+			s.Launch(job)
+		} else {
+			job()
+		}
+	})
 }
 
 func (s *Service) automaticSyncDueLocked(pending *pendingSync) bool {
@@ -99,6 +125,9 @@ func (s *Service) automaticSyncDueLocked(pending *pendingSync) bool {
 	}
 	if pending != nil {
 		return pending == s.pendingSync
+	}
+	if s.cfg.Kind == "cloud" && s.cloudTarget != s.cfg.targetID() {
+		return true
 	}
 	return s.cfg.PendingSave && s.pendingSync == nil || s.cfg.URL == "" || time.Since(s.lastPoll) >= webdavInterval
 }
@@ -123,7 +152,7 @@ func (s *Service) runAutomaticSync(ctx context.Context, pending *pendingSync) bo
 	s.loadLocked()
 	due := s.automaticSyncDueLocked(pending)
 	s.mu.Unlock()
-	if !due {
+	if !due || pending == nil && s.folderUnchanged(ctx) {
 		return false
 	}
 	round, cancel := context.WithTimeout(ctx, 2*time.Hour)
@@ -133,7 +162,7 @@ func (s *Service) runAutomaticSync(ctx context.Context, pending *pendingSync) bo
 		if pending != nil {
 			s.mu.Lock()
 			if s.pendingSync == pending && ctx.Err() == nil {
-				s.scheduleSyncLocked(ctx, pending, pollInterval)
+				s.scheduleSyncLocked(ctx, pending, 250*time.Millisecond)
 			}
 			s.mu.Unlock()
 		}
@@ -145,10 +174,14 @@ func (s *Service) runAutomaticSync(ctx context.Context, pending *pendingSync) bo
 	return err != nil || result.Partial
 }
 
-// SyncFolderOnResume keeps compatibility with clients that used the old route.
-func (s *Service) SyncFolderOnResume(ctx context.Context) (Result, error) {
+// Resume coalesces foreground refreshes.
+func (s *Service) Resume(ctx context.Context) (Result, error) {
+	if s.folderUnchanged(ctx) {
+		return Result{}, nil
+	}
 	return s.sync(ctx, func() bool {
-		if !s.cfg.FullLibrary || !s.cfg.Auto || !s.cfg.configured() || s.cfg.URL != "" && time.Since(s.lastResume) < 20*time.Second {
+		cooldown := s.cfg.URL != "" || (s.idle == nil && !s.cfg.PendingSave && s.pendingRefreshLocked() == (RefreshScope{}))
+		if !s.cfg.FullLibrary || !s.cfg.Auto || !s.cfg.configured() || cooldown && time.Since(s.lastResume) < 20*time.Second {
 			return false
 		}
 		s.lastResume = time.Now()
@@ -166,6 +199,7 @@ func (s *Service) MarkPending() error {
 	}
 	s.saveGeneration++
 	next := s.cfg
+	s.dirtyCanvas = ""
 	next.PendingSave = true
 	if err := s.persistConfigLocked(next); err != nil {
 		return err
@@ -176,3 +210,5 @@ func (s *Service) MarkPending() error {
 func (s *Service) Flush(ctx context.Context) (Result, error) {
 	return s.sync(ctx, func() bool { return s.cfg.FullLibrary && s.cfg.Auto && s.cfg.PendingSave })
 }
+
+func (s *Service) StopTimers() { s.mu.Lock(); defer s.mu.Unlock(); s.cancelPendingSyncLocked() }

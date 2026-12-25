@@ -12,7 +12,7 @@ import 'support/study_ink.dart' show sheet;
 void main() {
   testWidgets('empty notebook hint disappears after its first note', (t) async {
     final api = fixture.FixtureApi(StudyDocument().json());
-    api.responses['${api.notebookCanvasPath('fixture')}/document'] = api.doc;
+    api.responses['${api.canvasPath('fixture')}/document'] = api.doc;
     await fixture.open(t, api, notebook: true);
     final hint = find.textContaining('添加第一张卡片');
     expect(hint, findsOneWidget);

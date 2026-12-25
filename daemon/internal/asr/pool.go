@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/media"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // Engine is one transcription channel: a free cloud service or a local model.
@@ -108,15 +111,16 @@ type cached struct {
 // and a failing channel cools down while others take over. Finished chunks
 // are remembered, so a retried job only redoes what is missing.
 type Pool struct {
-	Media  media.MediaProvider
-	mu     sync.Mutex
-	wake   chan struct{}
-	chans  []*channel
-	cfg    PoolConfig
-	state  string
-	cache  map[string]cached
-	events []Event
-	saved  map[string]*channel // persisted counters, for channels added later
+	Media         media.MediaProvider
+	mu            sync.Mutex
+	wake          chan struct{}
+	chans         []*channel
+	cfg           PoolConfig
+	state         string
+	saving, dirty bool
+	cache         map[string]cached
+	events        []Event
+	saved         map[string]*channel // persisted counters, for channels added later
 }
 
 func NewPool(statePath string) *Pool {
@@ -141,6 +145,7 @@ func (p *Pool) SetConfig(c PoolConfig) {
 		c.Strategy = "balance"
 	}
 	p.mu.Lock()
+	c.Disabled = slices.Clone(c.Disabled)
 	p.cfg = c
 	p.mu.Unlock()
 	p.signal()
@@ -250,16 +255,26 @@ func (p *Pool) Status() (PoolConfig, []ChannelStatus, []Event) {
 	for i, e := range p.events {
 		ev[len(ev)-1-i] = e // newest first
 	}
-	return p.cfg, out, ev
+	cfg := p.cfg
+	cfg.Disabled = slices.Clone(cfg.Disabled)
+	return cfg, out, ev
+}
+
+// A local model can change between reservation and completion. Keep its
+// identity and engine together while the shared channel accounts for slots.
+type reservation struct {
+	*channel
+	name string
+	eng  Engine
 }
 
 // pick reserves a channel for a chunk of secs seconds, preferring channels
 // not yet tried for it. With nothing free it returns when to look again.
-func (p *Pool) pick(secs float64, tried map[string]bool) (c *channel, wake <-chan struct{}, retryAt time.Time, err error) {
+func (p *Pool) pick(secs float64, tried map[string]bool) (c *reservation, wake <-chan struct{}, retryAt time.Time, err error) {
 	return p.pickAllowed(secs, tried, false)
 }
 
-func (p *Pool) pickAllowed(secs float64, tried map[string]bool, localOnly bool) (*channel, <-chan struct{}, time.Time, error) {
+func (p *Pool) pickAllowed(secs float64, tried map[string]bool, localOnly bool) (*reservation, <-chan struct{}, time.Time, error) {
 	var retryAt time.Time
 	var c *channel
 	p.mu.Lock()
@@ -321,18 +336,23 @@ func (p *Pool) pickAllowed(secs float64, tried map[string]bool, localOnly bool) 
 	})
 	c = cands[0]
 	c.inflight++
-	return c, nil, time.Time{}, nil
+	return &reservation{channel: c, name: c.name, eng: c.eng}, nil, time.Time{}, nil
 }
 
 // release frees a reservation without recording an outcome.
-func (p *Pool) release(c *channel) {
+func (p *Pool) release(c *reservation) {
 	p.mu.Lock()
 	c.inflight--
 	p.mu.Unlock()
 	p.signal()
 }
 
-func (p *Pool) done(c *channel, ev Event, err error) {
+func (p *Pool) done(c *reservation, ev Event, err error) {
+	var retry bool
+	if err != nil {
+		ev.Error = err.Error()
+		retry = transient(err)
+	}
 	p.mu.Lock()
 	c.inflight--
 	now := time.Now()
@@ -344,15 +364,14 @@ func (p *Pool) done(c *channel, ev Event, err error) {
 		c.Usage = append(c.Usage, use{At: now.Unix(), Secs: ev.Secs})
 	} else {
 		c.Fail++
-		c.LastErr = err.Error()
-		if transient(err) {
+		c.LastErr = ev.Error
+		if retry {
 			// Rate limited: back off 1, 2, 4 … 15 minutes.
 			c.backoff = min(max(c.backoff*2, time.Minute), 15*time.Minute)
 		} else {
 			c.backoff = 5 * time.Minute
 		}
 		c.coolUntil = now.Add(c.backoff)
-		ev.Error = err.Error()
 	}
 	ev.OK = err == nil
 	p.events = append(p.events, ev)
@@ -360,8 +379,8 @@ func (p *Pool) done(c *channel, ev Event, err error) {
 		p.events = p.events[len(p.events)-maxEvents:]
 	}
 	p.mu.Unlock()
-	p.save()
 	p.signal()
+	p.save()
 }
 
 type chunk struct {
@@ -427,6 +446,12 @@ func (p *Pool) transcribe(ctx context.Context, audio string, onStage Stage, loca
 			finished++
 		}
 	}
+	order := make([]string, 0, len(p.chans))
+	names := make(map[string]string, len(p.chans))
+	for _, c := range p.chans {
+		order = append(order, c.id)
+		names[c.id] = c.name
+	}
 	conc := p.cfg.Concurrency
 	p.mu.Unlock()
 
@@ -442,9 +467,9 @@ func (p *Pool) transcribe(ctx context.Context, audio string, onStage Stage, loca
 			}
 		}
 		var parts []string
-		for _, c := range p.chans {
-			if n[c.id] > 0 {
-				parts = append(parts, fmt.Sprintf("%s %d", c.name, n[c.id]))
+		for _, id := range order {
+			if n[id] > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", names[id], n[id]))
 			}
 		}
 		label := fmt.Sprintf("识别 %d/%d 段", finished, len(chunks))
@@ -565,6 +590,10 @@ func (p *Pool) transcribe(ctx context.Context, audio string, onStage Stage, loca
 				p.done(c, Event{At: t0.Unix(), Channel: c.name, Chunk: label, Secs: ck.secs, Took: time.Since(t0).Seconds()}, err)
 				if err == nil {
 					mu.Lock()
+					if _, ok := names[c.id]; !ok {
+						order = append(order, c.id)
+					}
+					names[c.id] = c.name
 					results[i], used[i] = u, c.id
 					finished++
 					mu.Unlock()
@@ -620,10 +649,10 @@ func (p *Pool) transcribe(ctx context.Context, audio string, onStage Stage, loca
 		return nil, "", errors.New("识别结果为空")
 	}
 	var ids []string
-	for _, c := range p.chans {
+	for _, id := range order {
 		for _, u := range used {
-			if u == c.id {
-				ids = append(ids, c.id)
+			if u == id {
+				ids = append(ids, id)
 				break
 			}
 		}
@@ -682,16 +711,36 @@ func (p *Pool) save() {
 		return
 	}
 	p.mu.Lock()
-	st := savedState{Channels: map[string]*channel{}, Events: append([]Event(nil), p.events...)}
-	now := time.Now()
-	for _, c := range p.chans {
-		c.usedLocked(now)
-		st.Channels[c.id] = &channel{OK: c.OK, Fail: c.Fail, LastErr: c.LastErr, LastUsed: c.LastUsed, Usage: append([]use(nil), c.Usage...)}
+	// A concurrent completion requests one more snapshot. Only the owner
+	// writes, so an older snapshot cannot replace a newer one.
+	if p.saving {
+		p.dirty = true
+		p.mu.Unlock()
+		return
 	}
-	p.mu.Unlock()
-	b, _ := json.Marshal(st)
-	tmp := p.state + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, p.state)
+	p.saving = true
+	for {
+		p.dirty = false
+		st := savedState{Channels: map[string]*channel{}, Events: append([]Event(nil), p.events...)}
+		now := time.Now()
+		for _, c := range p.chans {
+			c.usedLocked(now)
+			st.Channels[c.id] = &channel{OK: c.OK, Fail: c.Fail, LastErr: c.LastErr, LastUsed: c.LastUsed, Usage: append([]use(nil), c.Usage...)}
+		}
+		p.mu.Unlock()
+		b, err := json.Marshal(st)
+		if err == nil {
+			err = filecommit.WriteFile(p.state, b, 0600)
+		}
+		if err != nil {
+			// A diagnostic write must not discard a successful transcript.
+			slog.Warn("asr: could not save channel usage")
+		}
+		p.mu.Lock()
+		if !p.dirty {
+			p.saving = false
+			p.mu.Unlock()
+			return
+		}
 	}
 }

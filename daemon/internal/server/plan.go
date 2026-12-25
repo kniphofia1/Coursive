@@ -14,7 +14,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/lms"
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
@@ -126,8 +128,8 @@ func (s *Server) addSchedule(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	courseID, external := s.scheduleCreationInputs(ctx, it)
-	it.ID, it.CourseID = library.NewID(), courseID
-	out, duplicate, err := s.Lib.CreateScheduleItem(ctx, it, external)
+	it.ID, it.CourseID = canvas.NewID(), courseID
+	out, duplicate, err := s.Lib.Courses.CreateScheduleItem(ctx, it, external)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +182,7 @@ func (s *Server) patchSchedule(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := checkItem(&it); err != nil {
 		return nil, err
 	}
-	if err := s.Lib.SaveScheduleItem(ctx, it, &before); errors.Is(err, store.ErrScheduleChanged) {
+	if err := s.Lib.Courses.SaveScheduleItem(ctx, it, &before); errors.Is(err, store.ErrScheduleChanged) {
 		return nil, apiError{http.StatusConflict, err.Error()}
 	} else if err != nil {
 		return nil, err
@@ -202,7 +204,7 @@ func (s *Server) deleteSchedule(_ http.ResponseWriter, r *http.Request) (any, er
 }
 
 func (s *Server) removeSchedule(ctx context.Context, id string, before *store.ScheduleItem) (any, error) {
-	if err := s.Lib.DeleteScheduleItem(ctx, id, before); errors.Is(err, sql.ErrNoRows) {
+	if err := s.Lib.Courses.DeleteScheduleItem(ctx, id, before); errors.Is(err, sql.ErrNoRows) {
 		return ok(), nil
 	} else if errors.Is(err, store.ErrScheduleChanged) {
 		return nil, apiError{http.StatusConflict, err.Error()}
@@ -264,14 +266,14 @@ func (s *Server) writeTimeline(r *http.Request, confirmed bool) (any, error) {
 	}
 	chs := in.Chapters
 	if len(chs) == 0 {
-		chs = library.ParseTimeline(in.Text)
+		chs = courses.ParseTimeline(in.Text)
 	}
 	var out []store.Chapter
 	var err error
 	if confirmed {
-		out, err = s.Lib.SaveTimelineIfCurrent(ctx, id, chs, in.Base)
+		out, err = s.Lib.Courses.SaveTimelineIfCurrent(ctx, id, chs, in.Base)
 	} else {
-		out, err = s.Lib.SaveTimeline(ctx, id, chs)
+		out, err = s.Lib.Courses.SaveTimeline(ctx, id, chs)
 	}
 	if errors.Is(err, store.ErrTimelineChanged) {
 		return nil, apiError{http.StatusConflict, err.Error()}
@@ -285,7 +287,7 @@ func (s *Server) writeTimeline(r *http.Request, confirmed bool) (any, error) {
 
 func (s *Server) deleteTimeline(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ctx, id := r.Context(), r.PathValue("id")
-	if err := s.Lib.DeleteTimeline(ctx, id); err != nil {
+	if err := s.Lib.Courses.DeleteTimeline(ctx, id); err != nil {
 		return nil, err
 	}
 	s.publishLecture(ctx, id, "timeline")
@@ -300,27 +302,27 @@ func (s *Server) publishLecture(ctx context.Context, id, what string) {
 // ---- courseware ----
 
 type coursewareView struct {
-	Path      string             `json:"path"`
-	Name      string             `json:"name"`
-	Bytes     int64              `json:"bytes"`
-	CreatedAt int64              `json:"created_at"`
-	Uploaded  bool               `json:"uploaded"`
-	Parse     *library.ParseInfo `json:"parse"`
+	Path      string            `json:"path"`
+	Name      string            `json:"name"`
+	Bytes     int64             `json:"bytes"`
+	CreatedAt int64             `json:"created_at"`
+	Uploaded  bool              `json:"uploaded"`
+	Parse     *canvas.ParseInfo `json:"parse"`
 }
 
 func (s *Server) courseware(_ http.ResponseWriter, r *http.Request) (any, error) {
-	as, err := s.Lib.Courseware(r.Context(), r.PathValue("id"))
+	as, err := s.Lib.Courses.Courseware(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return nil, err
 	}
 	out := []coursewareView{}
 	for _, a := range as {
-		m := library.CoursewareInfo(a)
+		m := canvas.CoursewareInfo(a)
 		out = append(out, coursewareView{Path: a.Path, Name: m.Name, Bytes: a.Bytes, CreatedAt: a.CreatedAt, Uploaded: m.Uploaded, Parse: m.Parse})
 	}
 	if rel := r.URL.Query().Get("former_path"); rel != "" {
-		if a, ok := s.Lib.FormerLectureCourseware(r.Context(), r.PathValue("id"), rel); ok {
-			m := library.CoursewareInfo(a)
+		if a, ok := s.Lib.Courses.FormerLectureCourseware(r.Context(), r.PathValue("id"), rel); ok {
+			m := canvas.CoursewareInfo(a)
 			return []coursewareView{{Path: a.Path, Name: m.Name, Bytes: a.Bytes, CreatedAt: a.CreatedAt, Uploaded: m.Uploaded, Parse: m.Parse}}, nil
 		}
 		return []coursewareView{}, nil
@@ -335,7 +337,7 @@ func (s *Server) uploadCourseware(_ http.ResponseWriter, r *http.Request) (any, 
 	if name == "" {
 		return nil, badRequest("缺少文件名")
 	}
-	a, err := s.Lib.ImportCourseware(ctx, id, name, r.Body, mineru.MaxBytes)
+	a, err := s.Lib.Courses.ImportCourseware(ctx, id, name, r.Body, mineru.MaxBytes)
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
@@ -345,13 +347,13 @@ func (s *Server) uploadCourseware(_ http.ResponseWriter, r *http.Request) (any, 
 		queued = err == nil
 	}
 	s.publishLecture(ctx, id, "courseware")
-	m := library.CoursewareInfo(a)
+	m := canvas.CoursewareInfo(a)
 	return map[string]any{"file": coursewareView{Path: a.Path, Name: m.Name, Bytes: a.Bytes, Uploaded: true}, "parse_queued": queued}, nil
 }
 
 func (s *Server) deleteCourseware(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ctx, id := r.Context(), r.PathValue("id")
-	freed, err := s.Lib.RemoveCourseware(ctx, id, r.URL.Query().Get("path"))
+	freed, err := s.Lib.Courses.RemoveCourseware(ctx, id, r.URL.Query().Get("path"))
 	if err != nil {
 		return nil, badRequest(err.Error())
 	}
@@ -363,16 +365,16 @@ func (s *Server) deleteCourseware(_ http.ResponseWriter, r *http.Request) (any, 
 // for the assistant.
 func (s *Server) coursewareText(_ http.ResponseWriter, r *http.Request) (any, error) {
 	ctx, id, q := r.Context(), r.PathValue("id"), r.URL.Query()
-	as, err := s.Lib.Courseware(ctx, id)
+	as, err := s.Lib.Courses.Courseware(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	former, hasFormer := s.Lib.FormerLectureCourseware(ctx, id, q.Get("path"))
+	former, hasFormer := s.Lib.Courses.FormerLectureCourseware(ctx, id, q.Get("path"))
 	if hasFormer {
 		as = append(as, former)
 	}
 	for _, a := range as {
-		m := library.CoursewareInfo(a)
+		m := canvas.CoursewareInfo(a)
 		if a.Path != q.Get("path") && m.Name != q.Get("path") && (!hasFormer || a.Path != former.Path) {
 			continue
 		}
@@ -382,7 +384,7 @@ func (s *Server) coursewareText(_ http.ResponseWriter, r *http.Request) (any, er
 		}
 		defer root.Close()
 		f, _, err := m.OpenParsedMarkdown(ctx, root, a.Path)
-		if errors.Is(err, library.ErrCoursewareUnparsed) {
+		if errors.Is(err, canvas.ErrCoursewareUnparsed) {
 			return nil, badRequest(err.Error())
 		}
 		if err != nil {
@@ -393,16 +395,17 @@ func (s *Server) coursewareText(_ http.ResponseWriter, r *http.Request) (any, er
 		if err != nil {
 			return nil, err
 		}
-		text := []rune(string(b))
 		off, _ := strconv.Atoi(q.Get("offset"))
 		n, _ := strconv.Atoi(q.Get("max"))
 		if n <= 0 || n > 20000 {
 			n = 12000
 		}
-		off = min(max(off, 0), len(text))
-		end := min(off+n, len(text))
-		return map[string]any{"name": m.Name, "pages": m.Parse.Pages, "total": len(text), "offset": off, "next": end,
-			"more": end < len(text), "text": string(text[off:end]), "dir": path.Dir(m.Parse.MD)}, nil
+		text, end, size, err := canvas.UTF16Range(string(b), off, n)
+		if err != nil {
+			return nil, studyError(err)
+		}
+		return map[string]any{"name": m.Name, "pages": m.Parse.Pages, "total": size, "offset": off, "next": end,
+			"more": end < size, "text": text, "dir": path.Dir(m.Parse.MD)}, nil
 	}
 	return nil, apiError{http.StatusNotFound, "没有这个课件"}
 }
@@ -442,7 +445,7 @@ func (s *Server) testMinerU(_ http.ResponseWriter, r *http.Request) (any, error)
 func (s *Server) classroomPagePreview(_ http.ResponseWriter, r *http.Request) (any, error) {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
-	out, err := s.Lib.PreviewClassroomPage(r.Context(), r.PathValue("id"), q.Get("file"), q.Get("rev"), page)
+	out, err := s.Lib.Boards.PreviewClassroomPage(r.Context(), r.PathValue("id"), q.Get("file"), q.Get("rev"), page)
 	return out, studyError(err)
 }
 
@@ -451,7 +454,7 @@ func (s *Server) displayedCoursewarePage(_ http.ResponseWriter, r *http.Request)
 	if len(text) == 0 || len(text) > 8192 {
 		return nil, badRequest("快照文字长度无效")
 	}
-	match, err := s.Lib.DisplayedPDFPage(r.Context(), r.PathValue("id"), text)
+	match, err := s.Lib.Boards.DisplayedPDFPage(r.Context(), r.PathValue("id"), text)
 	return map[string]any{"match": match}, studyError(err)
 }
 
@@ -476,5 +479,5 @@ func (s *Server) searchCourseware(_ http.ResponseWriter, r *http.Request) (any, 
 	if limit <= 0 || limit > 30 {
 		limit = 8
 	}
-	return s.Lib.SearchCourseware(ctx, ids, q.Get("q"), limit)
+	return s.Lib.Boards.SearchCourseware(ctx, ids, q.Get("q"), limit)
 }

@@ -28,7 +28,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/walkerkiller/coursive/daemon/internal/bootstrap"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 type services struct{ call C.CoursiveService }
@@ -80,7 +80,7 @@ func (s services) invoke(ctx context.Context, q nativeRequest) (nativeReply, err
 		return out, e
 	}
 	if out.Limit {
-		return out, library.ErrStudyLimit
+		return out, canvas.ErrStudyLimit
 	}
 	if out.Error != "" {
 		return out, errors.New(out.Error)

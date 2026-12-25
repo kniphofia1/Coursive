@@ -22,7 +22,7 @@ func TestScheduleCommitFailureRestoresSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := l.Abs("schedule.json")
+	file := l.Abs(l.Native.Snapshot().Personal().Dir() + "/space.json")
 	before, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -69,8 +69,8 @@ func TestScheduleReindexRestoresOnlyLibrarySnapshot(t *testing.T) {
 		t.Fatalf("regular snapshot did not rebuild the schedule: %+v, %v", got, err)
 	}
 
-	snapshot := l.Abs(scheduleSnapshot)
-	outside := filepath.Join(t.TempDir(), scheduleSnapshot)
+	snapshot := l.Abs(l.Native.Snapshot().Personal().Dir() + "/space.json")
+	outside := filepath.Join(t.TempDir(), "space.json")
 	body, err := os.ReadFile(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -85,8 +85,8 @@ func TestScheduleReindexRestoresOnlyLibrarySnapshot(t *testing.T) {
 		t.Skipf("cannot create symlink for fixture: %v", err)
 	}
 	clearIndex()
-	if _, err := l.Reindex(ctx); err != nil {
-		t.Fatal(err)
+	if _, err := l.Reindex(ctx); err == nil {
+		t.Fatal("accepted symlinked space manifest")
 	}
 	if _, err := st.ScheduleItem(ctx, item.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("outside snapshot was imported: %v", err)
@@ -108,7 +108,7 @@ func TestScheduleAgentDuplicateKeepsLMSOrdering(t *testing.T) {
 	if err != nil || !duplicate || result != external {
 		t.Fatalf("earlier imported assignment did not win: %+v, %t, %v", result, duplicate, err)
 	}
-	if _, err := os.Stat(l.Abs(scheduleSnapshot)); !os.IsNotExist(err) || journals(t, l) != 0 {
+	if _, err := os.Stat(l.Abs("schedule.json")); !os.IsNotExist(err) || journals(t, l) != 0 {
 		t.Fatalf("matching a readonly assignment published files: %v", err)
 	}
 }

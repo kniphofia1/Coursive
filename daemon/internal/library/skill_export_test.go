@@ -3,10 +3,14 @@ package library
 import (
 	"encoding/json"
 	"errors"
+	publisher "github.com/walkerkiller/coursive/daemon/internal/export"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestSkillExportRefreshesCoursewareMarkdown(t *testing.T) {
@@ -20,11 +24,11 @@ func TestSkillExportRefreshesCoursewareMarkdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyDir := ParsedDir(legacy.Path)
+	legacyDir := canvas.ParsedDir(legacy.Path)
 	if _, _, err := writeCoursewareFixture(l.Abs(legacyDir), "Legacy Markdown"); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.SetParse(ctx, legacy, &ParseInfo{State: "done", Pages: 3, MD: legacyDir + "/full.md"}); err != nil {
+	if err := l.SetParse(ctx, legacy, &canvas.ParseInfo{State: "done", Pages: 3, MD: legacyDir + "/full.md"}); err != nil {
 		t.Fatal(err)
 	}
 	generate := func(heading string) string {
@@ -35,11 +39,11 @@ func TestSkillExportRefreshesCoursewareMarkdown(t *testing.T) {
 		if err != nil || !changed {
 			t.Fatalf("parse = %t, %v", changed, err)
 		}
-		asset, err := l.coursewareAt(ctx, "one", original.Path)
+		asset, err := l.CoursewareAt(ctx, "one", original.Path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return l.Abs(CoursewareInfo(asset).Parse.MD)
+		return l.Abs(canvas.CoursewareInfo(asset).Parse.MD)
 	}
 	before := generate("Markdown A")
 	lec, err := l.Store.Lecture(ctx, "one")
@@ -47,7 +51,7 @@ func TestSkillExportRefreshesCoursewareMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	materials := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据", "materials")
+	materials := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据", "materials")
 	parsed := filepath.Join(materials, "课件.pdf.md")
 	read := func(file, want string) {
 		t.Helper()
@@ -151,7 +155,7 @@ func TestSkillExportRefreshesCoursewareMarkdown(t *testing.T) {
 	if err := os.Remove(after); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("export could not verify the previous output: %v", err)
 	}
 	read(parsed, "edited export")
@@ -173,11 +177,11 @@ func TestSkillExportKeepsEditedCoursewareMarkdown(t *testing.T) {
 	if n, err := l.ExportSkill(ctx, dst); err != nil || n != 1 {
 		t.Fatalf("initial export = %d, %v", n, err)
 	}
-	derived := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据", "materials", "课件.pdf.md")
+	derived := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据", "materials", "课件.pdf.md")
 	if err := os.WriteFile(derived, []byte("My edited guide"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Errorf("edited output should produce a conflict: %v", err)
 	}
 	if got, err := os.ReadFile(derived); err != nil || string(got) != "My edited guide" {
@@ -203,7 +207,7 @@ func TestSkillExportUpdatesOwnershipBeforeLaterConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	raw := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据")
+	raw := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据")
 	outA, outB := filepath.Join(raw, "materials", "A.pdf.md"), filepath.Join(raw, "materials", "B.pdf.md")
 	check := func(file, want string) {
 		t.Helper()
@@ -229,7 +233,7 @@ func TestSkillExportUpdatesOwnershipBeforeLaterConflict(t *testing.T) {
 	if err := os.WriteFile(outB, []byte("Edited second parse"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.ExportSkill(ctx, dst); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("edit conflict = %v", err)
 	}
 	check(outA, "updated first parse")
@@ -297,7 +301,7 @@ func TestSkillExportKeepsActiveMarkdownAfterCaseOnlyChange(t *testing.T) {
 	if n, err := l.ExportSkill(ctx, dst); err != nil || n != 1 {
 		t.Fatalf("case change export = %d, %v", n, err)
 	}
-	output := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据", "materials", "a.pdf.md")
+	output := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据", "materials", "a.pdf.md")
 	if body, err := os.ReadFile(output); err != nil || string(body) != files["full.md"] {
 		t.Fatalf("active Markdown = %q, %v", body, err)
 	}
@@ -329,20 +333,20 @@ func TestSkillExportRecognizesInterruptedPublish(t *testing.T) {
 				}
 			}
 			export()
-			raw := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据")
+			raw := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据")
 			opened, err := os.OpenRoot(raw)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer opened.Close()
-			ownership, err := readSkillMarkdownOwnership(ctx, opened, "os", "one")
+			ownership, err := publisher.ReadSkillMarkdownOwnership(ctx, opened, "os", "one")
 			if err != nil {
 				t.Fatal(err)
 			}
 			const name = "A.pdf.md"
 			const pending = "second result"
-			ownership.Files[name] = skillMarkdownRevision{Published: materialHash([]byte("first result")), Pending: materialHash([]byte(pending))}
-			if err := writeRootedJSON(opened, skillMarkdownOwnershipFile, ownership); err != nil {
+			ownership.Files[name] = publisher.SkillMarkdownRevision{Published: vault.MaterialHash([]byte("first result")), Pending: vault.MaterialHash([]byte(pending))}
+			if err := vault.WriteRootedJSON(opened, publisher.SkillMarkdownOwnershipFile, ownership); err != nil {
 				t.Fatal(err)
 			}
 			output := filepath.Join(raw, "materials", name)
@@ -357,8 +361,8 @@ func TestSkillExportRecognizesInterruptedPublish(t *testing.T) {
 			if body, err := os.ReadFile(output); err != nil || string(body) != want {
 				t.Fatalf("recovered output = %q, %v", body, err)
 			}
-			actual, err := readSkillMarkdownOwnership(ctx, opened, "os", "one")
-			if err != nil || actual.Files[name] != (skillMarkdownRevision{Published: materialHash([]byte(want))}) {
+			actual, err := publisher.ReadSkillMarkdownOwnership(ctx, opened, "os", "one")
+			if err != nil || actual.Files[name] != (publisher.SkillMarkdownRevision{Published: vault.MaterialHash([]byte(want))}) {
 				t.Fatalf("recovered ownership = %+v, %v", actual.Files, err)
 			}
 		})
@@ -377,7 +381,7 @@ func TestSkillExportPreservesNonRegularCoursewareDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	conflict := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据", "materials", "课件.pdf.md")
+	conflict := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据", "materials", "课件.pdf.md")
 	if err := os.MkdirAll(conflict, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +405,7 @@ func TestSkillExportKeepsLastSubtitleWhenSourceDisappears(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	raw := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据")
+	raw := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据")
 	subtitle := filepath.Join(raw, "transcript", "os_one.srt")
 	if n, err := l.ExportSkill(ctx, dst); err != nil || n != 1 {
 		t.Fatalf("initial export = %d, %v", n, err)
@@ -436,12 +440,12 @@ func TestSkillExportPreservesDirectoryOccupyingSubtitlePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	raw := filepath.Join(dst, "raw", "操作系统", l.lectureDirName(lec), "原始数据")
+	raw := filepath.Join(dst, "raw", "操作系统", l.LectureDirName(lec), "原始数据")
 	occupied := filepath.Join(raw, "transcript", "os_one.srt")
 	if err := os.MkdirAll(occupied, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := l.ExportSkill(ctx, dst); n != 0 || !errors.Is(err, ErrStudyConflict) {
+	if n, err := l.ExportSkill(ctx, dst); n != 0 || !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("export with occupied path = %d, %v", n, err)
 	}
 	if info, err := os.Stat(occupied); err != nil || !info.IsDir() {
@@ -458,7 +462,7 @@ func TestSkillExportRefusesLinkedOutputDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lectureDir := filepath.Join("raw", "操作系统", l.lectureDirName(lec))
+	lectureDir := filepath.Join("raw", "操作系统", l.LectureDirName(lec))
 	for name, rel := range map[string]string{
 		"raw":     "raw",
 		"lecture": lectureDir,
@@ -473,7 +477,7 @@ func TestSkillExportRefusesLinkedOutputDirectories(t *testing.T) {
 			if err := os.Symlink(outside, link); err != nil {
 				t.Skipf("cannot create symlink for fixture: %v", err)
 			}
-			if n, err := l.ExportSkill(t.Context(), dst); n != 0 || !errors.Is(err, ErrStudyInvalid) {
+			if n, err := l.ExportSkill(t.Context(), dst); n != 0 || !errors.Is(err, canvas.ErrStudyInvalid) {
 				t.Fatalf("export through linked directory = %d, %v", n, err)
 			}
 			if got, err := os.ReadDir(outside); err != nil || len(got) != 0 {

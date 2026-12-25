@@ -94,6 +94,15 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 	if board == nil || board["version"] == nil || board["layers"] == nil {
 		return s, ErrInvalid
 	}
+	var prior struct {
+		Cards   []document `json:"objects"`
+		Strokes []document `json:"strokes"`
+	}
+	if previous.Document != nil {
+		if err := json.Unmarshal(previous.Document, &prior); err != nil {
+			return s, err
+		}
+	}
 	for _, group := range groups {
 		if group.dir == "ink" && retainInk {
 			for key, hash := range previous.parts {
@@ -115,21 +124,15 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 		board[group.field] = json.RawMessage("[]")
 		seen := map[string]bool{}
 		order := make([]string, 0, len(rows))
-		var priorInk map[string]json.RawMessage
-		if group.dir == "ink" && previous.Document != nil {
-			var prior struct {
-				Strokes []document `json:"strokes"`
+		priorRows := map[string]document{}
+		switch group.dir {
+		case "cards":
+			for _, row := range prior.Cards {
+				priorRows[stringField(row, "id")] = row
 			}
-			if err := json.Unmarshal(previous.Document, &prior); err != nil {
-				return s, err
-			}
-			priorInk = make(map[string]json.RawMessage, len(prior.Strokes))
+		case "ink":
 			for _, row := range prior.Strokes {
-				b, err := json.Marshal(row)
-				if err != nil {
-					return s, err
-				}
-				priorInk[string(row["id"])] = b
+				priorRows[stringField(row, "id")] = row
 			}
 		}
 		var changedInk []document
@@ -139,6 +142,7 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 				return s, ErrInvalid
 			}
 			seen[id] = true
+			inheritExtensions(row, priorRows[id], group.dir == "ink")
 			order = append(order, id)
 			key := digest([]byte(id))
 			r := record{SchemaVersion: SchemaVersion, Value: row}
@@ -147,7 +151,11 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 				if err != nil {
 					return s, err
 				}
-				if old := previous.parts["ink/"+key]; old != "" && bytes.Equal(canonical, priorInk[string(row["id"])]) {
+				priorInk, err := json.Marshal(priorRows[id])
+				if err != nil {
+					return s, err
+				}
+				if old := previous.parts["ink/"+key]; old != "" && bytes.Equal(canonical, priorInk) {
 					s.parts["ink/"+key] = old
 				} else {
 					changedInk = append(changedInk, row)
@@ -199,7 +207,7 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 
 type readBlob func(string, string) ([]byte, error)
 
-func decode(parts map[string]string, read readBlob) ([]byte, error) {
+func decode(parts map[string]string, read readBlob, extend func(string, document) error) ([]byte, error) {
 	b, err := read("board/state", parts["board/state"])
 	if err != nil {
 		return nil, err
@@ -268,6 +276,9 @@ func decode(parts map[string]string, read readBlob) ([]byte, error) {
 				if !ok {
 					return nil, ErrInvalid
 				}
+				if err := extend(key, row); err != nil {
+					return nil, err
+				}
 				records = append(records, record{Value: row})
 			} else {
 				b, e := read(key, hash)
@@ -288,6 +299,9 @@ func decode(parts map[string]string, read readBlob) ([]byte, error) {
 				}
 				if g.dir == "cards" {
 					if err := readCard(r.Value); err != nil {
+						return nil, err
+					}
+					if err := extend(key, r.Value); err != nil {
 						return nil, err
 					}
 				}

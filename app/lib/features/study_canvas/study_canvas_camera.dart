@@ -1,29 +1,81 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'study_viewport.dart';
+import 'canvas_camera_motion.dart';
+import 'canvas_dynamics.dart' show centeredCardView;
 
-extension _CanvasCamera on StudyCanvasState {
-  Offset _world(Offset p) => (p - document!.camera) / document!.zoom;
-  StudyTool get _brushTool =>
-      _brush.family == 'highlighter' ? StudyTool.highlighter : StudyTool.pen;
-  bool get _ink => _tool == StudyTool.pen || _tool == StudyTool.highlighter;
-  bool get _writing =>
-      _ink || _tool == StudyTool.eraser || _tool == StudyTool.region;
-  void _cameraChanged() {
-    _motion.interrupt();
-    _motion.queueFrame();
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'study_card.dart';
+import 'study_document.dart';
+import 'study_viewport_culling.dart';
+
+class ViewportController extends ViewportBase with StudyViewport {
+  ViewportController(super.canvasScope);
+  @override
+  late final motion = CameraController(canvasScope.mount, _publishCamera);
+  @override
+  Size get size => motion.viewport;
+  @override
+  ValueNotifier<int> get cameraRevision => motion.revision;
+  @override
+  AnimationController get fly => motion.fly;
+  @override
+  final visibility = StudyViewportCulling();
+  @override
+  Timer? viewportTimer;
+  @override
+  void releaseOverviewReaders() {
+    if (canvasScope.input.pdfPinching) return;
+    visibility.endPinch();
+    if (visibility.overview &&
+        canvasScope.reader.pdfBodies.values.any((key) => key.currentState != null)) {
+      visibility.revision.value++;
+    }
+  }
+
+  @override
+  ViewportTransform get transform => ViewportTransform.of(document!);
+  @override
+  Offset toWorld(Offset p) => transform.world(p);
+  @override
+  Offset toScreen(Offset p) => transform.screen(p);
+  @override
+  StudyTool get brushTool =>
+      canvasScope.tools.brush.family == 'highlighter' ? StudyTool.highlighter : StudyTool.pen;
+  @override
+  bool get inking =>
+      canvasScope.tools.activeTool == StudyTool.pen || canvasScope.tools.activeTool == StudyTool.highlighter;
+  @override
+  bool get writing =>
+      inking ||
+      canvasScope.tools.activeTool == StudyTool.eraser ||
+      canvasScope.tools.activeTool == StudyTool.region;
+  @override
+  void cameraChanged() {
+    motion.interrupt();
+    motion.queueFrame();
   }
 
   void _publishCamera() {
     final d = document;
     if (!mounted || d == null) return;
-    _motion.syncZoom(d);
-    _camera.value++;
-    _scheduleViewportSave();
-    _visibility.cameraMoved(_visibleWorld, d.zoom);
+    motion.syncZoom(d);
+    cameraRevision.value++;
+    scheduleViewportSave();
+    visibility.cameraMoved(visibleWorld, d.zoom, pinching: canvasScope.input.pdfPinching);
   }
 
-  void _flyTo(Offset camera, double zoom) {
+  @override
+  void flyTo(Offset camera, double zoom) {
     final d = document!;
-    _motion.flyTo(
+    motion.flyTo(
       d,
       camera,
       zoom,
@@ -32,78 +84,81 @@ extension _CanvasCamera on StudyCanvasState {
     );
   }
 
-  void _scroll(PointerSignalEvent e) {
+  @override
+  void scroll(PointerSignalEvent e) {
     if (e is! PointerScrollEvent ||
-        _links.press != null ||
-        _contacts.active ||
-        _overControls(e.position, includePdf: _tool != StudyTool.pan) ||
-        (_tool == StudyTool.select &&
-            _overReader(e.localPosition) &&
+        canvasScope.edits.links.press != null ||
+        canvasScope.input.contacts.active ||
+        canvasScope.input.overControls(
+          e.position,
+          includePdf: canvasScope.tools.activeTool != StudyTool.pan,
+        ) ||
+        (canvasScope.tools.activeTool == StudyTool.select &&
+            canvasScope.input.overReader(e.localPosition) &&
             !HardwareKeyboard.instance.isMetaPressed &&
             !HardwareKeyboard.instance.isControlPressed)) {
       return;
     }
     GestureBinding.instance.pointerSignalResolver.register(e, (_) {
       final d = document!;
-      if (HardwareKeyboard.instance.isMetaPressed ||
-          HardwareKeyboard.instance.isControlPressed) {
-        _motion.zoomBy(d, e.localPosition, math.exp(-e.scrollDelta.dy * .002));
-      } else {
-        _motion.interrupt();
-        _motion.position(d, d.camera - e.scrollDelta);
-      }
+      motion.wheel(d, e.localPosition, e.scrollDelta,
+        windows: defaultTargetPlatform == TargetPlatform.windows && e.kind == PointerDeviceKind.mouse,
+        zooming: HardwareKeyboard.instance.isMetaPressed || HardwareKeyboard.instance.isControlPressed,
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+        isCurrent: () => identical(d, document),
+      );
     });
   }
 
-  void _zoomBy(double factor) =>
-      _motion.zoomBy(document!, _viewport.center(Offset.zero), factor);
-
-  void _centerCard(StudyCard card) {
-    final bounds = card.visualBounds;
-    final area = _openArea();
-    if (bounds.isEmpty || area.isEmpty) return;
-    final zoom = math
-        .min(area.width / bounds.width, area.height / bounds.height)
-        .clamp(.05, 1.25)
-        .toDouble();
-    _flyTo(area.center - bounds.center * zoom, zoom);
+  @override
+  void zoomBy(double factor) {
+    final area = canvasScope.evidence.openArea(mayDismiss: false);
+    motion.zoomBy(document!, area.isEmpty ? size.center(Offset.zero) : area.center, factor);
   }
 
-  void _fit({bool animate = true}) {
+  @override
+  void centerCard(StudyCard card) {
+    final target = centeredCardView(card.visualBounds, canvasScope.evidence.openArea());
+    if (target != null) flyTo(target.$1, target.$2);
+  }
+
+  @override
+  void fit({bool animate = true}) {
     final d = document!;
-    final cards = d.cards.where((a) => a.onCanvas && d.visible(a.layer));
-    var r = cards.isEmpty
-        ? const Rect.fromLTWH(0, 0, 880, 550)
-        : cards.first.rect;
-    for (final c in cards) {
-      r = r.expandToInclude(c.rect);
+    Rect? extent;
+    void include(Rect r) {
+      if (r.isFinite) extent = extent?.expandToInclude(r) ?? r;
     }
-    _fitBounds(r, animate: animate);
+    for (final c in d.cards) {
+      if (c.onCanvas && d.visible(c.layer)) include(c.visualBounds);
+    }
+    for (final s in d.strokes) {
+      if (d.strokeVisible(s)) include(s.bounds);
+    }
+    for (final item in d.pluginObjects) {
+      include(item.rect);
+    }
+    fitBounds(extent ?? const Rect.fromLTWH(0, 0, 880, 550), animate: animate);
   }
 
-  void _fitBounds(Rect r, {bool animate = true}) {
+  @override
+  void fitBounds(Rect r, {bool animate = true}) {
     final d = document!;
-    final zoom = math
-        .min(
-          (_viewport.width - 100) / r.width,
-          (_viewport.height - 100) / r.height,
-        )
-        .clamp(.05, 1.5)
-        .toDouble();
-    final camera = _viewport.center(Offset.zero) - r.center * zoom;
+    final available = canvasScope.evidence.openArea(mayDismiss: false);
+    if (!r.isFinite || available.isEmpty) return;
+    final area = available.shortestSide > 80 ? available.deflate(24) : available;
+    final zoom = math.min(area.width / math.max(1, r.width), area.height / math.max(1, r.height))
+        .clamp(.05, 1.5).toDouble();
+    final camera = area.center - r.center * zoom;
     if (animate) {
-      _flyTo(camera, zoom);
+      flyTo(camera, zoom);
     } else {
       d.camera = camera;
       d.zoom = zoom;
-      _cameraChanged();
+      cameraChanged();
     }
   }
 
-  Rect get _visibleWorld => Rect.fromLTWH(
-    -document!.camera.dx / document!.zoom,
-    -document!.camera.dy / document!.zoom,
-    _viewport.width / document!.zoom,
-    _viewport.height / document!.zoom,
-  );
+  @override
+  Rect get visibleWorld => transform.visible(size);
 }

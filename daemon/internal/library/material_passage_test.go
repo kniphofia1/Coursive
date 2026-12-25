@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestMaterialPassagesReadBoundedTextAndOnlyPreparedPDF(t *testing.T) {
@@ -26,7 +28,7 @@ func TestMaterialPassagesReadBoundedTextAndOnlyPreparedPDF(t *testing.T) {
 	if err != nil || a.Text != "😀" || a.NextOffset != 3 {
 		t.Fatal(a, err)
 	}
-	if _, err = lib.MaterialPassage(ctx, n.ID, "note.md", 2, 2, nil); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = lib.MaterialPassage(ctx, n.ID, "note.md", 2, 2, nil); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal(err)
 	}
 	b, err := lib.MaterialPassage(ctx, n.ID, "note.md", 1, 2, nil)
@@ -37,7 +39,7 @@ func TestMaterialPassagesReadBoundedTextAndOnlyPreparedPDF(t *testing.T) {
 		t.Fatal(err)
 	}
 	parser := new(fixtureParser)
-	if _, err = lib.MaterialPassage(ctx, n.ID, "paper.pdf", 0, 8, parser); !errors.Is(err, ErrCoursewareUnparsed) || parser.count.Load() != 0 {
+	if _, err = lib.MaterialPassage(ctx, n.ID, "paper.pdf", 0, 8, parser); !errors.Is(err, canvas.ErrCoursewareUnparsed) || parser.count.Load() != 0 {
 		t.Fatal(err)
 	}
 	if _, err = lib.PrepareFolderPDF(ctx, n.ID, "paper.pdf", parser); err != nil {
@@ -48,10 +50,10 @@ func TestMaterialPassagesReadBoundedTextAndOnlyPreparedPDF(t *testing.T) {
 		t.Fatal(b, err)
 	}
 	before := b.Fingerprint
-	if len(lib.materialKeys) != 1 {
-		t.Fatalf("expected one cached original, got %d", len(lib.materialKeys))
+	if len(lib.Keys.Values) != 1 {
+		t.Fatalf("expected one cached original, got %d", len(lib.Keys.Values))
 	}
-	name := lib.Abs("notebooks/" + strings.TrimPrefix(n.ID, "nb:") + "/materials/paper.pdf")
+	name := lib.Abs(lib.Native.Snapshot().Spaces[n.SpaceID].Dir() + "/materials/paper.pdf")
 	st, err := os.Stat(name)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +64,7 @@ func TestMaterialPassagesReadBoundedTextAndOnlyPreparedPDF(t *testing.T) {
 	if err = os.Chtimes(name, st.ModTime(), st.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.MaterialPassage(ctx, n.ID, "paper.pdf", 0, 8, parser); !errors.Is(err, ErrCoursewareUnparsed) {
+	if _, err = lib.MaterialPassage(ctx, n.ID, "paper.pdf", 0, 8, parser); !errors.Is(err, canvas.ErrCoursewareUnparsed) {
 		t.Fatalf("changed original reused its old parse: %v", err)
 	}
 	if _, err = lib.PrepareFolderPDF(ctx, n.ID, "paper.pdf", parser); err != nil {
@@ -92,10 +94,10 @@ func TestVerifyLongMaterialRangeReturnsCheckedPreview(t *testing.T) {
 	if err != nil || len([]rune(got.Text)) != 3000 || got.End != 3006 {
 		t.Fatal(got.End, err)
 	}
-	if _, err = l.VerifyMaterialPassage(ctx, c.ID, "long.md", 8000, 10, nil, hash); !errors.Is(err, ErrMaterialEvidenceStale) {
+	if _, err = l.VerifyMaterialPassage(ctx, c.ID, "long.md", 8000, 10, nil, hash); !errors.Is(err, canvas.ErrMaterialEvidenceStale) {
 		t.Fatal(err)
 	}
-	if _, err = l.VerifyMaterialPassage(ctx, c.ID, "long.md", 0, 3005, nil, hash); !errors.Is(err, ErrMaterialEvidenceStale) {
+	if _, err = l.VerifyMaterialPassage(ctx, c.ID, "long.md", 0, 3005, nil, hash); !errors.Is(err, canvas.ErrMaterialEvidenceStale) {
 		t.Fatal(err)
 	}
 }

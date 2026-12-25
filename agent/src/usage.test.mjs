@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -163,8 +163,6 @@ test("calls sharing a millisecond are not skipped across pages", async () => {
 
 test("backfill imports every assistant message once", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "usage-bf-"));
-	const sessions = join(dir, "sessions", "nested");
-	await mkdir(sessions, { recursive: true });
 	const lines = [
 		{ type: "session", id: "s1", version: 3 },
 		{ type: "message", message: { role: "user", content: "hi", timestamp: 1 } },
@@ -172,14 +170,63 @@ test("backfill imports every assistant message once", async () => {
 		{ type: "message", message: { role: "toolResult", content: [], timestamp: 2 } },
 		{ type: "message", message: msg(at("2026-10-05", 10)) },
 	];
-	await writeFile(join(sessions, "x.jsonl"), lines.map((l) => JSON.stringify(l)).join("\n"));
+	const sessions = { async *logs() { yield lines.map((l) => JSON.stringify(l)).join("\n"); } };
 	const l = new UsageLedger(dir);
 	await l.record(entryFrom(msg(at("2026-10-05", 10)), { session_id: "s1" })); // already live-recorded
-	assert.equal(await l.backfill(join(dir, "sessions")), 1);
-	assert.equal(await l.backfill(join(dir, "sessions")), 0);
+	assert.equal(await l.backfill(sessions), 1);
+	assert.equal(await l.backfill(sessions), 0);
 	const all = await l.entries();
 	assert.equal(all.length, 2);
 	assert.ok(all.every((e) => e.session_id === "s1"));
 	assert.match(await readFile(l.path, "utf8"), /"backfill":true/);
 	assert.equal(localDay(all[0].ts), "2026-10-05");
+});
+
+test("a torn ledger tail survives pruning and cannot consume the next complete call", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "usage-tail-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const ledger = new UsageLedger(dir);
+	const now = Date.now();
+	const broken = '{"ts":123,"input":';
+	await appendFile(ledger.path, JSON.stringify(entryFrom(msg(1))) + "\n" + broken);
+	assert.equal(await ledger.prune(now), 1);
+	await ledger.record(entryFrom(msg(now)));
+	assert.match(await readFile(ledger.path, "utf8"), /^\{"ts":123,"input":\n/);
+	assert.deepEqual((await new UsageLedger(dir).entries()).map(e => e.ts), [now]);
+});
+
+test("unreadable usage cannot masquerade as an empty ledger or start backfill", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "usage-denied-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const ledger = new UsageLedger(dir);
+	await mkdir(ledger.path);
+	let opened = false;
+	await assert.rejects(ledger.backfill({ async *logs() { opened = true; } }));
+	assert.equal(opened, false);
+	await assert.rejects(ledger.prune());
+});
+
+test("an interrupted backfill marker cannot suppress retry or duplicate a call", async t => {
+	const dir = await mkdtemp(join(tmpdir(), "usage-retry-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const ledger = new UsageLedger(dir);
+	await appendFile(ledger.path, '{"backfill":true,"ts":');
+	const sessions = { async *logs() {
+		yield JSON.stringify({ type: "message", message: msg(Date.now()) });
+	} };
+	assert.equal(await ledger.backfill(sessions), 1);
+	assert.equal(await ledger.backfill(sessions), 0);
+	assert.equal((await ledger.entries()).length, 1);
+});
+
+test("appending and pruning both preserve private usage records", { skip: process.platform === "win32" }, async t => {
+	const dir = await mkdtemp(join(tmpdir(), "usage-mode-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const ledger = new UsageLedger(dir);
+	await ledger.record(entryFrom(msg(1)));
+	await chmod(ledger.path, 0o644);
+	await ledger.record(entryFrom(msg(Date.now())));
+	assert.equal((await stat(ledger.path)).mode & 0o777, 0o600);
+	assert.equal(await ledger.prune(), 1);
+	assert.equal((await stat(ledger.path)).mode & 0o777, 0o600);
 });

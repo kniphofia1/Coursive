@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"golang.org/x/text/unicode/norm"
 	"io/fs"
 	"os"
@@ -41,25 +43,56 @@ func includeSyncFile(rel string, video *bool) bool { return !isVideo(rel) || vid
 // IsMedia reports whether rel is a video or audio file.
 func IsMedia(rel string) bool { return media[strings.ToLower(path.Ext(rel))] }
 
-// libraryFile reports whether a library-relative path is user data worth
-// carrying: not the index (rebuilt from the files), not hidden working
-// folders (.cache, .mirror-journal, sync conflicts), not partial downloads.
+// Only named v5 entities enter replication or backups. Validate directory
+// boundaries before walking them so even an unreadable private cache stays local.
 func libraryFile(rel string, withMedia bool) bool {
-	for _, seg := range strings.Split(rel, "/") {
-		if strings.HasPrefix(seg, ".") {
+	if rel == "migration-aliases.json" {
+		return true
+	}
+	rel = norm.NFC.String(rel)
+	if !portablePath(rel) || !withMedia && IsMedia(rel) {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) < 3 || parts[0] != "spaces" || !spaces.IsDirectoryKey(parts[1]) {
+		return false
+	}
+	for _, seg := range parts {
+		switch strings.ToLower(seg) {
+		case "library.migrating", "library.v4.bak", "library.db", "device.db", "learning.db", "sync.json", "keys.json", "seal.key", "auth.json":
+			return false
+		}
+		if strings.HasPrefix(seg, ".") || strings.HasSuffix(seg, ".db-shm") || strings.HasSuffix(seg, ".db-wal") || strings.HasSuffix(seg, ".part") || strings.HasSuffix(seg, ".part.json") || strings.HasSuffix(seg, ".tmp") || strings.HasSuffix(seg, ".moving") {
 			return false
 		}
 	}
-	base := path.Base(rel)
-	switch {
-	case strings.HasPrefix(rel, "library.db"),
-		strings.HasSuffix(base, ".part"), strings.HasSuffix(base, ".part.json"),
-		strings.HasSuffix(base, ".tmp"), strings.HasSuffix(base, ".moving"):
-		return false
-	case IsMedia(rel):
-		return withMedia
+	switch parts[2] {
+	case "space.json", "activity.json":
+		return len(parts) == 3
+	case "materials":
+		return len(parts) >= 4
+	case "activity", "quizzes":
+		return len(parts) == 4 && strings.HasSuffix(parts[3], ".json")
+	case "conversations":
+		if len(parts) != 5 || !digestOK(parts[3]) {
+			return false
+		}
+		switch parts[4] {
+		case "conversation.json", "tree.json", "turns.jsonl":
+			return true
+		}
+	case "canvases":
+		if len(parts) < 5 || !spaces.IsDirectoryKey(parts[3]) {
+			return false
+		}
+		switch parts[4] {
+		case "canvas.json", "study-memory.json", "memory.md", "memory.md.edited", "reading.json":
+			return len(parts) == 5
+		case "study-parts", "drafts", "study-assets", "study-drafts", "desk-drafts", "reading", "study-reading", "study-memory", "materials":
+			return len(parts) >= 6
+		}
 	}
-	return true
+	return false
 }
 
 // dataFiles are the assistant's portable data under the data directory.
@@ -74,14 +107,15 @@ var dataFiles = []string{
 	"agent/usage.jsonl",
 }
 
-var dataDirs = []string{"agent/sessions", "agent/bot", "profile"}
+var dataDirs = []string{"agent/bot", "profile", "agent/attachments"}
 
 // File is one file of the data set.
 type File struct {
-	Path    string    // "library/…" or "data/…"
-	Abs     string    // on this device
-	Size    int64     //
-	ModTime time.Time //
+	revision fs.FileInfo
+	Path     string    // "library/…" or "data/…"
+	Abs      string    // on this device
+	Size     int64     //
+	ModTime  time.Time //
 }
 
 // Roots locates the data on this device.
@@ -113,6 +147,9 @@ func (r Roots) Abs(p string) (string, bool) {
 }
 
 func dataAllowed(rel string) bool {
+	if strings.HasPrefix(rel, pool) {
+		return validAttachmentPath(rel)
+	}
 	if name, ok := strings.CutPrefix(rel, "profile/"); ok {
 		return dp.Allowed(name)
 	}
@@ -121,15 +158,20 @@ func dataAllowed(rel string) bool {
 			return true
 		}
 	}
-	for _, d := range dataDirs {
-		if strings.HasPrefix(rel, d+"/") && !strings.Contains(rel[len(d)+1:], "..") {
-			for _, seg := range strings.Split(rel, "/") {
-				if strings.HasPrefix(seg, ".") || strings.EqualFold(seg, "keys.json") || strings.EqualFold(seg, "seal.key") || strings.HasSuffix(seg, ".tmp") || strings.HasSuffix(seg, ".part.json") || strings.HasSuffix(seg, ".part") || strings.HasSuffix(seg, ".moving") {
-					return false
-				}
-			}
-			return true
+	switch rel {
+	case "agent/bot/bot.json", "agent/bot/proposals.json", "agent/bot/runs.jsonl":
+		return true
+	}
+	if !portablePath(norm.NFC.String(rel)) {
+		return false
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
 		}
+	}
+	if strings.HasPrefix(rel, "agent/bot/memory/") {
+		return strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".md.edited")
 	}
 	return false
 }
@@ -155,11 +197,6 @@ func (r Roots) checkLibraryBaseline(base map[string]folderEntry, local map[strin
 	}
 	for p, v := range base {
 		if strings.HasPrefix(p, "library/") && v.Deleted == 0 {
-			// Removing the last course leaves the initialized courses directory.
-			st, err := os.Lstat(filepath.Join(r.Library, "courses"))
-			if err == nil && st.IsDir() {
-				return nil
-			}
 			return fmt.Errorf("资料库目录当前为空或未就绪，已阻止发布批量删除")
 		}
 	}
@@ -168,11 +205,15 @@ func (r Roots) checkLibraryBaseline(base map[string]folderEntry, local map[strin
 
 // ScanLibrary lists the library's files, sorted by path.
 func (r Roots) ScanLibrary(withMedia bool) ([]File, error) {
+	return r.scanLibrary(r.Library, withMedia)
+}
+
+func (r Roots) scanLibrary(start string, withMedia bool) ([]File, error) {
 	if err := checkScanRoot(r.Library); err != nil {
 		return nil, err
 	}
 	var out []File
-	err := filepath.WalkDir(r.Library, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -182,8 +223,24 @@ func (r Roots) ScanLibrary(withMedia bool) ([]File, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && strings.HasPrefix(d.Name(), ".") {
+			if rel == "." || rel == "spaces" {
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") || !strings.HasPrefix(rel, "spaces/") {
 				return filepath.SkipDir
+			}
+			// No descendant of a private space cache can pass libraryFile.
+			switch strings.Count(rel, "/") {
+			case 1:
+				if !spaces.IsDirectoryKey(norm.NFC.String(d.Name())) {
+					return filepath.SkipDir
+				}
+			case 2:
+				switch d.Name() {
+				case "materials", "canvases", "conversations", "activity", "quizzes":
+				default:
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -194,7 +251,10 @@ func (r Roots) ScanLibrary(withMedia bool) ([]File, error) {
 		if err != nil {
 			return err
 		}
-		out = append(out, File{Path: "library/" + rel, Abs: p, Size: fi.Size(), ModTime: fi.ModTime()})
+		if strings.Contains(rel, "/study-assets/chat-attachments/") && fi.Size() > 20<<20 {
+			return nil
+		}
+		out = append(out, File{revision: fi, Path: "library/" + rel, Abs: p, Size: fi.Size(), ModTime: fi.ModTime()})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -205,6 +265,12 @@ var errProfileUnavailable = errors.New("个人资料或头像不可用，本轮�
 
 // ScanData lists portable files; an unreadable subtree is not a deletion.
 func (r Roots) ScanData() ([]File, error) {
+	return r.scanData(nil, nil)
+}
+
+// With an idle baseline, a matching profile document selects the same
+// avatar as the last validated scan. Never parse user data on the idle path.
+func (r Roots) scanData(idle *folderBaseline, document *[]byte) ([]File, error) {
 	if err := checkScanRoot(r.Data); err != nil {
 		return nil, err
 	}
@@ -216,8 +282,8 @@ func (r Roots) ScanData() ([]File, error) {
 		if err != nil {
 			return err
 		}
-		if fi.Mode().IsRegular() {
-			out = append(out, File{Path: "data/" + rel, Abs: p, Size: fi.Size(), ModTime: fi.ModTime()})
+		if fi.Mode().IsRegular() && !(strings.HasPrefix(rel, blobs) && fi.Size() > 20<<20) {
+			out = append(out, File{revision: fi, Path: "data/" + rel, Abs: p, Size: fi.Size(), ModTime: fi.ModTime()})
 		}
 		return nil
 	}
@@ -236,7 +302,25 @@ func (r Roots) ScanData() ([]File, error) {
 		}
 		if d == "profile" {
 			doc := filepath.Join(root, dp.Document)
-			_, profile, err := dp.ReadLocal(doc, dp.Document)
+			if idle != nil {
+				info, err := os.Lstat(doc)
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil || !info.Mode().IsRegular() || versionOf(nil, doc, info) != idle.files[profilePath].Version {
+					return nil, errProfileUnavailable
+				}
+				if err := add("profile/" + dp.Document); err != nil {
+					return nil, err
+				}
+				if idle.receipt.Avatar != "" {
+					if err := add(idle.receipt.Avatar); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+			b, profile, err := dp.ReadLocal(doc, dp.Document)
 			if os.IsNotExist(err) {
 				continue
 			}
@@ -246,6 +330,9 @@ func (r Roots) ScanData() ([]File, error) {
 			if err != nil {
 				profileErr = fmt.Errorf("%w: %v", errProfileUnavailable, err)
 				continue
+			}
+			if document != nil {
+				*document = b
 			}
 			if err := add("profile/" + dp.Document); err != nil {
 				return nil, err
@@ -268,7 +355,14 @@ func (r Roots) ScanData() ([]File, error) {
 			if err != nil {
 				return err
 			}
-			if e.IsDir() && p != root && !dataAllowed(filepath.ToSlash(rel)+"/") {
+			if e.IsDir() && d == "agent/attachments" {
+				key := filepath.ToSlash(rel) + "/"
+				if p == root || key == blobs || strings.HasPrefix(key, blobs) && shardName.MatchString(strings.TrimSuffix(strings.TrimPrefix(key, blobs), "/")) {
+					return nil
+				}
+				return filepath.SkipDir
+			}
+			if e.IsDir() && p != root && (strings.HasPrefix(e.Name(), ".") || d == "agent/bot" && !strings.HasPrefix(filepath.ToSlash(rel), "agent/bot/memory")) {
 				return filepath.SkipDir
 			}
 			if e.Type().IsRegular() && dataAllowed(filepath.ToSlash(rel)) {
@@ -294,23 +388,38 @@ func writeFile(dst string, mod time.Time, fill func(f *os.File) error) error {
 		return err
 	}
 	tmp := f.Name()
-	if err := fill(f); err != nil {
-		f.Close()
-		os.Remove(tmp)
+	defer os.Remove(tmp)
+	info, err := f.Stat()
+	if err == nil {
+		err = fill(f)
+	}
+	checkStage := func() error {
+		current, e := os.Lstat(tmp)
+		if e != nil {
+			return e
+		}
+		if !current.Mode().IsRegular() || !os.SameFile(info, current) {
+			return errors.New("同步暂存文件已变化，已中止写入")
+		}
+		return nil
+	}
+	if err == nil && !mod.IsZero() {
+		if err = checkStage(); err == nil {
+			err = os.Chtimes(tmp, mod, mod)
+		}
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if !mod.IsZero() {
-		os.Chtimes(tmp, mod, mod)
-	}
-	if err := writableOperation(dst, func() error { return os.Rename(tmp, dst) }); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return writableOperation(dst, func() error {
+		if err := checkStage(); err != nil {
+			return err
+		}
+		return os.Rename(tmp, dst)
+	})
 }
 
 // Retain directory identity across a sync round: an unmounted or replaced root
@@ -364,10 +473,29 @@ func writableOperation(dst string, commit func() error) error {
 		return err
 	}
 	if err = commit(); err != nil {
-		_ = os.Chmod(dst, info.Mode().Perm())
+		err = errors.Join(err, os.Chmod(dst, info.Mode().Perm()))
 	}
 	return err
 }
-func removeWorkingFile(dst string) error {
-	return writableOperation(dst, func() error { return os.Remove(dst) })
+func removeWorkingFile(dst, base string) error {
+	rel, err := filepath.Rel(base, dst)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return fs.ErrInvalid
+	}
+	if err = safeWorkingPath(dst, base); err != nil {
+		return err
+	}
+	if err = writableOperation(dst, func() error { return os.Remove(dst) }); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	root, openErr := os.OpenRoot(base)
+	if openErr == nil {
+		defer root.Close()
+		for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "spaces"; dir = path.Dir(dir) {
+			if !vault.PruneEmpty(root, dir) {
+				break
+			}
+		}
+	}
+	return err
 }

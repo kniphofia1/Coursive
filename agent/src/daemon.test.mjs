@@ -19,17 +19,27 @@ test('host-only routes carry the host key, which child processes do not inherit'
  const prior=process.env.COURSIVE_URL;process.env.COURSIVE_URL=`http://127.0.0.1:${server.address().port}`;
  process.env.COURSIVE_HOST_KEY='host-fixture';
  try{
-  const {api,commitSessionKind,commitTaskIndex,hostApi}=await import('./daemon.mjs?host-key-test');
+  const {api,commitSessionKind,commitTaskIndex,conversationStore,hostApi}=await import('./daemon.mjs?host-key-test');
   assert.equal(process.env.COURSIVE_HOST_KEY,undefined);
   await api('GET','/api/courses');
   await hostApi('POST','/api/plugins/index/tutor/stage',{version:'0.1.0'});
   await commitSessionKind('s',{kind:'chat'});
   await commitTaskIndex(null,'{}');
+  const id='device:A/turn?#';
+  const path='/api/agent/conversations/device%3AA%2Fturn%3F%23';
+  await conversationStore.list();
+  await conversationStore.read(id);
+  await conversationStore.write(id,{log:'test'});
+  await conversationStore.remove(id,'a+b');
   assert.deepEqual(seen,[
    ['GET','/api/courses',null],
    ['POST','/api/plugins/index/tutor/stage','host-fixture'],
    ['PUT','/api/agent/session-metadata/s','host-fixture'],
    ['PUT','/api/agent/task-index','host-fixture'],
+   ['GET','/api/agent/conversations','host-fixture'],
+   ['GET',path,'host-fixture'],
+   ['PUT',path,'host-fixture'],
+   ['DELETE',path+'?revision=a%2Bb','host-fixture'],
   ]);
  }finally{delete process.env.COURSIVE_HOST_KEY;if(prior===undefined)delete process.env.COURSIVE_URL;else process.env.COURSIVE_URL=prior;server.closeAllConnections();await new Promise(r=>server.close(r));}
 });
@@ -85,9 +95,14 @@ test('canvas list and unified search clients use canonical ids and the shared qu
   await c.patchCanvas('lec:a/b',{pinned:true});
   await c.deleteCanvas('nb:x',{onlyEmpty:true});
   await c.unifiedSearch('页表',{canvasId:'lec:a'});
+  await c.changeSpace('course:os','moveMaterial',{path:'intro.pdf'});
+  await c.unifiedSearch('intro',{folders:true});
   await c.forkCard('nb:x','lec:a','card');
   await c.canvasMemory('nb:x');
   await c.patchCardMemory('nb:x','c/1',{summary:'页表'});
+  await c.exportCanvasBundle('nb:x');
+  await c.exportCanvasBundle('nb:x', {mode:'private',revision:42,base:'rev'});
+  await assert.rejects(c.exportCanvasBundle('nb:x', {mode:'unknown'}), /Unknown bundle mode/);
   await c.exportCanvasBundle('nb:x',{media:true});
   await c.importCanvasBundle(Buffer.from('zip'));
   assert.deepEqual(seen,[
@@ -99,10 +114,14 @@ test('canvas list and unified search clients use canonical ids and the shared qu
    ['PATCH','/api/canvases/lec%3Aa%2Fb','{"pinned":true}'],
    ['DELETE','/api/canvases/nb%3Ax?only_empty=1',null],
    ['GET','/api/unified-search?q=%E9%A1%B5%E8%A1%A8&canvas_id=lec%3Aa',null],
+   ['POST','/api/spaces/course%3Aos','{"action":"moveMaterial","path":"intro.pdf","confirm":false}'],
+   ['GET','/api/unified-search?q=intro&folders=1',null],
    ['POST','/api/canvases/nb%3Ax/fork-card','{"source_canvas_id":"lec:a","source_card_id":"card"}'],
    ['GET','/api/canvases/nb%3Ax/memory',null],
    ['PATCH','/api/canvases/nb%3Ax/memory/cards/c%2F1','{"summary":"页表"}'],
-   ['GET','/api/canvases/nb%3Ax/bundle?media=1',null],
+   ['GET','/api/canvases/nb%3Ax/bundle?mode=share',null],
+   ['GET','/api/canvases/nb%3Ax/bundle?mode=private&revision=42&base=rev',null],
+   ['GET','/api/canvases/nb%3Ax/bundle?mode=archive',null],
    ['POST','/api/canvases/import-bundle','zip'],
   ]);
  }finally{if(prior===undefined)delete process.env.COURSIVE_URL;else process.env.COURSIVE_URL=prior;server.closeAllConnections();await new Promise(r=>server.close(r));}

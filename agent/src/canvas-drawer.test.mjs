@@ -4,13 +4,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CanvasRunner } from "./canvas-agent.mjs";
-import { drawerRequest, DrawerContext, DRAWER_CONTEXT_BYTES } from "./canvas-drawer.mjs";
+import { drawerRequest, drawerIntent, DrawerContext, DRAWER_CONTEXT_BYTES } from "./canvas-drawer.mjs";
 import { CanvasSignalLearner } from "./canvas-signals.mjs";
 import { MemoryStore,canvasMemoryPath,courseMemoryPath } from "./memory.mjs";
 
 const canvas="lec:L", sid="drawer-1";
 const turn={id:"t",question:"请用流程图解释。",answer:"保存这条。后面是例子。",state:"done"};
-const request={drawer:{canvas_id:canvas,session_id:sid,turn_id:"t",viewport:[0,0,400,500],chips:[]},lecture_id:"L",conversation_id:sid,turn_id:"t",question:"问题",selection:{revision:2,objects:["old"]}};
+const request={canvas_id:canvas,drawer:{canvas_id:canvas,session_id:sid,turn_id:"t",viewport:[0,0,400,500],chips:[]},lecture_id:"L",conversation_id:sid,turn_id:"t",question:"问题",selection:{revision:2,objects:["old"]}};
 test("explicit chips take priority when ambient focus reaches the 16-chip limit", () => {
  const chips = Array.from({ length: 16 }, (_, i) => ({ id: "chip-" + i, kind: "card", label: "Card", object_id: "card-" + i }));
  const ambient = { id: "ambient", kind: "card", label: "Current page", object_id: "current" };
@@ -110,7 +110,7 @@ test("canvas signal learning checks real actions, scopes files, bounds writes an
 
 test("sixteen richly annotated focus chips stay within the serialized UTF-8 prompt budget",()=>{
  const text="😀漢".repeat(2000);
- const chips=Array.from({length:16},(_,i)=>({id:"chip-"+i,kind:"passage",label:"段落"+i,quote:text.slice(0,4000),anchor:{object_id:"card-"+i,start:20,end:60,quote:text,stroke_ids:["stroke".repeat(100)]}}));
+ const chips=Array.from({length:16},(_,i)=>({id:"chip-"+i,kind:"passage",label:"段落"+i,quote:text.slice(0,4000),anchor:{objectId:"card-"+i,start:20,end:60,quote:text,stroke_ids:["stroke".repeat(100)]}}));
  const sources=chips.map(c=>({id:c.id,label:c.label,anchor:c.anchor,text}));
  const drawer=new DrawerContext("/canvas",{canvas_id:canvas,cards:[],files:[]},chips,[{text:"历史记忆"}],null);
  const raw=drawer.prompt({sources}), prompt=JSON.parse(raw);
@@ -128,7 +128,7 @@ test("markdown passage chip without raw start/end still forwards quote as select
   ...request,
   drawer:{
    ...request.drawer,
-   chips:[{id:"chip-md",kind:"passage",label:"第 1 讲：绪论",object_id:"note-01",quote,anchor:{id:"md-0-10-46",object_id:"note-01",kind:"text",start:0,end:0,quote}}],
+   chips:[{id:"chip-md",kind:"passage",label:"第 1 讲：绪论",object_id:"note-01",quote,anchor:{id:"md-0-10-46",objectId:"note-01",kind:"text",start:0,end:0,quote}}],
   },
   question:"给我讲讲，有点没懂",
  };
@@ -148,7 +148,7 @@ test("markdown passage chip without raw start/end still forwards quote as select
   drawerMemory:async()=>"",
   call:async(_method,path)=>{
    if(path.includes("/manifest?"))return manifest;
-   if(path.endsWith("/context"))return {revision:2,object_ids:["note-01"],sources:[{id:"note-01",label:"第 1 讲：绪论",kind:"text",text:"整张第 1 讲很长的内容……"+quote,anchor:{id:"object-note-01",object_id:"note-01",kind:"text"}}]};
+   if(path.endsWith("/context"))return {revision:2,object_ids:["note-01"],sources:[{id:"note-01",label:"第 1 讲：绪论",kind:"text",text:"整张第 1 讲很长的内容……"+quote,anchor:{id:"object-note-01",objectId:"note-01",kind:"text"}}]};
    if(path.includes("/conversations/"))return {turns:[{id:"t",question:"给我讲讲，有点没懂",state:"running"}]};
    assert.fail(path);
   }});
@@ -202,7 +202,7 @@ test("streaming forwards thinking_delta and keeps Chinese quotations streaming w
   }});
  runnerRef=runner;
  const started=await runner.start({
-  notebook_id:"c".repeat(32),conversation_id:"drawer-c",turn_id:"t1",selection:{revision:1},
+  canvas_id:canvas,notebook_id:canvas,conversation_id:"drawer-c",turn_id:"t1",selection:{revision:1},
   drawer:{canvas_id:canvas,session_id:"drawer-c",turn_id:"t1",viewport:[0,0,800,600],chips:[]},
   question:"讲讲",
  });
@@ -214,4 +214,87 @@ test("streaming forwards thinking_delta and keeps Chinese quotations streaming w
  assert.ok(done.thinking_ms>=1);
  assert.ok(observedPartial.some(p=>p.includes("对比「老板给小王画大饼」和“第二句”")));
  assert.ok(observedPartial.every(p=>!p.includes("[[e:")));
+});
+
+test("block pins verify the originating turn, deduplicate by block and compact memory",async t=>{
+ const {createHash}=await import("node:crypto");
+ const dir=await mkdtemp(join(tmpdir(),"coursive-pin-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const store=new MemoryStore(dir);await store.init();
+ const blocks=["One","Two"].map(title=>"~~~ui:steps\ntitle: "+title+"\n1. detail\n~~~");
+ const answer=blocks.join("\n");
+ const call=async(_method,path)=>{
+  if(path.includes("/manifest?"))return {canvas_id:canvas,course_id:"course"};
+  if(path.endsWith("/sessions"))return {sessions:[sid]};
+  if(path.includes("/conversations/"))return {turns:[{...turn,answer}]};
+  if(path.endsWith("/document"))return {objects:[...blocks.map((b,i)=>({id:"c"+i,type:"text",document_id:turn.id,text:"# "+["One","Two"][i]+"\n\n"+b})),{id:"all",type:"text",document_id:turn.id,text:answer}]};
+  assert.fail(path);
+ };
+ const learner=new CanvasSignalLearner({store,call,enabled:()=>true});
+ async function send(card,block){
+  const suffix=block?"#"+createHash("sha256").update(block).digest("hex").slice(0,16):"";
+  const result=learner.submit({kind:"answer_pasted",canvas_id:canvas,session_id:sid,event_id:"evt",source_id:turn.id+suffix,card_id:card,summary:""});
+  await learner.work;
+  return learner.outcomes.get(canvas+"/"+result.id);
+ }
+ assert.equal(await send("c1",blocks[0]),"failed");
+ assert.equal(await send("c0",blocks[0]),"saved");
+ assert.equal(await send("c1",blocks[1]),"saved");
+ assert.equal(await send("c1",blocks[1]),"duplicate");
+ assert.equal(await send("all"),"saved");
+ const memory=(await store.read(canvasMemoryPath(canvas))).content;
+ assert.match(memory,/已展示交互组件/);
+ assert.doesNotMatch(memory,/~~~|1\. detail/);
+});
+
+test("drawer intents are bounded and do not grant tools",()=>{
+ assert.match(drawerIntent("transcribe"),/存疑.*严禁改错/);
+ assert.doesNotMatch(drawerIntent("hint"),/ui:steps/);
+ assert.match(drawerIntent("check"),/先逐行复述/);
+ const use=intent=>drawerRequest({...request,drawer:{...request.drawer,intent}});
+ assert.throws(()=>use("__proto__"));
+ assert.equal(use("quiz").drawer.quiz_grant,undefined);
+});
+
+test("custom shortcut templates remain bounded user input and never grant unattended writes", () => {
+ const send = shortcut => drawerRequest({...request,question:shortcut.label,drawer:{
+  ...request.drawer, intent:"custom",shortcut,
+  proposal_grant:true,quiz_grant:true,auto_apply:true
+ }});
+ const shortcut={label:"演示",scope:"all",promptTemplate:"演".repeat(2000),outputMode:"reply"};
+ const reply=send(shortcut);
+ assert.equal(reply.question,shortcut.label);
+ assert.equal(reply.drawer.proposal_grant,false);
+ assert.equal(reply.drawer.quiz_grant,false);
+ assert.equal(reply.drawer.auto_apply,false);
+ assert.equal(send({...shortcut,outputMode:"widget"}).drawer.proposal_grant,true);
+ assert.equal(send({...shortcut,outputMode:"collect",target:"note"}).drawer.proposal_grant,false);
+ for(const bad of [{promptTemplate:shortcut.promptTemplate+"!"},{outputMode:"delete"},{scope:"unknown"},{label:""},{outputMode:"collect"}]){
+  assert.throws(()=>send({...shortcut,...bad}));
+ }
+ assert.throws(()=>drawerRequest({...request,drawer:{...request.drawer,intent:"custom"}}));
+});
+
+test("the shortcut template reaches only the current user message and a reply has no proposal tool", async () => {
+ const shortcut={label:"要点",scope:"all",outputMode:"reply",promptTemplate:"列出三个重要概念。"};
+ const runner=new CanvasRunner({currentModel:async()=>({id:"fixture"}),runtime:{completeSimple:async(_m,input)=>{
+  const current=input.messages.at(-1);
+  assert.equal(current.role,"user");
+  assert.ok(current.content.some(part=>part.text===shortcut.promptTemplate));
+  assert.ok(!input.systemPrompt.includes(shortcut.promptTemplate));
+  assert.ok(!input.tools.some(t=>t.name==="propose"));
+  return {role:"assistant",stopReason:"stop",usage:{},content:[{type:"text",text:"三点如下。"}]};
+ }}},{
+  bindSession:async()=>{}, drawerMemory:async()=>"",
+  call:async(_method,path)=>{
+   if(path.includes("/manifest?"))return {canvas_id:canvas,title:"canvas",course_id:"",cards:[],edges:[],files:[],truncated:false};
+   if(path.endsWith("/context"))return {revision:2,object_ids:[],sources:[]};
+   if(path.includes("/conversations/"))return {turns:[{id:"t",question:shortcut.label,state:"running"}]};
+   assert.fail(path);
+  },
+ });
+ const started=await runner.start({...request,question:shortcut.label,drawer:{...request.drawer,intent:"custom",shortcut}});
+ await runner.jobs.get(started.id).done;
+ const result=runner.status(started.id);
+ assert.equal(result.state,"done",result.error);
+ assert.equal(result.answer,"三点如下。");
 });

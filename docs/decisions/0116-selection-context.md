@@ -5,6 +5,8 @@
 Proposed
 Class: architecture
 
+The [selection contract](../specs/0042-learning-selections-and-plugin-services.md) is implemented. Upstream approval is pending.
+
 ## Context and Problem Statement
 
 A word selected on a page, in a note or in a timed cue needs a stable way back to the source. A plugin that receives an entire reader model could retain unrelated text and file locations.

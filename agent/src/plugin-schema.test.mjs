@@ -14,6 +14,7 @@ import {
 	RUNTIME_KINDS,
 	V1_HOMES,
 	firstProblem,
+	hostSupportsApi,
 	insidePackage,
 	problems,
 	satisfiesApi,
@@ -104,7 +105,11 @@ test("host normalizes service ranges and namespaces renderer keys", async () => 
 	const { validateManifest, SLOT_TARGETS } = await import("./plugins.mjs");
 	const { SOURCE_CAPABILITIES } = await import("./plugin-manifest.mjs");
 	const defs = (await readJSON(SCHEMA)).$defs;
-	assert.deepEqual(Object.keys(SLOT_TARGETS), defs.slot.allOf[1].properties.target.enum);
+	const slot = defs.slot.allOf[1];
+	assert.deepEqual(Object.keys(SLOT_TARGETS), slot.properties.target.enum);
+	for (const [target, mode] of Object.entries(SLOT_TARGETS)) {
+		assert.equal(mode, (target === slot.if.properties.target.const ? slot.then : slot.else).properties.mode.const);
+	}
 	assert.deepEqual(SOURCE_CAPABILITIES, defs.source.properties.capabilities.items.enum);
 	const m = validateManifest(await readJSON(FIXTURES + "valid-learning.json"));
 	assert.deepEqual(m.requires, [
@@ -121,4 +126,25 @@ test("the host retains an exact 3.0 pin and refuses future API versions", async 
 	assert.equal(validateManifest(pkg).api, "3.0.0");
 	pkg.coursive.api = "^3.2.0";
 	assert.throws(() => validateManifest(pkg), /插件接口/);
+});
+
+test("only the original API pin follows compatible 3.x hosts", () => {
+	for (const host of ["3.0.0", "3.1.0", "3.2.0", "3.12.1"]) assert.ok(hostSupportsApi("3.0.0", host));
+	for (const host of ["2.9.9", "4.0.0", "3.02.0", "3.2", "invalid", null]) assert.equal(hostSupportsApi("3.0.0", host), false);
+	assert.equal(hostSupportsApi("3.1.0", "3.2.0"), false);
+	assert.equal(hostSupportsApi("^3.2.0", "3.1.0"), false);
+	assert.equal(hostSupportsApi("bad", "3.1.0"), false);
+});
+
+test("reading slots require explicit consent in the manifest", async () => {
+	const { validateManifest } = await import("./plugins.mjs");
+	const pkg = await readJSON(FIXTURES + "valid-learning.json");
+	const c = pkg.coursive;
+	for (const slot of c.contributes.slots.slice(0, 3)) {
+		c.contributes.slots = [slot];
+		c.permissions = [];
+		assert.throws(() => validateManifest(pkg), /library.read/);
+		c.permissions = ["library.read"];
+		assert.equal(validateManifest(pkg).contributes.slots[0].target, slot.target);
+	}
 });

@@ -25,7 +25,7 @@ Non-goals: operating-system notifications, notifications while Coursive is close
 
 ### App
 - `AppState.unreadNotifications` follows the events. The navigation rail (or the home header on phones) shows a bell with the unread count; it opens a modal side sheet (bottom sheet on phones) listing items with kind icons, marking one read when opened and all with 全部已读. Opening goes to the replay, the course, or the item's web page.
-- A snackbar with 查看 announces each new item wherever the user is. The course page reloads quietly on `lecture_changed` for its course.
+- A toast with 查看 announces each new item wherever the user is. The course page reloads quietly on `lecture_changed` for its course.
 - 设置 → 通知与自动刷新: the `watch.enabled` switch, the number of awaited replays, the next and last check, the last error, and 立即检查.
 
 ## Plan

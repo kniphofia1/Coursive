@@ -97,7 +97,7 @@ class _BotPageState extends State<BotPage> {
       await _a.updateBot(patch);
       _flash(BotMood.happy);
     } catch (e) {
-      if (mounted) showSnack(context, e is ApiError ? e.message : '$e');
+      if (mounted) showToast(context, e is ApiError ? e.message : '$e', kind: ToastKind.error);
       _syncFields();
     }
   }
@@ -189,7 +189,7 @@ class _BotPageState extends State<BotPage> {
                         try {
                           await a.consolidateNow();
                         } catch (e) {
-                          if (context.mounted) showSnack(context, e is ApiError ? e.message : '$e');
+                          if (context.mounted) showToast(context, e is ApiError ? e.message : '$e', kind: ToastKind.error);
                         }
                       },
                 icon: a.consolidating
@@ -349,7 +349,7 @@ class _BotPageState extends State<BotPage> {
     try {
       await _a.deleteMemory(path);
     } catch (e) {
-      if (mounted) showSnack(context, e is ApiError ? e.message : '$e');
+      if (mounted) showToast(context, e is ApiError ? e.message : '$e', kind: ToastKind.error);
     }
   }
 
@@ -359,7 +359,7 @@ class _BotPageState extends State<BotPage> {
       try {
         file = await _a.readMemory(path);
       } catch (e) {
-        if (mounted) showSnack(context, e is ApiError ? e.message : '$e');
+        if (mounted) showToast(context, e is ApiError ? e.message : '$e', kind: ToastKind.error);
         return;
       }
     }

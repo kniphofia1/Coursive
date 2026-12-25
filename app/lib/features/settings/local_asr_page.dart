@@ -133,7 +133,7 @@ class _LocalAsrPageState extends State<LocalAsrPage> {
       await _call('PUT', '/api/settings', {key: value});
       await _load();
     } catch (e) {
-      if (mounted) showSnack(context, l10n.commonSaveFailed(e));
+      if (mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
     }
   }
 
@@ -142,7 +142,7 @@ class _LocalAsrPageState extends State<LocalAsrPage> {
       await _call('POST', '/api/asr/local/install', {'model': id});
       await _load();
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 
@@ -164,7 +164,7 @@ class _LocalAsrPageState extends State<LocalAsrPage> {
       await _call('DELETE', '/api/asr/local/models/${m['id']}');
       await _load();
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 
@@ -193,9 +193,9 @@ class _LocalAsrPageState extends State<LocalAsrPage> {
     try {
       final st = _map(await _call('PUT', '/api/asr/local/location', {'dir': dir, 'move': move}));
       if (mounted) setState(() => _st = {...?_st, 'status': st});
-      if (!move && mounted) showSnack(context, l10n.asrModelLocationChanged);
+      if (!move && mounted) showToast(context, l10n.asrModelLocationChanged, kind: ToastKind.success);
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 

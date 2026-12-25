@@ -1,14 +1,31 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import '../../l10n/l10n.dart';
 
-extension _StudyCardActions on StudyCanvasState {
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'study_document.dart';
+import 'study_interaction_widgets.dart';
+import 'study_selection_geometry.dart';
+import 'study_transform.dart';
+
+mixin StudyCardActions on EditingBase {
   static const _overviewTarget = 44.0;
   static const _overviewSize = Size(_overviewTarget * 2 + 1, _overviewTarget);
 
-  Rect? _overviewActionRect(StudyDocument d, StudyCard card) {
+  @override
+  Rect? overviewActionRect(StudyDocument d, StudyCard card) {
     final bounds = card.visualBounds;
-    if (_visibility.showsDetail(card) ||
-        _runningAside(card) ||
-        card == _textCard ||
+    if (canvasScope.viewport.visibility.showsDetail(card) ||
+        canvasScope.scene.runningAside(card) ||
+        card == textCard ||
         !card.onCanvas ||
         !d.visible(card.layer)) {
       return null;
@@ -19,53 +36,41 @@ extension _StudyCardActions on StudyCanvasState {
     );
     final viewport = Rect.fromLTRB(
       8,
-      _topBarsBottom + 8,
-      _viewport.width - 8,
-      _viewport.height - 8,
+      canvasScope.bars.topBarsBottom + 8,
+      canvasScope.viewport.size.width - 8,
+      canvasScope.viewport.size.height - 8,
     );
     if (!screen.overlaps(viewport)) return null;
     // The rotation handle is 46 dp from the edge and has a 22 dp radius.
-    final anchor = _tool == StudyTool.pan
+    final anchor = canvasScope.tools.activeTool == StudyTool.pan
         ? screen
-        : Rect.fromLTRB(
-            screen.left,
-            screen.top - 68,
-            screen.right,
-            screen.bottom + 22,
-          );
-    final at = studyFloatingPosition(
-      anchor,
-      viewport,
-      _selectionObstacles,
-      _overviewSize,
-    );
+        : Rect.fromLTRB(screen.left, screen.top - 68, screen.right, screen.bottom + 22);
+    final at = studyFloatingPosition(anchor, viewport, selectionObstacles, _overviewSize);
     return at == null ? null : at & _overviewSize;
   }
 
-  Widget _overviewActions(StudyDocument d, StudyCard card) {
-    Widget action(IconData icon, String label, VoidCallback run) =>
-        SizedBox.square(
-          dimension: _overviewTarget,
-          child: IconButton(
-            tooltip: label,
-            padding: EdgeInsets.zero,
-            icon: Icon(icon, size: 19, color: chrome.paperInk),
-            onPressed: run,
-          ),
-        );
+  @override
+  Widget overviewActions(StudyDocument d, StudyCard card) {
+    Widget action(IconData icon, String label, VoidCallback run) => SizedBox.square(
+      dimension: _overviewTarget,
+      child: IconButton(
+        tooltip: label,
+        padding: EdgeInsets.zero,
+        icon: Icon(icon, size: 19, color: chrome.paperInk),
+        onPressed: run,
+      ),
+    );
     return AnimatedBuilder(
-      animation: _camera,
+      animation: canvasScope.viewport.cameraRevision,
       builder: (_, child) {
-        final rect = _overviewActionRect(d, card);
-        return rect == null
-            ? const SizedBox.shrink()
-            : Positioned.fromRect(rect: rect, child: child!);
+        final rect = overviewActionRect(d, card);
+        return rect == null ? const SizedBox.shrink() : Positioned.fromRect(rect: rect, child: child!);
       },
       child: Listener(
-        key: _overviewActionsKey,
-        onPointerDown: (e) => _contacts.controlPointers.add(e.pointer),
-        onPointerUp: (e) => _contacts.controlPointers.remove(e.pointer),
-        onPointerCancel: (e) => _contacts.controlPointers.remove(e.pointer),
+        key: overviewActionsKey,
+        onPointerDown: (e) => canvasScope.input.contacts.controlPointers.add(e.pointer),
+        onPointerUp: (e) => canvasScope.input.contacts.controlPointers.remove(e.pointer),
+        onPointerCancel: (e) => canvasScope.input.contacts.controlPointers.remove(e.pointer),
         child: Material(
           color: chrome.paper,
           shape: StadiumBorder(side: BorderSide(color: chrome.line)),
@@ -76,17 +81,13 @@ extension _StudyCardActions on StudyCanvasState {
               action(
                 Icons.center_focus_strong_rounded,
                 l10n.studyCenterCard,
-                () => _centerCard(card),
+                () => canvasScope.viewport.centerCard(card),
               ),
-              SizedBox(
-                width: 1,
-                height: 18,
-                child: ColoredBox(color: chrome.line),
-              ),
+              SizedBox(width: 1, height: 18, child: ColoredBox(color: chrome.line)),
               action(
                 Icons.open_in_full_rounded,
                 l10n.studyOpenMaterial,
-                () => _openMaterialReader(card),
+                () => canvasScope.reader.openMaterialReader(card),
               ),
             ],
           ),
@@ -95,46 +96,42 @@ extension _StudyCardActions on StudyCanvasState {
     );
   }
 
-  List<Widget> _cardSelectionActions(StudyCard card) {
+  @override
+  List<Widget> cardSelectionActions(StudyCard card) {
     final d = document!;
-    final busy = _selectionBusy || _importing;
+    final busy = selectionBusy || canvasScope.repository.importing;
     final destination = !busy && d.editable(d.activeLayer);
     final editable = !busy && d.canTransformCard(card);
-    final recordingId = (card.type == 'video' || card.type == 'lecture') ? _lectureLinks.recordingId(card) : '';
-    final handouts = recordingId.isEmpty ? const <StudyCard>[] : _lectureLinks.handouts(recordingId);
-    final removable =
-        !busy && d.canRemoveCard(card);
+    final recordingId = (card.type == 'video' || card.type == 'lecture')
+        ? canvasScope.media.lectureLinks.recordingId(card)
+        : '';
+    final handouts = recordingId.isEmpty
+        ? const <StudyCard>[]
+        : canvasScope.media.lectureLinks.relatedDocuments(recordingId);
+    final removable = !busy && d.canRemoveCard(card);
     return [
       if (handouts.isNotEmpty)
-        _BarAction(icon: Icons.menu_book_outlined, tooltip: l10n.handoutRelated, onPressed: () => _locateHandout(handouts)),
-      if (editable &&
-          destination &&
-          card.type == 'image' &&
-          card.path.isNotEmpty)
-        _BarAction(
+        CanvasBarAction(
+          icon: Icons.menu_book_outlined,
+          tooltip: l10n.handoutRelated,
+          onPressed: () => canvasScope.media.locateDocument(handouts),
+        ),
+      if (editable && destination && card.type == 'image' && card.path.isNotEmpty)
+        CanvasBarAction(
           icon: Icons.crop_rounded,
           tooltip: l10n.studyCropRectangle,
-          onPressed: () =>
-              _selectionJob(() => _cropCardImage(card, free: false)),
+          onPressed: () => selectionJob(() => _cropCardImage(card, free: false)),
         ),
-      if (editable &&
-          destination &&
-          card.type == 'image' &&
-          card.path.isNotEmpty)
-        _BarAction(
+      if (editable && destination && card.type == 'image' && card.path.isNotEmpty)
+        CanvasBarAction(
           icon: Icons.gesture_rounded,
           tooltip: l10n.studyCropFreehand,
-          onPressed: () =>
-              _selectionJob(() => _cropCardImage(card, free: true)),
+          onPressed: () => selectionJob(() => _cropCardImage(card, free: true)),
         ),
       if (!busy && d.editable(card.layer))
-        _BarAction(
-          icon: card.positionLocked
-              ? Icons.lock_open_outlined
-              : Icons.lock_outline,
-          tooltip: card.positionLocked
-              ? l10n.studyUnlockPosition
-              : l10n.studyLockPosition,
+        CanvasBarAction(
+          icon: card.positionLocked ? Icons.lock_open_outlined : Icons.lock_outline,
+          tooltip: card.positionLocked ? l10n.studyUnlockPosition : l10n.studyLockPosition,
           onPressed: () {
             d.checkpoint();
             card.positionLocked = !card.positionLocked;
@@ -142,27 +139,28 @@ extension _StudyCardActions on StudyCanvasState {
           },
         ),
       if (removable)
-        _BarAction(
+        CanvasBarAction(
           icon: Icons.delete_outline_rounded,
           tooltip: l10n.commonDelete,
           color: chrome.danger,
-          onPressed: _deleteSelection,
+          onPressed: deleteSelection,
         ),
     ];
   }
 
-  Widget _cardSelectionBar(StudyCard card) => KeyedSubtree(
-    key: _cardActionsKey,
-    child: _selectionBar(directCard: card),
+  @override
+  Widget cardSelectionBar(StudyCard card) => KeyedSubtree(
+    key: cardActionsKey,
+    child: selectionBar(directCard: card),
   );
 
   // Crop original image pixels independently of the card's canvas transform.
   // A new asset preserves the source image and ink that references its frame.
   Future<void> _cropCardImage(StudyCard card, {required bool free}) async {
     final d = document!, edit = d.edit;
-    _checkSelectionEdit(d, edit);
+    checkSelectionEdit(d, edit);
     final bytes = await widget.api.studyImageBytes(card.path);
-    _checkSelectionEdit(d, edit);
+    checkSelectionEdit(d, edit);
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     final ui.Image image;
     try {
@@ -186,15 +184,16 @@ extension _StudyCardActions on StudyCanvasState {
       buffer.dispose();
     }
     try {
-      _checkSelectionEdit(d, edit);
+      checkSelectionEdit(d, edit);
+      if (!context.mounted) return;
       final points = await showDialog<List<Offset>>(
         context: context,
         builder: (_) => _CardCropDialog(image: image, free: free),
       );
       if (points == null || !mounted) return;
-      _checkSelectionEdit(d, edit);
+      checkSelectionEdit(d, edit);
       final cropped = await _renderCardCrop(image, points, free: free);
-      _checkSelectionEdit(d, edit);
+      checkSelectionEdit(d, edit);
       final filename = 'crop-${studyId()}.png';
       final out = widget.standalone
           ? await widget.api.upload(
@@ -204,21 +203,21 @@ extension _StudyCardActions on StudyCanvasState {
               cropped.length,
             )
           : await widget.api.importStudyAsset(
-              widget.ctl.lectureId,
+              widget.canvasId,
               filename,
               Stream.value(cropped),
               cropped.length,
             );
-      _checkSelectionEdit(d, edit);
+      checkSelectionEdit(d, edit);
       final copy = StudyCard.fromJson((out['objects'] as List).single as Map);
       copy
         ..title = card.title
         ..layer = d.activeLayer
         ..rotation = StudyCardTransform(card).angle
-        ..rect = _placeNear(card.visualBounds, copy.rect.size);
+        ..rect = canvasScope.drawer.placeNear(card.visualBounds, copy.rect.size);
       d.checkpoint();
       d.cards.add(copy);
-      _selection
+      selection
         ..clear()
         ..add(copy.id);
       d.changed();
@@ -229,19 +228,13 @@ extension _StudyCardActions on StudyCanvasState {
 }
 
 Path _cropPath(List<Offset> points, Size size, bool free) {
-  final scaled = [
-    for (final p in points) Offset(p.dx * size.width, p.dy * size.height),
-  ];
+  final scaled = [for (final p in points) Offset(p.dx * size.width, p.dy * size.height)];
   return free
       ? (Path()..addPolygon(scaled, true))
       : (Path()..addRect(Rect.fromPoints(scaled.first, scaled.last)));
 }
 
-Future<Uint8List> _renderCardCrop(
-  ui.Image image,
-  List<Offset> region, {
-  required bool free,
-}) async {
+Future<Uint8List> _renderCardCrop(ui.Image image, List<Offset> region, {required bool free}) async {
   final size = Size(image.width.toDouble(), image.height.toDouble());
   final path = _cropPath(region, size, free);
   final bounds = path.getBounds();
@@ -279,10 +272,8 @@ class _CardCropDialogState extends State<_CardCropDialog> {
   List<Offset> _points = [];
   bool _drawing = false;
 
-  Offset _unit(Offset point, Size size) => Offset(
-    (point.dx / size.width).clamp(0.0, 1.0),
-    (point.dy / size.height).clamp(0.0, 1.0),
-  );
+  Offset _unit(Offset point, Size size) =>
+      Offset((point.dx / size.width).clamp(0.0, 1.0), (point.dy / size.height).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
@@ -291,14 +282,9 @@ class _CardCropDialogState extends State<_CardCropDialog> {
     final size = applyBoxFit(
       BoxFit.contain,
       Size(img.width.toDouble(), img.height.toDouble()),
-      Size(
-        math.min(640, viewport.width * .7),
-        math.min(540, viewport.height * .6),
-      ),
+      Size(math.min(640, viewport.width * .7), math.min(540, viewport.height * .6)),
     ).destination;
-    final path = _points.length < (free ? 3 : 2)
-        ? null
-        : _cropPath(_points, size, free);
+    final path = _points.length < (free ? 3 : 2) ? null : _cropPath(_points, size, free);
     final bounds = path?.getBounds();
     return AlertDialog(
       title: Text(free ? l10n.studyCropFreehand : l10n.studyCropRectangle),
@@ -315,8 +301,7 @@ class _CardCropDialogState extends State<_CardCropDialog> {
             final p = _unit(event.localPosition, size);
             if (!free) {
               _points = [_points.first, p];
-            } else if ((_points.last - p).distance > .002 &&
-                _points.length < 2000) {
+            } else if ((_points.last - p).distance > .002 && _points.length < 2000) {
               _points.add(p);
             }
           }),
@@ -333,16 +318,9 @@ class _CardCropDialogState extends State<_CardCropDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.commonCancel),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
         FilledButton(
-          onPressed:
-              !_drawing &&
-                  bounds != null &&
-                  bounds.width >= 6 &&
-                  bounds.height >= 6
+          onPressed: !_drawing && bounds != null && bounds.width >= 6 && bounds.height >= 6
               ? () => Navigator.pop(context, _points)
               : null,
           child: Text(l10n.studyCropKeepCopy),

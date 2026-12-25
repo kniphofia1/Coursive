@@ -27,6 +27,9 @@ func (s *Store) ensureBookmarkSync() error {
 		cols[name] = true
 	}
 	rows.Close()
+	if len(cols) == 0 {
+		return rows.Err()
+	}
 	for _, c := range []struct{ name, ddl string }{{"sync_id", `ALTER TABLE bookmarks ADD COLUMN sync_id TEXT NOT NULL DEFAULT ''`}, {"updated_at", `ALTER TABLE bookmarks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`}, {"deleted", `ALTER TABLE bookmarks ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`}} {
 		if !cols[c.name] {
 			if _, e = s.DB.Exec(c.ddl); e != nil {

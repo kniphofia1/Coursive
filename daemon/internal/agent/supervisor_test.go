@@ -127,3 +127,41 @@ func TestColdStartWaitEndsWhenHostNeverBecomesReady(t *testing.T) {
 		t.Fatalf("expected bounded startup failure before client timeout, got HTTP %d (%v)", res.Code, ctx.Err())
 	}
 }
+
+func TestSupervisorReportsEarlyExitWithoutTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stands in for node")
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "host.mjs")
+	os.WriteFile(script, []byte("// host"), 0o644)
+	node := filepath.Join(dir, "node")
+	os.WriteFile(node, []byte("#!/bin/sh\necho 'missing builtin skill' >&2\nexit 1\n"), 0o755)
+
+	s := &Supervisor{Node: node, Script: script}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := s.Status(); st.State == "crashed" {
+			found := false
+			for _, line := range s.Logs() {
+				if line == "missing builtin skill" {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("missing stderr in logs: %v", s.Logs())
+			}
+			cancel()
+			<-done
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected early crash within 3s, still %+v", s.Status())
+}

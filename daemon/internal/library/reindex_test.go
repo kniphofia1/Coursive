@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestReindexDiscoversLibraryAtLiteralPath(t *testing.T) {
@@ -19,7 +21,7 @@ func TestReindexDiscoversLibraryAtLiteralPath(t *testing.T) {
 	if _, err := lib.Reindex(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if lecture, err := lib.Store.Lecture(t.Context(), "lesson"); err != nil || lecture.Dir != "courses/z-course/z-lesson" {
+	if lecture, err := lib.Store.Lecture(t.Context(), "lesson"); err != nil || lecture.Dir != sourceDir(t, lib, "lesson") {
 		t.Fatalf("lecture at literal path: %+v, %v", lecture, err)
 	}
 }
@@ -35,29 +37,36 @@ func TestReindexAdoptsRealFoldersBeforeLinkedCopies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	link("courses/z-course", "courses/a-course")
-	for _, dir := range []string{"courses/b-course", "courses/z-course/b-lesson"} {
-		if err := os.MkdirAll(lib.Abs(dir), 0700); err != nil {
-			t.Fatal(err)
-		}
+	owner, _ := lib.Native.Snapshot().Course("course")
+	link(owner.Dir(), "spaces/redirected")
+	if _, err := lib.Reindex(t.Context()); err == nil {
+		t.Fatal("accepted a linked space")
 	}
-	link("courses/z-course/course.json", "courses/b-course/course.json")
-	link("courses/z-course/z-lesson", "courses/z-course/a-lesson")
-	link("courses/z-course/z-lesson/lecture.json", "courses/z-course/b-lesson/lecture.json")
+	if err := os.Remove(lib.Abs("spaces/redirected")); err != nil {
+		t.Fatal(err)
+	}
+	lesson := boardDir(t, lib, lectureBoard(t, lib, "lesson"))
+	link(lesson, owner.Dir()+"/canvases/redirected")
+	if _, err := lib.Reindex(t.Context()); err == nil {
+		t.Fatal("accepted a linked canvas")
+	}
+	if err := os.Remove(lib.Abs(owner.Dir() + "/canvases/redirected")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := lib.Reindex(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if course, err := lib.Store.Course(t.Context(), "course"); err != nil || course.Dir != "courses/z-course" {
+	if course, err := lib.Store.Course(t.Context(), "course"); err != nil || course.Dir != owner.Dir() {
 		t.Fatalf("course claimed by linked copy: %+v, %v", course, err)
 	}
-	if lecture, err := lib.Store.Lecture(t.Context(), "lesson"); err != nil || lecture.Dir != "courses/z-course/z-lesson" {
+	if lecture, err := lib.Store.Lecture(t.Context(), "lesson"); err != nil || lecture.Dir != sourceDir(t, lib, "lesson") {
 		t.Fatalf("lecture claimed by linked copy: %+v, %v", lecture, err)
 	}
 }
 
 func TestReindexCoursewareRequiresRealLocalEntries(t *testing.T) {
 	lib := portableReindexFixture(t, t.TempDir())
-	const lecture = "courses/z-course/z-lesson"
+	lecture := sourceDir(t, lib, "lesson")
 	const real = "courseware/week..1.pdf"
 	if err := os.Mkdir(lib.Abs(lecture+"/courseware"), 0700); err != nil {
 		t.Fatal(err)
@@ -74,9 +83,9 @@ func TestReindexCoursewareRequiresRealLocalEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := writeJSON(lib.Abs(lecture+"/lecture.json"), lectureManifest{
+	if err := vault.WriteJSON(lib.Abs(lecture+"/lecture.json"), courses.LectureManifest{
 		ID: "lesson", CourseID: "course", Title: "Lesson",
-		Files: []lectureManifestFile{
+		Files: []courses.LectureManifestFile{
 			{Path: real, Kind: "courseware", Bytes: 100},
 			{Path: "courseware/alias.pdf", Kind: "courseware"},
 			{Path: "linked-courseware", Kind: "courseware"},
@@ -113,15 +122,20 @@ func portableReindexFixture(t *testing.T, root string) *Library {
 	if err != nil {
 		t.Fatal(err)
 	}
-	course := lib.Abs("courses/z-course")
-	lecture := filepath.Join(course, "z-lesson")
-	if err := os.MkdirAll(lecture, 0700); err != nil {
+	ctx := t.Context()
+	if err = st.UpsertCourse(ctx, store.Course{ID: "course", Title: "Course"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(course, "course.json"), []byte(`{"id":"course","title":"Course"}`), 0600); err != nil {
+	if err = st.UpsertLectures(ctx, []store.Lecture{{ID: "lesson", Title: "Lesson", CourseID: "course"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(lecture, "lecture.json"), []byte(`{"id":"lesson","course_id":"course","title":"Lesson"}`), 0600); err != nil {
+	if _, _, _, err = lib.EnsureLecture(ctx, "lesson"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.DB.Exec("DELETE FROM lectures"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.DB.Exec("DELETE FROM courses"); err != nil {
 		t.Fatal(err)
 	}
 	return lib
@@ -232,12 +246,12 @@ func TestReindexDoesNotAttachOldRemoteURLToARetimedSlide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial := []SlideDownload{
+	initial := []courses.SlideDownload{
 		{Name: "old.jpg", TSec: 2, RemoteURL: "https://example.test/old-time"},
 		{Name: "still-remote.jpg", TSec: 5, RemoteURL: "https://example.test/keep"},
 		{Name: "older-canvas-source.jpg", TSec: 7},
 	}
-	if err := l.DownloadSlides(ctx, lec.ID, initial, func(targets []SlideDownloadTarget) error {
+	if err := l.DownloadSlides(ctx, lec.ID, initial, func(targets []courses.SlideDownloadTarget) error {
 		for _, target := range targets {
 			if err := os.WriteFile(target.Destination, []byte("old local frame"), 0600); err != nil {
 				return err
@@ -253,9 +267,9 @@ func TestReindexDoesNotAttachOldRemoteURLToARetimedSlide(t *testing.T) {
 	}
 	index := l.Abs(dir + "/index.json")
 	retimedSec, missingSec := int64(13), int64(5)
-	frame, missing := slideInventoryItem{Idx: 1, TSec: &retimedSec, File: "retimed.jpg", IsKey: true},
-		slideInventoryItem{Idx: 2, TSec: &missingSec, File: "missing.jpg"}
-	if err := writeJSON(index, slideInventory{LectureID: lec.ID, Items: []slideInventoryItem{frame, missing}}); err != nil {
+	frame, missing := courses.SlideInventoryItem{Idx: 1, TSec: &retimedSec, File: "retimed.jpg", IsKey: true},
+		courses.SlideInventoryItem{Idx: 2, TSec: &missingSec, File: "missing.jpg"}
+	if err := vault.WriteJSON(index, courses.SlideInventory{LectureID: lec.ID, Items: []courses.SlideInventoryItem{frame, missing}}); err != nil {
 		t.Fatal(err)
 	}
 	want := []store.Slide{
@@ -277,12 +291,12 @@ func TestReindexDoesNotAttachOldRemoteURLToARetimedSlide(t *testing.T) {
 		t.Fatalf("reindex removed a frame that might still be referenced: %v", err)
 	}
 	frame.File = "old.jpg"
-	if err := writeJSON(index, slideInventory{LectureID: lec.ID, Items: []slideInventoryItem{frame, frame}}); err != nil {
+	if err := vault.WriteJSON(index, courses.SlideInventory{LectureID: lec.ID, Items: []courses.SlideInventoryItem{frame, frame}}); err != nil {
 		t.Fatal(err)
 	}
 	check()
 	frame.TSec = nil
-	if err := writeJSON(index, slideInventory{LectureID: lec.ID, Items: []slideInventoryItem{frame}}); err != nil {
+	if err := vault.WriteJSON(index, courses.SlideInventory{LectureID: lec.ID, Items: []courses.SlideInventoryItem{frame}}); err != nil {
 		t.Fatal(err)
 	}
 	check()
@@ -326,7 +340,7 @@ func TestReindexReadsLectureTextOnlyFromItsIndexedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A stale copy can arrive through a file sync while the original remains.
-	other := lib.Abs(lec.Dir + "~stale")
+	other := lib.Abs(filepath.Join(filepath.Dir(lec.Dir), ".stale-copy"))
 	if err := os.Mkdir(other, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +383,7 @@ func TestReindexKeepsRegisteredNoteWhenADuplicateArrives(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := strings.Replace(string(original), "indexed text", "stale duplicate", 1)
-	const duplicate = "notes/zz-duplicate.md"
+	duplicate := l.Native.Snapshot().Personal().Dir() + "/materials/notes/zz-duplicate.md"
 	if err := os.WriteFile(l.Abs(duplicate), []byte(previous), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +413,7 @@ func TestReindexPreservesIndexedFieldsWhenNoteMoves(t *testing.T) {
 	if _, err := st.DB.Exec("UPDATE notes SET created_at=120 WHERE id=?", current.ID); err != nil {
 		t.Fatal(err)
 	}
-	const moved = "notes/nested/moved.md"
+	moved := l.Native.Snapshot().Personal().Dir() + "/materials/notes/nested/moved.md"
 	if err := os.MkdirAll(filepath.Dir(l.Abs(moved)), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +440,7 @@ func TestReindexColdDuplicatePrecedenceAndNextRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const last = "courses/copied/notes/duplicate.md"
+	last := l.Native.Snapshot().Personal().Dir() + "/materials/notes/z/duplicate.md"
 	if err := os.MkdirAll(filepath.Dir(l.Abs(last)), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -500,4 +514,14 @@ CREATE TRIGGER count_note_updates AFTER UPDATE ON notes BEGIN UPDATE note_update
 	if err != nil || len(days) != 1 || days[0].NotesEdited != 1 {
 		t.Errorf("a real disk edit was not recorded: %+v, %v", days, err)
 	}
+}
+
+func sourceDir(t *testing.T, l *Library, lecture string) string {
+	t.Helper()
+	g := l.Native.Snapshot()
+	board, ok := g.Lecture(lecture)
+	if !ok {
+		t.Fatal("no source", lecture)
+	}
+	return board.SourceDir(g.Spaces[board.SpaceID])
 }

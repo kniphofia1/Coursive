@@ -2,7 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_document.dart';
 
 StudyStroke line({String layer = 'main', String anchor = ''}) => StudyStroke(
   id: studyId(),

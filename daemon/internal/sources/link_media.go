@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+const (
+	MaxLinkAudioBytes int64 = 256 << 20
+	MaxLinkVideoBytes int64 = 2 << 30
+)
+
 // Fetch only from the declared origin. Neither redirects nor player-supplied
 // authorization headers may move a provider credential to another endpoint.
 func (p *Provider) OpenLink(ctx context.Context, a *Address, span string) (*http.Response, error) {
@@ -59,7 +64,7 @@ func (p *Provider) download(ctx context.Context, a *Address, out io.Writer, maxB
 }
 
 func (p *Provider) DownloadAudio(ctx context.Context, a *Address, out io.Writer) error {
-	_, e := p.download(ctx, a, out, 256<<20)
+	_, e := p.download(ctx, a, out, MaxLinkAudioBytes)
 	return e
 }
 
@@ -81,7 +86,7 @@ func (p *Provider) CacheVideo(ctx context.Context, m ResolvedLink) (string, erro
 		return "", failure
 	}
 	defer os.Remove(f.Name())
-	digest, e := p.download(ctx, m.Video, f, 2<<30)
+	digest, e := p.download(ctx, m.Video, f, MaxLinkVideoBytes)
 	closeErr := f.Close()
 	if e != nil {
 		return "", e
@@ -107,8 +112,8 @@ func verifiedVideo(path, digest string) (*os.File, error) {
 		return nil, invalid
 	}
 	sum := sha256.New()
-	n, e := io.Copy(sum, io.LimitReader(f, (2<<30)+1))
-	if e == nil && n > 0 && n <= 2<<30 && fmt.Sprintf("%x", sum.Sum(nil)) == digest {
+	n, e := io.Copy(sum, io.LimitReader(f, MaxLinkVideoBytes+1))
+	if e == nil && n > 0 && n <= MaxLinkVideoBytes && fmt.Sprintf("%x", sum.Sum(nil)) == digest {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
 			return f, nil
 		}

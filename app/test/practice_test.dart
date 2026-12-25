@@ -73,6 +73,106 @@ Map<String, dynamic> _quiz() => {
     };
 
 void main() {
+  for (final kind in ['short_answer', 'flashcard']) {
+    testWidgets('start at a quiz item and reveal before self-assessing $kind', (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await UiPrefs.load();
+      final quiz = _quiz();
+      final item = quiz['questions'][1] as Map;
+      item['kind'] = kind;
+      item['reference_points'] = ['point one', 'point two'];
+      await t.pumpWidget(ChangeNotifierProvider.value(
+        value: prefs,
+        child: MaterialApp(home: Scaffold(body: InlinePractice(
+          quizId:'z1',initialItem:1,fetch:(method,path,[value])async=>quiz,
+        ))),
+      ));
+      await t.pumpAndSettle();
+      expect(find.text('2 / 2'),findsOneWidget);
+      expect(find.byType(TextField),kind=='short_answer'?findsOneWidget:findsNothing);
+      await t.sendKeyEvent(LogicalKeyboardKey.digit1);
+      expect(find.text('已掌握'),findsNothing);
+      if(kind=='short_answer')await t.enterText(find.byType(TextField),'my attempt');
+      await t.tap(find.text('查看参考要点'));
+      await t.pumpAndSettle();
+      expect(find.text('• point one'),findsOneWidget);
+      await t.ensureVisible(find.text('已掌握'));
+      await t.tap(find.text('已掌握'));
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('下一题'));
+      await t.tap(find.text('下一题'));
+      await t.pumpAndSettle();
+      expect(find.text('1 / 2'),findsOneWidget);
+      expect(find.text('矩形脉冲的频谱是？'), findsOneWidget);
+      expect(find.text('查看参考要点'),findsNothing);
+    });
+  }
+
+  for (final item in [-1, 2, 900]) {
+    testWidgets('stale quiz link falls back to question one (item $item)', (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await UiPrefs.load();
+      await t.pumpWidget(ChangeNotifierProvider.value(
+        value: prefs,
+        child: MaterialApp(home: Scaffold(body: InlinePractice(
+          quizId: 'z1', initialItem: item, fetch: (method, path, [value]) async => _quiz(),
+        ))),
+      ));
+      await t.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      expect(find.text('矩形脉冲的频谱是？'), findsOneWidget);
+    });
+  }
+
+  testWidgets('switching quiz anchors keeps the same attempt and answers', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs=await UiPrefs.load();
+    var reads = 0;
+    Future<void> show(int item) async {
+      await t.pumpWidget(ChangeNotifierProvider.value(value:prefs,child:MaterialApp(home:Scaffold(
+        body:InlinePractice(quizId:'z1',initialItem:item,fetch:(method,path,[value])async {
+          reads++;
+          return _quiz();
+        })))));
+      await t.pumpAndSettle();
+    }
+    await show(0);
+    await t.tap(find.text('冲激函数'));
+    await t.pumpAndSettle();
+    await show(1);
+    expect(find.text('时域卷积对应频域的？'),findsOneWidget);
+    await show(0);
+    expect(find.text('你的选择'),findsOneWidget);
+    expect(reads,1);
+  });
+
+  testWidgets('a drill anchor opens the specified native quiz item', (t) async {
+    final doc = StudyDocument()..zoom = 1..camera = Offset.zero;
+    doc.cards.addAll([
+      StudyCard(id:'main', type:'text', layer:'main', text:'Review', format:'markdown',
+        rect:const Rect.fromLTWH(140,250,400,210), anchorLinks:[
+          {'id':'try','relation':'drill','preview':'Check your understanding',
+           'source':{'kind':'text','card':'main','quote':'Review','start':0,'end':6},
+           'target':{'kind':'quiz_item','card':'exam','item_index':1}},
+        ]),
+      StudyCard(id:'exam',type:'practice',layer:'main',rect:const Rect.fromLTWH(1900,240,540,480),
+        title:'Practice',generation:'desk-quiz',documentId:'z1',
+        blocks:[StudyBlock(type:'exercise'),StudyBlock(type:'exercise')]),
+    ]);
+    final api=fixture.FixtureApi(doc.json())..responses['/api/quizzes/z1']=_quiz();
+    final app=_PracticeApp(api);
+    SharedPreferences.setMockInitialValues({});
+    final prefs=await UiPrefs.load();
+    await fixture.open(t,api,wrap:(child)=>ChangeNotifierProvider.value(value:prefs,
+      child:ChangeNotifierProvider<AppState>.value(value:app,child:child)));
+    final text=find.byWidgetPredicate((w)=>w is RichText && w.text.toPlainText()=='Review');
+    await t.tapAt(t.getTopLeft(text.first)+const Offset(20,10));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('anchor-jump')));
+    await t.pumpAndSettle();
+    expect(find.text('时域卷积对应频域的？'),findsOneWidget);
+    await fixture.close(t);
+  });
   testWidgets('an external practice card opens the native quiz', (t) async {
     final doc = StudyDocument();
     doc.cards.add(StudyCard(id:'exam',type:'practice',layer:'main',rect:const Rect.fromLTWH(50,50,540,480),

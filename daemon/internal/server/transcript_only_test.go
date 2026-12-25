@@ -3,8 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+
 	"testing"
 
 	"github.com/walkerkiller/coursive/daemon/internal/store"
@@ -12,19 +11,15 @@ import (
 
 func TestPortableTranscriptWithSourceNeedsNoVideo(t *testing.T) {
 	s, call := scheduleFixture(t)
-	dir := filepath.Join(s.Lib.Root, "courses", "study")
-	if err := os.MkdirAll(filepath.Join(dir, "day"), 0700); err != nil {
+	seedCourse(t, s, "local-study", "Study")
+	if err := s.St.UpsertLectures(t.Context(), []store.Lecture{{ID: "day", CourseID: "local-study", Title: "Lesson", URL: "https://example.org/watch?lesson=1"}}); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{
-		"course.json":        `{"id":"local-study","title":"Study"}`,
-		"day/lecture.json":   `{"id":"day","course_id":"local-study","title":"Lesson","source_url":"https://example.org/watch?lesson=1"}`,
-		"day/transcript.srt": "1\n00:00:04,000 --> 00:00:06,000\nA cited sentence\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
-			t.Fatal(err)
-		}
+	_, lec, _, err := s.Lib.EnsureLecture(t.Context(), "day")
+	if err != nil {
+		t.Fatal(err)
 	}
+	putFolderIntegration(t, s.Lib.Root, lec.Dir+"/transcript.srt", "1\n00:00:04,000 --> 00:00:06,000\nA cited sentence\n")
 	if _, err := s.Lib.Reindex(context.Background()); err != nil {
 		t.Fatal(err)
 	}

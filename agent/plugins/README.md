@@ -49,9 +49,10 @@ export default function (pi, coursive) {
 	pi.registerTool({
 		name: "lectures",
 		label: "列出节次",
-		description: "List the lectures of a course as a checklist.",
+		description: "List the current course’s lectures in a course conversation.",
 		parameters: { type: "object", properties: { course_id: { type: "string" } }, required: ["course_id"] },
 		execute: async (_id, { course_id }) => {
+			if (!coursive.courseId || course_id !== coursive.courseId) throw new Error("Open this course first.");
 			const { lectures } = await coursive.daemon.get(`/api/courses/${encodeURIComponent(course_id)}/lectures`);
 			const items = lectures.map((l) => ({ text: `${l.date} ${l.title}`, done: l.assets.includes("transcript") }));
 			return coursive.view("checklist", { title: "已转写的节次", items });

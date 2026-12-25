@@ -1,22 +1,32 @@
-part of 'study_canvas.dart';
+import 'canvas_ports.dart';
+import '../../core/api.dart';
+import '../../l10n/l10n.dart';
 
-extension _StudyClipTranscription on StudyCanvasState {
-  Future<void> _transcribeClip(StudyDocument doc, StudyCard card) async {
-    final video = _localVideoKeys[card.id]?.currentState;
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import 'study_document.dart';
+
+mixin StudyClipTranscription on MediaBase {
+  @override
+  Future<void> transcribeClip(StudyDocument doc, StudyCard card) async {
+    final video = localVideoKeys[card.id]?.currentState;
     final lecture = card.type == 'lecture';
     final from = lecture
         ? widget.ctl.position.value.inMilliseconds
-        : video?.positionMs ?? _localVideoTimes[card.id] ?? 0;
+        : video?.positionMs ?? localVideoTimes[card.id] ?? 0;
     final duration = lecture
         ? widget.ctl.duration.inMilliseconds
-        : video?._session?.duration.inMilliseconds ?? 0;
+        : video?.session?.duration.inMilliseconds ?? 0;
     final to = duration > 0 ? math.min(duration, from + 30000) : from + 30000;
     if (from >= to) {
-      _toast(l10n.studyClipNoSpeech);
+      toast(l10n.studyClipNoSpeech);
       return;
     }
-    if (!await flush() ||
-        !mounted ||
+    if (!await canvasScope.mount.flush() ||
+        !context.mounted ||
         document != doc ||
         !doc.cards.contains(card)) {
       return;
@@ -70,9 +80,7 @@ class _ClipTranscriptDialogState extends State<_ClipTranscriptDialog> {
         if (current['state'] != 'running') {
           running = false;
           if (current['state'] != 'done') {
-            throw FormatException(
-              current['message'] as String? ?? l10n.studyVideoUnavailable,
-            );
+            throw FormatException(current['message'] as String? ?? l10n.studyVideoUnavailable);
           }
           final text = (current['result']?['text'] as String? ?? '').trim();
           return text.isEmpty ? l10n.studyClipNoSpeech : text;
@@ -94,16 +102,9 @@ class _ClipTranscriptDialogState extends State<_ClipTranscriptDialog> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const LinearProgressIndicator();
         }
-        return SingleChildScrollView(
-          child: SelectableText(snapshot.error?.toString() ?? snapshot.data!),
-        );
+        return SingleChildScrollView(child: SelectableText(snapshot.error?.toString() ?? snapshot.data!));
       },
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(l10n.commonClose),
-      ),
-    ],
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonClose))],
   );
 }

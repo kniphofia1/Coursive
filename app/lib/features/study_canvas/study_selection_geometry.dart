@@ -143,8 +143,9 @@ Offset? studyFloatingPosition(
           r.right >= bar.right &&
           r.top <= bar.top &&
           r.bottom >= bar.bottom,
-    ))
+    )) {
       return point;
+    }
   }
   Offset? best;
   var distance = double.infinity;

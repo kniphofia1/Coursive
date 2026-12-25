@@ -2,6 +2,8 @@ package io.github.walkerkiller.coursive
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.KeyEvent
 import android.os.Build
@@ -60,11 +62,13 @@ class MainActivity : FlutterActivity() {
 
     // A "saveAs" waiting for the system's create-document screen.
     private var configuredTree: String? = null
+    private val legacy by lazy { LegacyTreeBridge(this) }
     private var folderPicking: MethodChannel.Result? = null
     private var saving: Pair<File, MethodChannel.Result>? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerCovers(this, flutterEngine.dartExecutor.binaryMessenger)
         materials = CanvasMaterialPicker(this)
         speech = OfflineSpeech(this, flutterEngine.dartExecutor.binaryMessenger)
         stylus = StylusBridge(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -137,6 +141,19 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "openFile" -> result.success(view(File(call.argument<String>("path")!!)))
+            // An update the app downloaded and checked (app/lib/features/settings/app_update.dart).
+            "installPackage" -> {
+                if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    result.success(false)
+                } else {
+                    val install = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uriOf(File(call.argument<String>("path")!!)), "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(install)
+                    result.success(true)
+                }
+            }
             "share" -> {
                 val file = File(call.argument<String>("path")!!)
                 val send = Intent(Intent.ACTION_SEND)
@@ -161,6 +178,9 @@ class MainActivity : FlutterActivity() {
                     result.success(false)
                 }
             }
+            "pickLegacyLibrary" -> legacy.pickLegacyLibrary(result)
+            "recoverLegacyImports" -> legacy.recover(result)
+            "releaseLegacyLibrary" -> legacy.release(call.argument<String>("path"), result)
             "pickSyncFolder" -> {
                 configuredTree = call.argument<String>("configuredTree")
                 folderPicking?.success(null);folderPicking=result
@@ -169,7 +189,7 @@ class MainActivity : FlutterActivity() {
             }
             "syncFolderBridge" -> {
                 val saved = call.argument<String>("tree")
-                try { result.success(if(saved==null) null else SyncFolderBridge.open(this,android.net.Uri.parse(saved))) } catch(e:Exception) { result.error("folder","文件夹授权已失效，请重新选择",null) }
+                try { result.success(if(saved==null) null else SyncFolderBridge.open(this, android.net.Uri.parse(saved), renew = call.argument<Boolean>("renew") == true)) } catch(e:Exception) { result.error("folder","文件夹授权已失效，请重新选择",null) }
             }
             "keepAlive" -> {
                 val service = Intent(this, WorkspaceService::class.java)
@@ -189,6 +209,10 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == LegacyTreeBridge.REQUEST) {
+            legacy.finish(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode == CanvasMaterialPicker.REQUEST) {
             materials.finish(resultCode == RESULT_OK, data)
             return

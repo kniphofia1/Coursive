@@ -56,11 +56,11 @@ func TestScheduleAPIRollsBackWhenSnapshotCannotBeWritten(t *testing.T) {
 				path += "/" + out.Item.ID
 				body = `{"done":true}`
 				previous = []store.ScheduleItem{out.Item}
-				if err := os.Remove(s.Lib.Abs("schedule.json")); err != nil {
-					t.Fatal(err)
-				}
 			}
-			if err := os.Mkdir(s.Lib.Abs("schedule.json"), 0700); err != nil {
+			if err := os.Remove(s.Lib.Abs(s.Lib.Native.Snapshot().Personal().Dir() + "/space.json")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(s.Lib.Abs(s.Lib.Native.Snapshot().Personal().Dir()+"/space.json"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			inbound, unsubscribe := s.Bus.Subscribe()
@@ -123,7 +123,7 @@ INSERT INTO schedule(id,title,due_date,created_at,updated_at) SELECT printf('ite
 	if w.Code != http.StatusOK {
 		t.Fatalf("manual PATCH: %d %s", w.Code, w.Body.String())
 	}
-	file := s.Lib.Abs("schedule.json")
+	file := s.Lib.Abs(s.Lib.Native.Snapshot().Personal().Dir() + "/space.json")
 	previous, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -229,8 +229,8 @@ INSERT INTO schedule(id,title,due_date,created_at,updated_at) SELECT printf('ite
 	if err = json.Unmarshal(w.Body.Bytes(), &out); w.Code != 200 || err != nil || !out.Duplicate || out.Item.ID != existing.ID {
 		t.Fatalf("failed to match beyond the public cap: %d %s", w.Code, w.Body.String())
 	}
-	if _, err = os.Stat(s.Lib.Abs("schedule.json")); !os.IsNotExist(err) {
-		t.Fatalf("duplicate changed snapshot: %v", err)
+	if len(s.Lib.Native.Snapshot().Personal().Schedule) != 0 {
+		t.Fatal("duplicate changed snapshot")
 	}
 }
 
@@ -259,7 +259,7 @@ func TestConfirmedScheduleDeleteUsesTheCurrentDurableRow(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &current); w.Code != 200 || err != nil || current.Title != "改过的复习" {
 		t.Fatalf("PATCH: %d %s", w.Code, w.Body.String())
 	}
-	file := s.Lib.Abs("schedule.json")
+	file := s.Lib.Abs(s.Lib.Native.Snapshot().Personal().Dir() + "/space.json")
 	prior, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)

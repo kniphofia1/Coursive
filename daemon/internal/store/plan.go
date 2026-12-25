@@ -12,6 +12,9 @@ import (
 // ---- schedule ----
 
 type ScheduleItem struct {
+	ImportHash string `json:"import_hash,omitempty"`
+	// LocalNote is projected from the LMS override in lms.json. Personal schedule rows never store it.
+	LocalNote string `json:"local_note,omitempty"`
 	ID        string `json:"id"`
 	Kind      string `json:"kind"`
 	Title     string `json:"title"`
@@ -59,14 +62,17 @@ func (s *Store) PutScheduleItem(ctx context.Context, it ScheduleItem) error {
 
 func putScheduleItem(ctx context.Context, q querier, it ScheduleItem) error {
 	t := now()
+	if it.UpdatedAt > 0 {
+		t = it.UpdatedAt
+	}
 	if it.CreatedAt == 0 {
 		it.CreatedAt = t
 	}
-	_, err := q.ExecContext(ctx, `INSERT INTO schedule(id,kind,title,detail,due_date,due_time,course_id,lecture_id,t_ms,quote,source,done,created_at,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,detail=excluded.detail,
+	_, err := q.ExecContext(ctx, `INSERT INTO schedule(id,kind,title,detail,due_date,due_time,course_id,lecture_id,t_ms,quote,source,done,created_at,updated_at,import_hash)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,detail=excluded.detail,
  due_date=excluded.due_date,due_time=excluded.due_time,course_id=excluded.course_id,lecture_id=excluded.lecture_id,t_ms=excluded.t_ms,
- quote=excluded.quote,done=excluded.done,updated_at=excluded.updated_at`,
-		it.ID, it.Kind, it.Title, it.Detail, it.DueDate, it.DueTime, it.CourseID, it.LectureID, it.TMs, it.Quote, it.Source, it.Done, it.CreatedAt, t)
+ quote=excluded.quote,done=excluded.done,updated_at=excluded.updated_at,import_hash=excluded.import_hash`,
+		it.ID, it.Kind, it.Title, it.Detail, it.DueDate, it.DueTime, it.CourseID, it.LectureID, it.TMs, it.Quote, it.Source, it.Done, it.CreatedAt, t, it.ImportHash)
 	return err
 }
 
@@ -122,7 +128,7 @@ func readSchedule(ctx context.Context, db querier, q ScheduleQuery, limit int) (
 	}
 	args = append(args, limit)
 	rows, err := db.QueryContext(ctx, `SELECT s.id,s.kind,s.title,s.detail,s.due_date,s.due_time,s.course_id,s.lecture_id,s.t_ms,s.quote,s.source,s.done,
- s.created_at,s.updated_at,COALESCE(NULLIF(c.alias,''),c.title,''),COALESCE(l.title,'')
+ s.created_at,s.updated_at,COALESCE(NULLIF(c.alias,''),c.title,''),COALESCE(l.title,''),s.import_hash
  FROM schedule s LEFT JOIN courses c ON c.id=s.course_id LEFT JOIN lectures l ON l.id=s.lecture_id
  WHERE `+strings.Join(where, " AND ")+` ORDER BY s.due_date, s.due_time='' DESC, s.due_time, s.created_at, s.id LIMIT ?`, args...)
 	if err != nil {
@@ -133,7 +139,7 @@ func readSchedule(ctx context.Context, db querier, q ScheduleQuery, limit int) (
 	for rows.Next() {
 		var it ScheduleItem
 		if err := rows.Scan(&it.ID, &it.Kind, &it.Title, &it.Detail, &it.DueDate, &it.DueTime, &it.CourseID, &it.LectureID, &it.TMs,
-			&it.Quote, &it.Source, &it.Done, &it.CreatedAt, &it.UpdatedAt, &it.CourseTitle, &it.Lecture); err != nil {
+			&it.Quote, &it.Source, &it.Done, &it.CreatedAt, &it.UpdatedAt, &it.CourseTitle, &it.Lecture, &it.ImportHash); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -148,10 +154,10 @@ func (s *Store) ScheduleItem(ctx context.Context, id string) (ScheduleItem, erro
 func readScheduleItem(ctx context.Context, db querier, id string) (ScheduleItem, error) {
 	var it ScheduleItem
 	err := db.QueryRowContext(ctx, `SELECT s.id,s.kind,s.title,s.detail,s.due_date,s.due_time,s.course_id,s.lecture_id,s.t_ms,s.quote,s.source,s.done,
- s.created_at,s.updated_at,COALESCE(NULLIF(c.alias,''),c.title,''),COALESCE(l.title,'')
+ s.created_at,s.updated_at,COALESCE(NULLIF(c.alias,''),c.title,''),COALESCE(l.title,''),s.import_hash
  FROM schedule s LEFT JOIN courses c ON c.id=s.course_id LEFT JOIN lectures l ON l.id=s.lecture_id WHERE s.id=?`, id).
 		Scan(&it.ID, &it.Kind, &it.Title, &it.Detail, &it.DueDate, &it.DueTime, &it.CourseID, &it.LectureID, &it.TMs,
-			&it.Quote, &it.Source, &it.Done, &it.CreatedAt, &it.UpdatedAt, &it.CourseTitle, &it.Lecture)
+			&it.Quote, &it.Source, &it.Done, &it.CreatedAt, &it.UpdatedAt, &it.CourseTitle, &it.Lecture, &it.ImportHash)
 	return it, err
 }
 
@@ -338,4 +344,33 @@ func (s *Store) DeleteAsset(ctx context.Context, lectureID, kind, path string) e
 func deleteAsset(ctx context.Context, q querier, lectureID, kind, path string) error {
 	_, err := q.ExecContext(ctx, `DELETE FROM assets WHERE lecture_id=? AND kind=? AND path=?`, lectureID, kind, path)
 	return err
+}
+
+// ProjectSchedule reconciles embedded Space schedules in one transaction.
+// Upsert only changed rows and prune IDs withdrawn from the complete graph.
+func (s *Store) ProjectSchedule(ctx context.Context, items []ScheduleItem) error {
+	return s.updateDetails(ctx, func(tx *sql.Tx) error {
+		current, err := readSchedule(ctx, tx, ScheduleQuery{}, -1)
+		if err != nil {
+			return err
+		}
+		prior := map[string]ScheduleItem{}
+		for _, row := range current {
+			prior[row.ID] = row
+		}
+		for _, it := range items {
+			if durableScheduleItem(prior[it.ID]) != durableScheduleItem(it) {
+				if err := putScheduleItem(ctx, tx, it); err != nil {
+					return err
+				}
+			}
+			delete(prior, it.ID)
+		}
+		for id := range prior {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM schedule WHERE id=?", id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

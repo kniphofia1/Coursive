@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,10 +32,34 @@ func tabletBridge(t *testing.T, dir string) string {
 	transport := &LocalFolder{root}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" {
-			http.Error(w, "grant required", 403)
+			http.Error(w, "stale bridge", http.StatusUnauthorized)
 			return
 		}
 		p := r.URL.Query().Get("path")
+		if r.URL.Path == "/list" && p == "objects" {
+			var names []string
+			entries, err := os.ReadDir(filepath.Join(dir, "objects"))
+			if err != nil && !os.IsNotExist(err) {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			for _, entry := range entries {
+				if digestOK(entry.Name()) {
+					names = append(names, entry.Name())
+				}
+			}
+			json.NewEncoder(w).Encode(names)
+			return
+		}
+		if r.URL.Path == "/list" && p == "root" {
+			names, err := transport.rootNames(r.Context())
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			json.NewEncoder(w).Encode(names)
+			return
+		}
 		if r.URL.Path == "/list" && p == "devices" {
 			names, err := transport.devices(r.Context())
 			if err != nil {
@@ -121,18 +146,19 @@ func TestThreePlatformLibraryExchange(t *testing.T) {
 			t.Run(fmt.Sprint(mode, order), func(t *testing.T) {
 				nodes, dir := platformExchange(t, mode)
 				win, mac, tablet := nodes[0], nodes[1], nodes[2]
-				const note = "library/notes/offline.md"
+				const note = "library/" + testContent + "notes/offline.md"
 				const log = "data/agent/usage.jsonl"
-				const video = "library/courses/new/lecture.mp4"
+				const video = "library/" + testContent + "courses/new/lecture.mp4"
 				win.write(t, note, "base", 24*time.Hour)
 				win.write(t, log, "{\"id\":\"base\"}\n", time.Hour)
 				win.write(t, video, "private video", 0)
-				mac.write(t, "library/notes/"+norm.NFD.String("Café")+"/page.md", "from Mac", 0)
-				writeFolderTest(t, mac.Roots.Library, "notes/.DS_Store", "metadata")
-				writeFolderTest(t, mac.Roots.Library, "notes/._page.md", "fork")
+				mac.write(t, "library/"+testContent+"notes/"+norm.NFD.String("Café")+"/page.md", "from Mac", 0)
+				writeFolderTest(t, mac.Roots.Library, testContent+"notes/.DS_Store", "metadata")
+				writeFolderTest(t, mac.Roots.Library, testContent+"notes/._page.md", "fork")
 				tablet.write(t, "data/agent/bot/memory/preferences.md", "from tablet", 0)
-				win.write(t, "library/courses/new/course.json", `{"id":"new"}`, 0)
-				const book = "notebooks/independent"
+				win.write(t, "library/"+testContent+"courses/new/course.json", `{"id":"new"}`, 0)
+				const book = testBoard
+				writeTestBoard(t, win.Roots.Library)
 				const seed = `{"version":8,"layers":[],"objects":[{"id":"card","text":"base"}],"strokes":[]}`
 				openBook := func(d *device) *os.Root {
 					path := filepath.Join(d.Roots.Library, book)
@@ -165,7 +191,7 @@ func TestThreePlatformLibraryExchange(t *testing.T) {
 				time.Sleep(2 * time.Millisecond)
 				short := strings.NewReplacer("base", "latest", `"strokes":[]`, `"strokes":[{"id":"pen-t","points":[[3,4]]}]`).Replace(seed)
 				save(right, initial, short)
-				win.write(t, "library/notes/Café/new.md", "second", 0)
+				win.write(t, "library/"+testContent+"notes/Café/new.md", "second", 0)
 				for i, d := range nodes {
 					d.write(t, note, fmt.Sprintf("offline-%d", i), time.Duration(3-i)*time.Hour)
 					d.write(t, log, fmt.Sprintf("{\"id\":\"base\"}\n{\"id\":\"node-%d\"}\n", i), time.Hour)
@@ -176,7 +202,7 @@ func TestThreePlatformLibraryExchange(t *testing.T) {
 					if d.read(note) != "offline-2" || d.read(log) != "{\"id\":\"base\"}\n{\"id\":\"node-0\"}\n{\"id\":\"node-1\"}\n{\"id\":\"node-2\"}\n" {
 						t.Fatal("out-of-order merge", d.read(note), d.read(log))
 					}
-					if d.read("data/agent/bot/memory/preferences.md") != "from tablet" || d.read("library/courses/new/course.json") != `{"id":"new"}` {
+					if d.read("data/agent/bot/memory/preferences.md") != "from tablet" || d.read("library/"+testContent+"courses/new/course.json") != `{"id":"new"}` {
 						t.Fatal("scope")
 					}
 					v, err := canvasfiles.Current(openBook(d))
@@ -206,7 +232,7 @@ func TestThreePlatformLibraryExchange(t *testing.T) {
 				if strings.Contains(string(manifest), ".DS_Store") || strings.Contains(string(manifest), "._page") || !strings.Contains(string(manifest), "Café/page.md") {
 					t.Fatal("nonportable paths in manifest")
 				}
-				if win.read("library/notes/Café/page.md") != "from Mac" {
+				if win.read("library/"+testContent+"notes/Café/page.md") != "from Mac" {
 					t.Fatal("NFD path did not arrive")
 				}
 				// A causally later writer with an older wall clock wins.
@@ -238,8 +264,8 @@ func TestThreePlatformLibraryExchange(t *testing.T) {
 }
 
 func TestPortableLibraryNames(t *testing.T) {
-	for _, name := range []string{"CON", "NUL.txt", "Aux", "PRN.md", "com1", "LPT9.doc", "a:stream", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b", "end ", "dot."} {
-		if portablePath("library/notes/" + name) {
+	for _, name := range []string{"CON", "NUL.txt", "Aux", "PRN.md", "com1", "LPT9.doc", "LPT².doc", "NUL .txt", "COM1 .txt", "COM³.txt", "data\u0085.pdf", "a:stream", "a<b", "a>b", "a\"b", "a|b", "a?b", "a*b", "end ", "dot."} {
+		if portablePath("library/" + testContent + "notes/" + name) {
 			t.Fatal(name)
 		}
 	}
@@ -248,9 +274,9 @@ func TestPortableLibraryNames(t *testing.T) {
 	}
 	a := newDevice(t)
 	connect(t, a, davServer(t).URL, false)
-	a.write(t, "library/notes/item.md", "old", time.Hour)
+	a.write(t, "library/"+testContent+"notes/item.md", "old", time.Hour)
 	a.sync(t)
-	p, _ := a.Roots.Abs("library/notes/item.md")
+	p, _ := a.Roots.Abs("library/" + testContent + "notes/item.md")
 	if err := os.Chmod(p, 0400); err != nil {
 		t.Fatal(err)
 	}
@@ -258,146 +284,42 @@ func TestPortableLibraryNames(t *testing.T) {
 	if err := writeFile(p, time.Time{}, func(f *os.File) error { _, err := f.WriteString("new"); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if a.read("library/notes/item.md") != "new" {
+	if a.read("library/"+testContent+"notes/item.md") != "new" {
 		t.Fatal("read-only replacement")
 	}
 }
 
-func TestLegacyExchangeUpgradeUnion(t *testing.T) {
+func TestObsoleteManifestCannotAdvertiseAUsableLibrary(t *testing.T) {
 	for _, mode := range []string{"folder", "WebDAV"} {
 		t.Run(mode, func(t *testing.T) {
 			peers, dir := platformExchange(t, mode)
-			d := peers[2]
-			read := func(p string) []byte {
-				b, err := os.ReadFile(filepath.Join(dir, p))
-				if err != nil {
-					t.Fatal(err)
-				}
-				return b
+
+			if _, err := os.Stat(filepath.Join(dir, "library.json")); !os.IsNotExist(err) {
+				t.Fatal("configure committed a marker")
 			}
-			publish := func(p string, v any) {
-				b, err := json.Marshal(v)
-				if err != nil {
-					t.Fatal(err)
-				}
-				writeFolderTest(t, dir, p, string(b))
-			}
-			var marker folderMarker
-			json.Unmarshal(read("library.json"), &marker)
-			marker.Version = 2
-			publish("library.json", marker)
-			const old = "library/notes/prior.md"
-			const unseen = "library/notebooks/new/notes.md"
-			const other = "library/courses/new/note.md"
-			entry := func(body string, n uint64) folderEntry {
-				h := sha256.Sum256([]byte(body))
-				id := hex.EncodeToString(h[:])
-				writeFolderTest(t, dir, "objects/"+id, body)
-				return folderEntry{Entry: Entry{Hash: id, Size: int64(len(body)), MTime: 2000}, Clock: map[string]uint64{d.cfg.DeviceID: n}}
-			}
-			original := entry("old note", 5)
-			m := folderManifest{Format: folderFormat, Version: 2, Library: marker.ID, Device: d.cfg.DeviceID, Files: map[string]folderEntry{
-				old: original, other: entry("remote course", 1), "course-data/pilot/assistant/a.jsonl": entry("{\"type\":\"session\",\"id\":\"a\"}\n", 1),
-				unseen: {Entry: Entry{Deleted: 10000}, Clock: map[string]uint64{d.cfg.DeviceID: 6}},
-			}}
-			publish("devices/"+m.Device+".json", m)
-			writeFolderTest(t, d.Roots.Data, "folder-base-"+marker.ID+".json", fmt.Sprintf(`{"library":"%s","files":%s}`, marker.ID, mustJSON(t, map[string]folderEntry{old: original})))
-			writeFolderTest(t, dir, "manifest.json", "legacy WebDAV single writer")
-			d.write(t, old, "offline edit", 100000*time.Hour)
-			d.write(t, unseen, "new notebook", time.Hour)
-			saved := d.cfg
-			cfg := map[string]any{}
-			json.Unmarshal([]byte(mustJSON(t, saved)), &cfg)
-			delete(cfg, "video")
-			delete(cfg, "full_library_confirmed")
-			cfg["media"] = true
-			cfg["auto"] = true
-			cfg["course_ids"] = []string{"pilot"}
-			writeFolderTest(t, d.Roots.Data, "sync.json", mustJSON(t, cfg))
-			resumed := &Service{Roots: d.Roots, Seal: d.Seal, Unseal: d.Unseal}
-			st := resumed.Status()
-			if st.Auto || !st.ScopeConfirmationPending || st.Video == nil || !*st.Video || resumed.DeviceID() != saved.DeviceID || st.LocalFolder != saved.LocalFolder || st.URL != saved.URL {
-				t.Fatal("lost saved target or choices", st)
-			}
-			if mode == "folder" {
-				restored, err := resumed.Configure(t.Context(), Settings{Kind: "folder", LocalFolder: st.LocalFolder, BridgeURL: saved.BridgeURL, BridgeToken: "fixture", RestoreBridge: true})
-				if err != nil || restored.Auto || !restored.ScopeConfirmationPending {
-					t.Fatal("bridge refresh changed consent", restored, err)
-				}
-			}
-			resumed.runAutomaticSync(t.Context(), nil)
-			if resumed.Status().Last != nil {
-				t.Fatal("unconfirmed automatic sync ran")
-			}
-			runFolderTest(t, resumed)
-			if !resumed.Status().Auto || resumed.Status().ScopeConfirmationPending {
-				t.Fatal("manual sync did not restore automatic sync")
-			}
-			settlePeers(t, peers, []int{0, 1, 2})
-			for _, node := range peers {
-				if node.read(old) != "offline edit" || node.read(unseen) != "new notebook" || node.read(other) != "remote course" || !strings.Contains(node.read("data/agent/sessions/a.jsonl"), "session") {
-					t.Fatal("upgrade lost local or legacy content")
-				}
-			}
-			if string(read("manifest.json")) != "legacy WebDAV single writer" {
-				t.Fatal("overwrote old namespace")
-			}
-			json.Unmarshal(read("library.json"), &marker)
-			if marker.Version != folderVersion {
-				t.Fatal("did not upgrade marker")
+			writeFolderTest(t, dir, "library.json", `{"format":"coursive-folder","version":2,"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
+			if _, err := peers[0].Sync(t.Context()); err == nil {
+				t.Fatal("implicit legacy transfer")
 			}
 		})
 	}
 }
-func mustJSON(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
 
-func TestLegacyWebDAVOnlyFilesReachNewDevices(t *testing.T) {
-	root := t.TempDir()
-	srv := httptest.NewServer(&webdav.Handler{FileSystem: webdav.Dir(root), LockSystem: webdav.NewMemLS()})
-	defer srv.Close()
-	const note = "library/notes/old.md"
-	const gone = "library/notes/deleted.md"
-	const body = "remote only"
-	dir := filepath.Join(root, "Exchange")
-	writeFolderTest(t, dir, "files/"+note, body)
-	inventory := mustJSON(t, map[string]any{"format": "coursive-sync", "version": 1, "files": map[string]Entry{
-		note: {Hash: fmt.Sprintf("%x", sha256.Sum256([]byte(body))), Size: int64(len(body)), MTime: 100},
-		gone: {Deleted: 200},
-	}})
-	writeFolderTest(t, dir, "manifest.json", inventory)
-	first := newDevice(t)
-	first.write(t, gone, "local only", time.Hour)
-	// Restart with the old WebDAV connection and a pending save.
-	writeFolderTest(t, first.Roots.Data, "sync.json", mustJSON(t, map[string]any{"kind": "webdav", "url": srv.URL, "folder": "Exchange", "auto": true, "pending_save": true}))
-	old := &Service{Roots: first.Roots}
-	old.runAutomaticSync(t.Context(), nil)
-	if _, err := os.Stat(filepath.Join(dir, "library.json")); !os.IsNotExist(err) {
-		t.Fatal("background upgrade created an exchange", err)
+func TestThreePlatformStaleBridgeToken(t *testing.T) {
+	dir := t.TempDir()
+	f := AndroidSAF{tabletBridge(t, dir), "stale", http.DefaultClient}
+	if _, err := f.objects(t.Context()); !errors.Is(err, errBridge) {
+		t.Fatalf("stale listing: %v", err)
 	}
-	runFolderTest(t, old)
-	other := newDevice(t)
-	if _, err := other.Configure(t.Context(), Settings{URL: srv.URL, Folder: "Exchange"}); err != nil {
-		t.Fatal(err)
+	if _, err := f.open(t.Context(), "library.json"); !errors.Is(err, errBridge) {
+		t.Fatalf("stale read: %v", err)
 	}
-	other.sync(t)
-	if other.read(note) != body || other.read(gone) != "local only" {
-		t.Fatal("did not adopt the live union")
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
-	if err != nil || string(raw) != inventory {
-		t.Fatal("changed legacy inventory", err)
+	f.token = "fixture"
+	if _, err := f.objects(t.Context()); err != nil {
+		t.Fatalf("renewed bridge: %v", err)
 	}
 }
 
-// Only upload probes may be answered from the bridge's throttled index; a
-// download must make the bridge look for objects another device wrote.
 func TestAndroidSAFMarksUploadProbes(t *testing.T) {
 	probes := map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -415,7 +337,7 @@ func TestAndroidSAFMarksUploadProbes(t *testing.T) {
 	abs := filepath.Join(d.Roots.Data, "note.md")
 	f := &folderStorage{&AndroidSAF{srv.URL, "fixture", srv.Client()}}
 	h := fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-	if uploaded, err := d.ensureObject(t.Context(), f, File{Abs: abs, Size: int64(len(body))}, h); err != nil || !uploaded {
+	if uploaded, err := d.ensureObject(t.Context(), f, File{Abs: abs, Size: int64(len(body))}, h, nil); err != nil || !uploaded {
 		t.Fatal(uploaded, err)
 	}
 	if _, err := f.open(t.Context(), "objects/other"); !os.IsNotExist(err) {

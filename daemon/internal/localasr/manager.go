@@ -47,9 +47,10 @@ type Manager struct {
 	OS, Arch string
 	Publish  func(Progress)
 
-	mu     sync.Mutex
-	st     Progress
-	cancel context.CancelFunc
+	mu       sync.Mutex
+	st       Progress
+	cancel   context.CancelFunc
+	changing bool // synchronous remove or relocation setup
 
 	rootMu     sync.RWMutex
 	root       string
@@ -169,12 +170,13 @@ func (m *Manager) Start(ctx context.Context, id string, opt Options) error {
 	if opt.Proxy != "" && !strings.HasPrefix(opt.Proxy, "https://") && !strings.HasPrefix(opt.Proxy, "http://") {
 		return errors.New("GitHub 加速前缀需以 http:// 或 https:// 开头")
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
-	if m.st.State == "running" {
+	if m.st.State == "running" || m.changing {
 		m.mu.Unlock()
+		cancel()
 		return ErrRunning
 	}
-	ctx, cancel := context.WithCancel(ctx)
 	m.cancel = cancel
 	m.st = Progress{State: "running", Model: id, Source: opt.Source, Step: "准备"}
 	m.mu.Unlock()
@@ -182,6 +184,7 @@ func (m *Manager) Start(ctx context.Context, id string, opt Options) error {
 		defer cancel()
 		err := m.install(ctx, md, opt)
 		m.update(func(p *Progress) {
+			m.cancel = nil
 			p.Speed = 0
 			switch {
 			case err == nil:
@@ -199,10 +202,11 @@ func (m *Manager) Start(ctx context.Context, id string, opt Options) error {
 // Cancel stops a running install; downloaded parts are kept for resuming.
 func (m *Manager) Cancel() {
 	m.mu.Lock()
-	if m.cancel != nil {
-		m.cancel()
-	}
+	cancel := m.cancel
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func validTemplate(t string) bool {
@@ -537,11 +541,27 @@ func (m *Manager) Remove(id string) error {
 	if _, ok := Find(id); !ok {
 		return fmt.Errorf("未知的模型 %q", id)
 	}
-	m.mu.Lock()
-	busy := m.st.State == "running" && m.st.Model == id
-	m.mu.Unlock()
-	if busy {
+	if !m.reserveChange() {
 		return ErrRunning
 	}
+	defer m.releaseChange()
 	return os.RemoveAll(m.modelDir(id))
+}
+
+// Keep conflicting file operations out while callbacks and disk I/O run
+// without the progress mutex. Status and cancellation remain available.
+func (m *Manager) reserveChange() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.changing || m.st.State == "running" {
+		return false
+	}
+	m.changing = true
+	return true
+}
+
+func (m *Manager) releaseChange() {
+	m.mu.Lock()
+	m.changing = false
+	m.mu.Unlock()
 }

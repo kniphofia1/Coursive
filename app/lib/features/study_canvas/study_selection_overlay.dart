@@ -1,120 +1,111 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_tool_widgets.dart';
+import '../../l10n/l10n.dart';
 
-extension _StudySelectionOverlay on StudyCanvasState {
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import 'study_arrangement.dart';
+import 'study_card.dart';
+import 'study_document.dart';
+import 'study_interaction_widgets.dart';
+import 'study_selection_geometry.dart';
+
+mixin StudySelectionOverlay on EditingBase {
   bool get _showSelectionControls =>
-      _transform.transformSession == null &&
-      !_selectionDragging &&
-      (_selectionReady ||
-          ((_tool == StudyTool.select || _tool == StudyTool.region) &&
-              _wholeCardSelected));
+      selectionTransform.transformSession == null &&
+      !selectionDragging &&
+      (selectionReady ||
+          ((canvasScope.tools.activeTool == StudyTool.select ||
+                  canvasScope.tools.activeTool == StudyTool.region) &&
+              wholeCardSelected));
 
-  void _measureSelectionControls() {
-    if (_selectionMeasurePending || !_showSelectionControls) return;
-    _selectionMeasurePending = true;
+  @override
+  void measureSelectionControls() {
+    if (selectionMeasurePending || !_showSelectionControls) return;
+    selectionMeasurePending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _selectionMeasurePending = false;
+      selectionMeasurePending = false;
       if (!mounted || !_showSelectionControls) return;
-      final surface =
-          _inputSurface.currentContext?.findRenderObject() as RenderBox?;
+      final surface = canvasScope.input.inputSurface.currentContext?.findRenderObject() as RenderBox?;
       if (surface == null || !surface.hasSize) return;
       final obstacles = <Rect>[];
-      for (final key in [
-        _dockKey,
-        _zoomKey,
-        _shelfKey,
-      ]) {
+      for (final key in [canvasScope.bars.dockKey, canvasScope.bars.zoomKey, canvasScope.bars.shelfKey]) {
         final box = key.currentContext?.findRenderObject() as RenderBox?;
         if (box != null && box.hasSize && box.attached) {
-          obstacles.add(
-            surface.globalToLocal(box.localToGlobal(Offset.zero)) & box.size,
-          );
+          obstacles.add(surface.globalToLocal(box.localToGlobal(Offset.zero)) & box.size);
         }
       }
-      if (!listEquals(obstacles, _selectionObstacles)) {
-        _selectionObstacles = obstacles;
-        if (_selectionReady) {
-          _update(() {});
+      if (!listEquals(obstacles, selectionObstacles)) {
+        selectionObstacles = obstacles;
+        if (selectionReady) {
+          update(() {});
         } else {
-          _transform.controls.value++;
+          selectionTransform.controls.value++;
         }
       }
     });
   }
 
   Rect? get _selectionMenuAnchor {
-    final crop = _selectionBounds;
+    final crop = selectionBounds;
     if (crop == null) return null;
-    final ink = document!.linkedInkBounds(_detail.strokeIds);
+    final ink = document!.linkedInkBounds(detail.strokeIds);
     var anchor = crop;
-    if (_regionCanTransform && (_groupTransform || _singleFrameCard != null)) {
-      anchor = Rect.fromLTRB(
-        crop.left,
-        crop.top - 54 / document!.zoom,
-        crop.right,
-        crop.bottom,
-      );
+    if (regionCanTransform && (groupTransform || singleFrameCard != null)) {
+      anchor = Rect.fromLTRB(crop.left, crop.top - 54 / document!.zoom, crop.right, crop.bottom);
     }
     return ink == null ? anchor : anchor.expandToInclude(ink);
   }
 
-  Rect? _selectionMenuRect() {
+  @override
+  Rect? selectionMenuRect() {
     final r = _selectionMenuAnchor;
     if (r == null) return null;
     final d = document!;
     final viewport = Rect.fromLTRB(
       12,
-      _topBarsBottom + 12,
-      math.max(12, _viewport.width - 12),
-      math.max(_topBarsBottom + 12, _viewport.height - 12),
+      canvasScope.bars.topBarsBottom + 12,
+      math.max(12, canvasScope.viewport.size.width - 12),
+      math.max(canvasScope.bars.topBarsBottom + 12, canvasScope.viewport.size.height - 12),
     );
     final size = Size(
-      math.min(
-        _actionBarWidth(_selectionButtons().length, _regionFirstActionWidth),
-        viewport.width,
-      ),
+      math.min(_actionBarWidth(_selectionButtons().length, _regionFirstActionWidth), viewport.width),
       _actionSize,
     );
     final position = studyFloatingPosition(
-      Rect.fromPoints(
-        r.topLeft * d.zoom + d.camera,
-        r.bottomRight * d.zoom + d.camera,
-      ),
+      Rect.fromPoints(r.topLeft * d.zoom + d.camera, r.bottomRight * d.zoom + d.camera),
       viewport,
-      _selectionObstacles,
+      selectionObstacles,
       size,
     );
     return position == null ? null : position & size;
   }
 
-  Widget _selectionToolbar({bool docked = false}) {
-    if (_tool != StudyTool.region ||
-        !_selectionReady ||
-        _selectionBounds == null ||
-        (_selectionDragging || _transform.transformSession != null)) {
+  @override
+  Widget selectionToolbar({bool docked = false}) {
+    if (canvasScope.tools.activeTool != StudyTool.region ||
+        !selectionReady ||
+        selectionBounds == null ||
+        (selectionDragging || selectionTransform.transformSession != null)) {
       return const SizedBox.shrink();
     }
     final r = _selectionMenuAnchor!;
     return AnimatedBuilder(
-      animation: _camera,
+      animation: canvasScope.viewport.cameraRevision,
       builder: (context, _) {
         final d = document!;
-        final anchor = Rect.fromPoints(
-          r.topLeft * d.zoom + d.camera,
-          r.bottomRight * d.zoom + d.camera,
-        );
-        final child = _Appear(
-          key: _selectionMenuKey,
-          child: _selectionBar(),
-        );
+        final anchor = Rect.fromPoints(r.topLeft * d.zoom + d.camera, r.bottomRight * d.zoom + d.camera);
+        final child = CanvasAppear(key: selectionMenuKey, child: selectionBar());
         // No room beside the selection: the bar waits below the canvas.
         if (docked) return Center(child: child);
         return Positioned.fill(
           child: CustomSingleChildLayout(
-            delegate: _FloatingLayout(
-              anchor,
-              _topBarsBottom,
-              _selectionObstacles,
-            ),
+            delegate: CanvasFloatingLayout(anchor, canvasScope.bars.topBarsBottom, selectionObstacles),
             child: child,
           ),
         );
@@ -124,106 +115,88 @@ extension _StudySelectionOverlay on StudyCanvasState {
 
   static const _actionSize = 44.0;
   double get _regionFirstActionWidth => 58;
-  double _actionBarWidth(int count, double firstActionWidth) =>
-      (count - 1) * _actionSize + firstActionWidth;
+  double _actionBarWidth(int count, double firstActionWidth) => (count - 1) * _actionSize + firstActionWidth;
 
   List<Widget> _selectionButtons({StudyCard? directCard}) {
-    final card = directCard ?? _singleFrameCard;
+    final card = directCard ?? singleFrameCard;
     final region = card == null;
-    final ink = _detail.strokeIds.isNotEmpty;
-    final duplicate = _canDuplicateSelection;
+    final ink = detail.strokeIds.isNotEmpty;
+    final duplicate = canDuplicateSelection;
     return [
-      _BarAction(
+      CanvasBarAction(
         label: l10n.studyAskAI,
         icon: Icons.auto_awesome_outlined,
         tooltip: l10n.studyAskHint,
-        onPressed: () => unawaited(_ask()),
+        onPressed: () => unawaited(ask()),
       ),
       if (region && !widget.standalone && !ink)
-        _BarAction(
+        CanvasBarAction(
           icon: Icons.crop_rounded,
           tooltip: l10n.studyExcerptHint,
-          onPressed: _selectionBusy
-              ? null
-              : () => unawaited(_captureRegionCard()),
+          onPressed: selectionBusy ? null : () => unawaited(captureRegionCard()),
         ),
-      if ((region && !duplicate && !ink) ||
-          (_selectionReady && _linkStart != null))
-        _BarAction(
-          icon: _linkStart == null
-              ? Icons.link_rounded
-              : Icons.add_link_rounded,
-          tooltip: _linkStart == null
-              ? l10n.studyRelateHint
-              : l10n.studyRelateHereHint,
-          onPressed: _selectionBusy
-              ? null
-              : () => _selectionJob(_linkSelection),
+      if ((region && !duplicate && !ink) || (selectionReady && linkStart != null))
+        CanvasBarAction(
+          icon: linkStart == null ? Icons.link_rounded : Icons.add_link_rounded,
+          tooltip: linkStart == null ? l10n.studyRelateHint : l10n.studyRelateHereHint,
+          onPressed: selectionBusy ? null : () => selectionJob(linkSelection),
         ),
-      if (region && _groupSelected && _regionCanTransform)
-        _BarAction(
-          icon: _groupTransform ? Icons.check : Icons.aspect_ratio,
-          tooltip: _groupTransform
-              ? l10n.commonFinished
-              : l10n.studyTransformSelection,
-          onPressed: () => _update(() {
-            _groupTransform = !_groupTransform;
-            _selectionBounds = _groupTransform
-                ? _boundsOfSelection()
-                : _regionSelection;
-            _cursor.value++;
+      if (region && groupSelected && arrangementCount(this) >= 2) arrangementMenu(this),
+      if (region && groupSelected && regionCanTransform)
+        CanvasBarAction(
+          icon: groupTransform ? Icons.check : Icons.aspect_ratio,
+          tooltip: groupTransform ? l10n.commonFinished : l10n.studyTransformSelection,
+          onPressed: () => update(() {
+            groupTransform = !groupTransform;
+            selectionBounds = groupTransform ? boundsOfSelection() : regionSelection;
+            canvasScope.input.cursor.value++;
           }),
         ),
       if (ink)
         PopupMenuButton<int>(
           tooltip: l10n.studySelectionColor,
-          style: _actionBarButtonStyle(context),
+          style: actionBarButtonStyle(context),
           icon: const Icon(Icons.palette_outlined, size: 16),
           itemBuilder: (_) => [
-            for (final c in _penPalette.take(20))
+            for (final c in penPalette.take(20))
               PopupMenuItem(
                 value: c,
                 child: Row(
                   children: [
                     Icon(Icons.circle, color: Color(c)),
                     const SizedBox(width: 12),
-                    Text(
-                      '#${(c & 0xffffff).toRadixString(16).padLeft(6, '0')}',
-                    ),
+                    Text('#${(c & 0xffffff).toRadixString(16).padLeft(6, '0')}'),
                   ],
                 ),
               ),
           ],
           onSelected: (c) {
-            final r = _selectionBounds;
+            final r = selectionBounds;
             if (r == null) return;
-            _styleInk(r, color: c);
+            styleInk(r, color: c);
           },
         ),
       if (ink && !widget.standalone)
-        _BarAction(
+        CanvasBarAction(
           icon: Icons.text_fields,
           tooltip: l10n.studyRecognizeInk,
-          onPressed: _selectionBusy
-              ? null
-              : () => _selectionJob(_recognizeSelectedInk),
+          onPressed: selectionBusy ? null : () => selectionJob(recognizeSelectedInk),
         ),
-      if (duplicate && !_importing && document!.editable(document!.activeLayer))
-        _BarAction(
+      if (duplicate && !canvasScope.repository.importing && document!.editable(document!.activeLayer))
+        CanvasBarAction(
           icon: Icons.copy_all_outlined,
           tooltip: l10n.studyDuplicateCard,
-          onPressed: _selectionBusy ? null : _duplicateSelection,
+          onPressed: selectionBusy ? null : duplicateSelection,
         ),
-      if (card != null) ..._cardSelectionActions(card),
-      if (!widget.standalone) _snapshotDragHandle(),
-      _selectionActions(directCard: card),
+      if (card != null) ...cardSelectionActions(card),
+      if (!widget.standalone) canvasScope.transfer.snapshotDragHandle(),
+      selectionActions(directCard: card),
     ];
   }
 
-  Widget _selectionBar({StudyCard? directCard}) => _floatingActionBar(
-    key: ValueKey(
-      directCard == null ? 'study-selection-bar' : 'study-card-selection-bar',
-    ),
+  @override
+  Widget selectionBar({StudyCard? directCard}) => _floatingActionBar(
+    key: ValueKey(directCard == null ? 'study-selection-bar' : 'study-card-selection-bar'),
     actions: _selectionButtons(directCard: directCard),
     firstActionWidth: _regionFirstActionWidth,
   );
@@ -239,7 +212,7 @@ extension _StudySelectionOverlay on StudyCanvasState {
       height: _actionSize,
       width: math.min(
         _actionBarWidth(actions.length, firstActionWidth),
-        math.max(0, _viewport.width - 24),
+        math.max(0, canvasScope.viewport.size.width - 24),
       ),
       child: Stack(
         alignment: Alignment.center,
@@ -248,7 +221,7 @@ extension _StudySelectionOverlay on StudyCanvasState {
             height: 32,
             width: double.infinity,
             child: Material(
-              elevation: _dark ? 0 : 1,
+              elevation: canvasScope.bars.dark ? 0 : 1,
               shadowColor: chrome.shadow,
               surfaceTintColor: Colors.transparent,
               color: chrome.surface,

@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/walkerkiller/coursive/daemon/internal/agent"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 type deskMemoryInput struct {
@@ -21,11 +21,11 @@ type deskMemoryInput struct {
 	Card        string `json:"card_id,omitempty"`
 	Observation string `json:"observation,omitempty"`
 	Request     string `json:"request_id,omitempty"`
-	library.CardMemoryPatch
+	board.CardMemoryPatch
 }
 type deskMemorySnapshot struct {
 	Card                  string
-	BeforeCard, AfterCard library.CardMemory
+	BeforeCard, AfterCard board.CardMemory
 	Path                  string
 	Before                *string
 	AfterHash             string
@@ -53,7 +53,7 @@ func (s *Server) memoryRead(ctx context.Context, path string) (*string, error) {
 		return nil, apiError{503, "学习记忆服务不可用"}
 	}
 	if len(out.Content) > 16<<10 {
-		return nil, library.ErrStudyLimit
+		return nil, board.ErrStudyLimit
 	}
 	return &out.Content, nil
 }
@@ -62,7 +62,7 @@ func (s *Server) memoryCAS(ctx context.Context, path string, hash, content *stri
 	var h *agent.HostError
 	if errors.As(e, &h) {
 		if h.Status == 409 {
-			return library.ErrStudyConflict
+			return board.ErrStudyConflict
 		}
 		return badRequest("学习记忆写入被拒绝")
 	}
@@ -86,20 +86,21 @@ func (s *Server) memoryTool(w http.ResponseWriter, r *http.Request, g appGrant, 
 		if e != nil {
 			return nil, e
 		}
-		if !slices.ContainsFunc(d.Objects, func(c library.StudyObject) bool { return c.ID == q.Card }) {
+		if !slices.ContainsFunc(d.Objects, func(c board.StudyObject) bool { return c.ID == q.Card }) {
 			return nil, apiError{404, "卡片不存在"}
 		}
 	}
 	patch := q.Summary != nil || q.Mastery != nil || q.OpenQuestions != nil
 	if name == "read_learning_memory" {
 		if patch || q.Observation != "" || q.Request != "" {
-			return nil, library.ErrStudyInvalid
+			return nil, board.ErrStudyInvalid
 		}
 		files := []string{"preferences.md"}
-		if strings.HasPrefix(g.Canvas, "course:") {
+		_, spaceScope := s.Lib.Boards.SpaceCourse(g.Canvas)
+		if spaceScope {
 			files = append(files, courseMemoryFile(q.Course))
 		} else {
-			c, e := s.Lib.CanvasSummaryOf(r.Context(), g.Canvas)
+			c, e := s.Lib.Boards.CanvasSummaryOf(r.Context(), g.Canvas)
 			if e != nil {
 				return nil, e
 			}
@@ -120,21 +121,21 @@ func (s *Server) memoryTool(w http.ResponseWriter, r *http.Request, g appGrant, 
 				contents[f] = *v
 			}
 		}
-		cards := map[string]library.CardMemory{}
-		if !strings.HasPrefix(g.Canvas, "course:") {
-			m, e := s.Lib.CanvasMemory(r.Context(), g.Canvas)
+		cards := map[string]board.CardMemory{}
+		if !spaceScope {
+			m, e := s.Lib.Boards.CanvasMemory(r.Context(), g.Canvas)
 			if e != nil {
 				return nil, e
 			}
 			cards = m.Cards
 		}
 		if q.Card != "" {
-			cards = map[string]library.CardMemory{q.Card: cards[q.Card]}
+			cards = map[string]board.CardMemory{q.Card: cards[q.Card]}
 		}
 		return map[string]any{"cards": cards, "files": contents, "is_evidence": false, "provenance": "learning_memory"}, nil
 	}
 	if (!patch && strings.TrimSpace(q.Observation) == "") || patch && q.Card == "" || len(q.Observation) > 16000 {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	texts := []string{q.Observation}
 	if q.Summary != nil {
@@ -203,11 +204,11 @@ func (s *Server) applyDeskMemory(ctx context.Context, a *appAction) error {
 		}
 		if expected == nil || *expected != snap.AfterHash {
 			if snap.Path != "" && !reflect.DeepEqual(current, snap.Before) {
-				return library.ErrStudyConflict
+				return board.ErrStudyConflict
 			}
 			body := appendDeskObservation(old, q.Observation)
 			if len(body) > 16<<10 {
-				return library.ErrStudyLimit
+				return board.ErrStudyLimit
 			}
 			snap.Path, snap.Before, snap.AfterHash = f, current, digest([]byte(body))
 			if e = s.saveReceipt(rec); e != nil {
@@ -219,13 +220,13 @@ func (s *Server) applyDeskMemory(ctx context.Context, a *appAction) error {
 		}
 	}
 	if q.Card != "" && (q.Summary != nil || q.Mastery != nil || q.OpenQuestions != nil) {
-		_, e = s.Lib.PatchDeskCardMemory(ctx, a.Target, q.Card, q.CardMemoryPatch, nil, func(before, after library.CardMemory) error {
+		_, e = s.Lib.Boards.PatchDeskCardMemory(ctx, a.Target, q.Card, q.CardMemoryPatch, nil, func(before, after board.CardMemory) error {
 			if snap.Card != "" {
 				if reflect.DeepEqual(before, snap.AfterCard) {
 					return errMemoryApplied
 				}
 				if !reflect.DeepEqual(before, snap.BeforeCard) {
-					return library.ErrStudyConflict
+					return board.ErrStudyConflict
 				}
 			}
 			snap.Card, snap.BeforeCard, snap.AfterCard = q.Card, before, after
@@ -249,20 +250,20 @@ var errMemoryApplied = errors.New("记忆已写入")
 func (s *Server) undoDeskMemory(ctx context.Context, r deskReceipt) ([]string, error) {
 	m := r.Memory
 	if m == nil {
-		return nil, library.ErrStudyConflict
+		return nil, board.ErrStudyConflict
 	}
 	kept := []string{}
 	if m.Card != "" {
-		_, e := s.Lib.PatchDeskCardMemory(ctx, r.Canvas, m.Card, library.CardMemoryPatch{}, &m.BeforeCard, func(cur, _ library.CardMemory) error {
+		_, e := s.Lib.Boards.PatchDeskCardMemory(ctx, r.Canvas, m.Card, board.CardMemoryPatch{}, &m.BeforeCard, func(cur, _ board.CardMemory) error {
 			if reflect.DeepEqual(cur, m.BeforeCard) {
 				return errMemoryApplied
 			}
 			if !reflect.DeepEqual(cur, m.AfterCard) {
-				return library.ErrStudyConflict
+				return board.ErrStudyConflict
 			}
 			return nil
 		})
-		if errors.Is(e, library.ErrStudyConflict) || errors.Is(e, os.ErrNotExist) {
+		if errors.Is(e, board.ErrStudyConflict) || errors.Is(e, os.ErrNotExist) {
 			kept = append(kept, m.Card)
 		} else if e != nil && !errors.Is(e, errMemoryApplied) {
 			return kept, e
@@ -275,7 +276,7 @@ func (s *Server) undoDeskMemory(ctx context.Context, r deskReceipt) ([]string, e
 		}
 		if !reflect.DeepEqual(cur, m.Before) {
 			e = s.memoryCAS(ctx, m.Path, &m.AfterHash, m.Before)
-			if errors.Is(e, library.ErrStudyConflict) {
+			if errors.Is(e, board.ErrStudyConflict) {
 				kept = append(kept, m.Path)
 			} else if e != nil {
 				return kept, e

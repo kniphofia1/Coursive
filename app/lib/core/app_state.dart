@@ -1,23 +1,30 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+
 import 'desktop_window.dart';
 
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'library_session.dart';
+import 'deep_link_gate.dart';
+import 'shell_navigation.dart';
 import 'android_bridge.dart';
 import 'daemon_service.dart';
 import 'models.dart';
 import '../l10n/l10n.dart';
 
 /// Global app state fed by daemon's SSE event stream.
-class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListener {
+class AppState extends ChangeNotifier
+    with WidgetsBindingObserver, WindowListener {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       onWindowFocus();
-    } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
       onWindowBlur();
     }
   }
@@ -30,7 +37,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
   Future<void> _syncLifecycle(String action) async {
     if (!connected || _restoringFolderBridge) return;
     try {
-      await api.call('POST','/api/sync/$action');
+      if (action == 'resume' && defaultTargetPlatform == TargetPlatform.android) {
+        if (await _renewBridge()) return;
+      }
+      await api.call('POST', '/api/sync/$action');
     } catch (_) {
       // The periodic sync can retry after a transient connection failure.
     }
@@ -53,6 +63,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
   bool coursesLoading = false;
   Object? coursesError;
 
+  bool syncing = false;
+  int parsing = 0;
   final Map<String, Job> jobs = {};
 
   /// Unread items in daemon's notification feed (new replays, assignments …).
@@ -73,26 +85,210 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
     await _onDaemon();
   }
 
+  LibrarySession session = const LibrarySession('', 0);
+  Map<String, dynamic> upgrade = const {};
+  String? _acknowledging;
+  Timer? _reconnectTimer;
+  Timer? _controlPoll;
+  Future<void> _pollStatus() async {
+    final client = _api;
+    if (client == null || _disposed) return;
+    try {
+      final status = await client.upgradeStatus();
+      if (!_disposed && _api == client) {
+        _receiveStatus(status.cast<String, dynamic>());
+      }
+    } catch (_) {
+      _reconnect();
+    }
+  }
+
+  int _connecting = 0;
+  bool _recoveredImports = false;
+  Future<void> _recoverImports() async {
+    _recoveredImports = true;
+    try {
+      _recoveredImports = await AndroidBridge.recoverLegacyImports();
+    } catch (_) {
+      _recoveredImports = false;
+    }
+  }
+
+  bool importing = false;
+  void setImporting(bool value) {
+    importing = value;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Take ownership of the picker's lease before starting the daemon job.
+  /// A transport error can lose an accepted response. Only an explicit
+  /// rejection, or a fresh idle status, rules out a reader of this path.
+  Future<void> importStagedLibrary(String path) async {
+    var waitForIdle = true;
+    try {
+      try {
+        await api.importLibrary(path);
+      } on ApiError catch (error) {
+        if (error.status == 400 || error.status == 409) waitForIdle = false;
+        rethrow;
+      }
+      while (!_disposed) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (_disposed) return;
+        if (_idleImport(await api.upgradeStatus())) {
+          waitForIdle = false;
+          break;
+        }
+      }
+    } finally {
+      if (waitForIdle) {
+        // Report the original error to the UI while retrying the status
+        // independently of the route that launched the import.
+        unawaited(_releaseWhenIdle(path));
+      } else {
+        await releaseStagedLibrary(path);
+      }
+    }
+  }
+
+  bool _idleImport(Map status) => status['state'] == 'active' || status['state'] == 'failed';
+
+  Future<void> _releaseWhenIdle(String path) async {
+    while (!_disposed) {
+      try {
+        if (_idleImport(await api.upgradeStatus())) {
+          await releaseStagedLibrary(path);
+          return;
+        }
+      } catch (_) {
+        // A lost status response is not proof that the reader has stopped.
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+  }
+
+  Future<void> releaseStagedLibrary(String path) async {
+    try {
+      if (await AndroidBridge.releaseLegacyLibrary(path)) return;
+    } catch (_) {
+      // Releasing the specific lease may have failed before the native call.
+      if (!_disposed) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        try {
+          if (await AndroidBridge.releaseLegacyLibrary(path)) return;
+        } catch (_) {
+          // The import sweep below retries any lease the bridge still owns.
+        }
+      }
+    }
+    _recoveredImports = false;
+    if (!_disposed && _idleImport(upgrade)) await _recoverImports();
+  }
+
+  bool _repairNotice = false;
+
+  /// True once after an upgrade that fixed problems in the old library.
+  bool takeRepairNotice() {
+    final notice = _repairNotice;
+    _repairNotice = false;
+    return notice;
+  }
+
+  bool get migrating =>
+      upgrade.isNotEmpty &&
+      (session.epoch == 0 || upgrade['state'] == 'failed');
+  bool get frozen =>
+      _api?.leases.frozen == true ||
+      upgrade['state'] == 'quiescing' ||
+      upgrade['state'] == 'switching';
+
   Future<void> _onDaemon() async {
     if (daemon.state != DaemonState.ready) {
       notifyListeners();
       return;
     }
-    final base = daemon.baseUrl;
-    if (_api?.baseUrl == base && _api?.token == daemon.token) return;
+    final ticket = ++_connecting;
+    final base = daemon.baseUrl, token = daemon.token;
+    // A connected embedding may provide its own client through the public getter.
+    final provided = connected && !identical(api, _api) ? api : null;
+    final probe =
+        provided ??
+        Api(base, token, providerSettingsKey: daemon.providerSettingsKey);
+    Map<String, dynamic> snapshot;
+    try {
+      snapshot = (await probe.get('/api/health') as Map)
+          .cast<String, dynamic>();
+    } catch (e) {
+      if (!_disposed && ticket == _connecting) {
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(seconds: 1), _onDaemon);
+      }
+      return;
+    } finally {
+      if (provided == null) probe.close();
+    }
+    if (_disposed || ticket != _connecting) return;
+    final next = LibrarySession.from(snapshot);
+    final status =
+        (snapshot['upgrade'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    if (_api?.baseUrl == base &&
+        _api?.token == token &&
+        session.key == next.key) {
+      _receiveStatus(status);
+      return;
+    }
+    final old = _api;
+    _reconnectTimer?.cancel();
+    await _sse?.cancel();
+    if (_disposed || ticket != _connecting) return;
     _courseRequest++;
+    if (old != null) {
+      DeepLinkGate.pause();
+      rootNavigatorKey.currentState?.popUntil((r) => r.isFirst);
+      old.close();
+      PaintingBinding.instance.imageCache
+        ..clear()
+        ..clearLiveImages();
+    }
+    _acknowledging = null;
+    jobs.clear();
+    agent = snapshot['agent'] is Map
+        ? (snapshot['agent'] as Map).cast<String, dynamic>()
+        : const {'state': 'starting'};
+    plugins = [];
+    courses = [];
     coursesLoaded = false;
-    _api = Api(base, daemon.token, providerSettingsKey: daemon.providerSettingsKey);
+    coursesLoading = false;
+    coursesError = null;
+    syncing = false;
+    parsing = 0;
+    unreadNotifications = 0;
+    session = next;
+    health = snapshot;
+    final client =
+        provided ??
+        Api(
+          base,
+          token,
+          providerSettingsKey: daemon.providerSettingsKey,
+          session: next,
+        );
+    _api = client;
+    _connectEvents();
+    _receiveStatus(status);
+    if (migrating) return;
     _restoringFolderBridge = defaultTargetPlatform == TargetPlatform.android;
     try {
       try {
-        health = (await api.get('/api/health') as Map).cast<String, dynamic>();
         if (_restoringFolderBridge) await _restoreFolderBridge();
       } finally {
-        _restoringFolderBridge = false;
+        if (_api == client) _restoringFolderBridge = false;
       }
+      if (_api != client || _disposed) return;
       await loadSources(notify: false);
-      final js = jsonList(await api.get('/api/jobs'));
+      final js = jsonList(await client.get('/api/jobs'));
+      if (_api != client || _disposed) return;
       jobs
         ..clear()
         ..addEntries(
@@ -100,38 +296,126 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
               .map((e) => Job((e as Map).cast<String, dynamic>()))
               .map((j) => MapEntry(j.id, j)),
         );
-      unreadNotifications =
-          ((await api.get('/api/notifications') as Map)['unread'] as num?)
-              ?.toInt() ??
-          0;
+      final notes = await client.get('/api/notifications') as Map;
+      if (_api != client || _disposed) return;
+      unreadNotifications = (notes['unread'] as num?)?.toInt() ?? 0;
     } catch (e) {
-      debugPrint('init failed: $e');
+      debugPrint('init failed: ${e.runtimeType}');
     }
-    _connectEvents();
+    if (_api != client || _disposed) return;
     notifyListeners();
     unawaited(loadCourses());
   }
 
-  Future<void> _restoreFolderBridge() async {
-    final sync = await api.get('/api/sync') as Map;
-    final folder = sync['local_folder'];
-    if (sync['kind'] != 'folder' ||
-        folder is! String ||
-        !folder.startsWith('content:')) {
+  void _receiveStatus(Map<String, dynamic> status) {
+    if (_disposed) return;
+    if (status['state'] == 'active' &&
+        LibrarySession.from(status).key != session.key) {
+      unawaited(_onDaemon());
       return;
     }
-    try {
-      final bridge = await AndroidBridge.syncFolderBridge(folder);
-      if (bridge != null && bridge['local_folder'] == folder) {
-        await api.put('/api/sync', {
-          'kind': 'folder',
-          ...bridge,
-          'restore_bridge': true,
-          if(sync['video'] is bool) 'video':sync['video'],
-        });
-        await api.call('POST','/api/sync/resume');
+    if (const {'upgrading', 'switching', 'quiescing'}.contains(upgrade['state']) &&
+        status['state'] == 'active' &&
+        (status['repairs'] as List?)?.isNotEmpty == true) {
+      _repairNotice = true;
+    }
+    if (status['state'] == 'active') {
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          !_recoveredImports &&
+          !importing) {
+        unawaited(_recoverImports());
       }
-    } catch (_) {}
+      if (status['stage'] == 'rolled_back' &&
+          _acknowledging != null &&
+          status['operationId'] == _acknowledging) {
+        _acknowledging = null;
+        unawaited(_resumeAfterRollback(api));
+      }
+    }
+    upgrade = status;
+    _controlPoll?.cancel();
+    if (const {
+      'upgrading',
+      'switching',
+      'quiescing',
+      'cleaning',
+    }.contains(status['state'])) {
+      _controlPoll = Timer(const Duration(seconds: 2), _pollStatus);
+    }
+    if (status['state'] == 'quiescing' && status['operationId'] is String) {
+      final id = status['operationId'] as String;
+      if (_acknowledging != id) {
+        _acknowledging = id;
+        DeepLinkGate.pause();
+        unawaited(_quiesce(api, id));
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _resumeAfterRollback(Api client) async {
+    try {
+      await client.leases.resumeAfterRollback();
+    } catch (_) {
+      // The failed flush already reports a veto through _quiesce.
+    }
+    if (!_disposed && _api == client) notifyListeners();
+  }
+
+  Future<void> _quiesce(Api client, String id) async {
+    var ready = true;
+    try {
+      await client.quiesce();
+    } catch (e) {
+      debugPrint('Unable to save changes before switch: ${e.runtimeType}');
+      ready = false;
+    }
+    if (_disposed || _api != client || _acknowledging != id) return;
+    try {
+      await client.acknowledgeSwitch(id, ready: ready);
+    } catch (_) {
+      _reconnect();
+    }
+  }
+
+  DateTime? _lastBridgeRetry;
+
+  Future<bool> _renewBridge({bool retry = false}) async {
+    if (_restoringFolderBridge || !connected || _disposed) return false;
+    final now = DateTime.now();
+    final last = _lastBridgeRetry;
+    if (retry && last != null && now.difference(last).inSeconds < 15) return false;
+    if (retry) _lastBridgeRetry = now;
+    _restoringFolderBridge = true;
+    try {
+      return await _restoreFolderBridge(renew: true, retry: retry);
+    } finally {
+      _restoringFolderBridge = false;
+    }
+  }
+
+  Future<bool> _restoreFolderBridge({bool renew = false, bool retry = false}) async {
+    final client = api;
+    try {
+      final sync = await client.get('/api/sync') as Map;
+      final folder = sync['local_folder'];
+      if (sync['kind'] != 'folder' || sync['running'] == true ||
+          folder is! String || !folder.startsWith('content:')) {
+        return false;
+      }
+      final bridge = await AndroidBridge.syncFolderBridge(folder, renew: renew);
+      if (_disposed || !connected || api != client || bridge?['local_folder'] != folder) return false;
+      await client.put('/api/sync', {
+        'kind': 'folder',
+        ...?bridge,
+        'restore_bridge': true,
+        if (sync['video'] is bool) 'video': sync['video'],
+      });
+      await client.call('POST', retry ? '/api/sync/run' : '/api/sync/resume');
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _connectEvents() {
@@ -143,29 +427,61 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
 
   void _reconnect() {
     if (_disposed || _api == null) return;
-    Future.delayed(const Duration(seconds: 1), () {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 1), () {
       if (!_disposed && daemon.state == DaemonState.ready) _connectEvents();
     });
   }
 
   void _onEvent(Map<String, dynamic> e) {
-    final data = e['data'];
+    final Object? data = e['data'];
     switch (e['type']) {
+      case 'upgrade':
+      case 'quiescing':
+      case 'library_switched':
+        if (data is Map<String, Object?>) _receiveStatus(data);
+        return;
       case 'hello':
-        final m = (data as Map).cast<String, dynamic>();
-        agent = (m['agent'] as Map).cast<String, dynamic>();
+        if (data is! Map<String, Object?>) return;
+        if (data['upgrade'] case final Map<String, Object?> status) {
+          _receiveStatus(status);
+        }
+        if (data['agent'] case final Map<String, Object?> description) {
+          agent = description;
+        }
         notifyListeners();
       case 'sources':
         unawaited(loadSources());
       case 'agent':
-        agent = (data as Map).cast<String, dynamic>();
+        if (data is! Map<String, Object?>) return;
+        agent = data;
+        notifyListeners();
+      case 'sync_progress':
+      case 'sync_done':
+        final running = e['type'] == 'sync_progress';
+        if (!running && data is Map && data['rebind'] == true &&
+            defaultTargetPlatform == TargetPlatform.android) {
+          unawaited(_renewBridge(retry: true));
+        }
+        if (syncing != running) {
+          syncing = running;
+          notifyListeners();
+        }
+      case 'material_parse':
+        if (data is! Map<String, Object?> || data['running'] is! bool) return;
+        parsing = (parsing + (data['running'] == true ? 1 : -1)).clamp(
+          0,
+          1 << 30,
+        );
         notifyListeners();
       case 'job':
-        final j = Job((data as Map).cast<String, dynamic>());
+        if (data is! Map<String, Object?> || data['id'] is! String) return;
+        final j = Job(data);
         jobs[j.id] = j;
         notifyListeners();
       case 'job_removed':
-        jobs.remove((data as Map)['id']);
+        if (data is! Map<String, Object?>) return;
+        jobs.remove(data['id']);
         notifyListeners();
       case 'library_changed':
       case 'courses_changed':
@@ -174,7 +490,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
         unreadNotifications++;
         notifyListeners();
       case 'notifications_read':
-        unreadNotifications = ((data as Map)['unread'] as num?)?.toInt() ?? 0;
+        if (data is! Map<String, Object?>) return;
+        final unread = data['unread'];
+        if (unread is! num || !unread.isFinite || unread < 0) return;
+        unreadNotifications = unread.toInt();
         notifyListeners();
     }
     _events.add(e);
@@ -182,11 +501,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
 
   /// Reads daemon's health again, e.g. after installing ffmpeg.
   Future<void> refreshHealth() async {
-    if (!connected) return;
+    if (_disposed || !connected) return;
+    final client = api;
     try {
-      health = (await api.get('/api/health') as Map).cast<String, dynamic>();
+      final Object? next = await client.get('/api/health');
+      // Embeddings may supply their own connected client through the getter.
+      if (_disposed || !connected || !identical(client, api)) return;
+      if (next is! Map<String, Object?>) return;
+      health = next;
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Keep the last successful probe until the next reconnect or refresh.
+    }
   }
 
   int _courseRequest = 0;
@@ -229,13 +555,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
   Future<void> loadSources({bool notify = true}) async {
     if (!connected) return;
     try {
-      final r = (await api.get('/api/sources') as Map).cast<String, dynamic>();
+      final client = api;
+      final r = (await client.get('/api/sources') as Map)
+          .cast<String, dynamic>();
+      if (_disposed || client != api) return;
       plugins = jsonList(r['plugins'])
           .map((e) => SourcePlugin((e as Map).cast<String, dynamic>()))
           .toList();
       if (notify) notifyListeners();
     } catch (e) {
-      debugPrint('sources: $e');
+      debugPrint('sources: ${e.runtimeType}');
     }
   }
 
@@ -347,6 +676,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver, WindowListene
     DesktopWindow.removeListener(this);
     _disposed = true;
     _sse?.cancel();
+    _reconnectTimer?.cancel();
+    _controlPoll?.cancel();
+    _api?.close();
     daemon.removeListener(_onDaemon);
     _events.close();
     super.dispose();

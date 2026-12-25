@@ -31,4 +31,4 @@ Support-only repair requires access to private library files. Retrying in the ba
 
 - [Course material contract](../specs/0036-course-material-tools.md)
 - [Exclusive journal moves](0056-use-exclusive-renames-for-journaled-files.md)
-- [Library repair](../../daemon/internal/library/mirror_repair.go)
+- [Library repair](../../daemon/internal/courses/mirror_repair.go)

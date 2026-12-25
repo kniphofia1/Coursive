@@ -66,7 +66,7 @@ class _LmsPageState extends State<LmsPage> {
     try {
       await _call('POST', '/api/lms/sync');
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 
@@ -87,7 +87,7 @@ class _LmsPageState extends State<LmsPage> {
       );
       if (mounted) setState(() => _sources = lmsMaps(r['sources']));
     } catch (e) {
-      if (mounted) showSnack(context, '$e');
+      if (mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 

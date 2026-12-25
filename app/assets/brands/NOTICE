@@ -1,6 +1,11 @@
 mineru.png is the MinerU site icon (https://mineru.net), used only to label the
 MinerU integration. MinerU is a trademark of its respective owners.
 
+obsidian.svg and notion.svg are from @lobehub/icons-static-svg 1.95.1
+(https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) 2023
+LobeHub). They are used only to label the Obsidian and Notion integrations.
+Obsidian and Notion are trademarks of their respective owners.
+
 bcut.png is the app icon of 必剪 (Bcut) by Shanghai Bilibili Animation Co.,
 Ltd., and jianying.png the app icon of 剪映 (JianYing) by Shenzhen Lianmeng
 Technology Co., Ltd., both from their App Store listings, scaled to 192 px.

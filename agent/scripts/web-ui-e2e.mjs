@@ -194,7 +194,9 @@ async function run(base, daemonPort, token, profile, browser) {
 		let parsed = null;
 		try {
 			parsed = JSON.parse(payload);
-		} catch {}
+		} catch {
+			// Malformed frames still reach the daemon above and cannot count as reports.
+		}
 		if (answer.ok && answer.result?.proposal) {
 			proposals.push(answer.result.proposal);
 			// The user declines; the page learns the outcome of its call.

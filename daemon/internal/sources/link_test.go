@@ -111,3 +111,43 @@ func TestLinkCacheRequiresVerifiedMedia(t *testing.T) {
 		t.Fatal("tamper")
 	}
 }
+
+func TestLinkOriginRedirectAndDownloadBounds(t *testing.T) {
+	p := &Provider{declaration: SourceDecl{Hosts: []string{"media.example", "localhost", "*.localhost", "127.0.0.1", "::1"}}}
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	calls := 0
+	size := int64(-1)
+	http.DefaultTransport = linkTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "media.example" {
+			t.Fatalf("unexpected destination %s", r.URL.Host)
+		}
+		if r.URL.Path == "/redirect" {
+			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://media.example/other"}}, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: 200, ContentLength: size, Body: io.NopCloser(strings.NewReader("1234"))}, nil
+	})
+	for _, host := range []string{"localhost", "api.LOCALHOST", "127.0.0.1", "[::1]"} {
+		if _, err := p.OpenLink(t.Context(), &Address{URL: "https://" + host + "/file"}, ""); err == nil {
+			t.Fatal(host)
+		}
+	}
+	if calls != 0 {
+		t.Fatal("contacted forbidden origin")
+	}
+	if _, err := p.OpenLink(t.Context(), &Address{URL: "https://media.example/redirect"}, ""); err == nil || calls != 1 {
+		t.Fatal("redirect followed", calls, err)
+	}
+	a := &Address{URL: "https://media.example/file"}
+	if _, err := p.download(t.Context(), a, io.Discard, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.download(t.Context(), a, io.Discard, 3); err == nil {
+		t.Fatal("accepted extra byte")
+	}
+	size = 5
+	if _, err := p.download(t.Context(), a, io.Discard, 5); err == nil {
+		t.Fatal("accepted truncated transfer")
+	}
+}

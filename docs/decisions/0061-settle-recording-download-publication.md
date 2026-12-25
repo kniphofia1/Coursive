@@ -32,7 +32,7 @@ Independent publication can expose a file with incomplete metadata. Copying mult
 
 ## Links
 
-- [Recording publication](../../daemon/internal/library/lecture_video_download.go)
+- [Recording publication](../../daemon/internal/courses/lecture_video_download.go)
 - [Recording publication regressions](../../daemon/internal/library/lecture_video_download_test.go)
 - [Range download checks](../../daemon/internal/dl/engine_test.go)
 - [Backup and sync data set](../specs/0014-data-sync-and-backup.md)

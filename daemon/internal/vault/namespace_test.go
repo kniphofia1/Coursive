@@ -19,9 +19,8 @@ func TestNamespaceSealsAndEnforcesLimits(t *testing.T) {
 	if strings.Contains(string(raw), "s3cret-cookie") {
 		t.Fatal("value stored unsealed")
 	}
-	if info, _ := os.Stat(n.Path); info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v, want 0600", info.Mode().Perm())
-	}
+	requirePrivateFile(t, n.Path)
+	requirePrivateFile(t, KeyPath)
 	if v, ok, err := n.Get("session"); err != nil || !ok || v != "s3cret-cookie" {
 		t.Fatalf("Get = %q %v %v", v, ok, err)
 	}

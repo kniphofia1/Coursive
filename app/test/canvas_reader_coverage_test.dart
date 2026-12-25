@@ -17,6 +17,29 @@ StudyCard _card(String id, Rect bounds) => StudyCard(
 );
 
 void main() {
+  test('search stacking is local to a visible viewport and ignored in captures', () {
+    const view = Rect.fromLTWH(0, 0, 1200, 840);
+    final d = sheet()..cards.addAll([_card('first', view), _card('last', view)]);
+    final next = StudyDocument.fromJson(d.json());
+    final viewport = StudyViewportCulling();
+    addTearDown(d.dispose);
+    addTearDown(next.dispose);
+    addTearDown(viewport.dispose);
+    expect(viewport.layout(view, d), d.cards);
+    viewport.revealSearchHit(d, d.cards.first);
+    expect(viewport.layout(view, d).last, d.cards.first);
+    expect(viewport.cardAt(d, view.center), d.cards.first);
+    viewport.capture = view;
+    expect(viewport.layout(view, d), d.cards);
+    expect(viewport.cardAt(d, view.center), d.cards.last);
+    viewport.capture = null;
+    expect(viewport.layout(view, d).last, d.cards.first);
+    // Hit testing can precede the next layout, including for identical IDs.
+    expect(viewport.cardAt(next, view.center), next.cards.last);
+    expect(viewport.layout(view, next), next.cards);
+    expect(viewport.cardAt(next, view.center), next.cards.last);
+  });
+
   testWidgets('crossing empty space waits for the next reader approach', (
     t,
   ) async {

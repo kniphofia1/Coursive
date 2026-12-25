@@ -24,6 +24,18 @@ Rect studyImagePaper(StudyCard card, Size pixels, double border) {
   );
 }
 
+Widget studyImageViewport({
+  required Widget child,
+  bool drawing = false,
+  Key? key,
+}) => InteractiveViewer(
+  key: key,
+  maxScale: 12,
+  panEnabled: !drawing,
+  scaleEnabled: !drawing,
+  child: child,
+);
+
 class StudyImageReader extends StatefulWidget {
   const StudyImageReader({
     super.key,
@@ -187,11 +199,9 @@ class _StudyImageReaderState extends State<StudyImageReader> {
               pixels,
               box.biggest,
             ).destination;
-            return InteractiveViewer(
+            return studyImageViewport(
               key: const ValueKey('study-image-zoom'),
-              maxScale: 12,
-              panEnabled: !_drawing,
-              scaleEnabled: !_drawing,
+              drawing: _drawing,
               child: Center(
                 child: SizedBox.fromSize(
                   size: size,

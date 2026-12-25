@@ -32,7 +32,7 @@ Preserving all media rows leaves phantom downloads and old search results. Treat
 
 ## Links
 
-- [Lecture reindex](../../daemon/internal/library/adopt.go)
-- [Transcript publication and indexing](../../daemon/internal/library/transcript.go)
+- [Lecture reindex](../../daemon/internal/courses/adopt.go)
+- [Transcript publication and indexing](../../daemon/internal/courses/transcript.go)
 - [Transcript boundary regressions](../../daemon/internal/library/transcript_storage_test.go)
 - [Folder sync regressions](../../daemon/internal/server/folder_integration_test.go)

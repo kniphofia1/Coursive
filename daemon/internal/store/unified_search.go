@@ -20,7 +20,9 @@ type UnifiedHit struct {
 	Path        string `json:"path,omitempty"`
 	Title       string `json:"title"`
 	Snippet     string `json:"snippet"`
-	StartMs     int64  `json:"start_ms,omitempty"`
+	StartMs     *int64 `json:"start_ms,omitempty"`
+	EndMs       *int64 `json:"end_ms,omitempty"`
+	Page        int    `json:"page,omitempty"`
 	Offset      int    `json:"offset,omitempty"`
 }
 
@@ -41,15 +43,15 @@ func (s *Store) SearchInScope(ctx context.Context, q, pack string, limit int, co
 		segWhere = "instr(lower(g.text),lower(:query))>0"
 		noteWhere = "instr(lower(n.title||' '||n.body),lower(:query))>0"
 	}
-	query := `WITH hits(kind,tier,pack_id,lecture_id,note_id,path,title,snippet,start_ms) AS (
- SELECT 'transcript',CASE WHEN l.course_id=:pack THEN 3 ELSE 4 END,l.course_id,l.id,'','',l.title,g.text,g.start_ms
+	query := `WITH hits(kind,tier,pack_id,lecture_id,note_id,path,title,snippet,start_ms,end_ms) AS (
+ SELECT 'transcript',CASE WHEN l.course_id=:pack THEN 3 ELSE 4 END,l.course_id,l.id,'','',l.title,g.text,g.start_ms,g.end_ms
  FROM segments g JOIN lectures l ON l.id=g.lecture_id WHERE ` + segWhere + `
- UNION ALL SELECT 'note',CASE WHEN n.course_id=:pack THEN 3 ELSE 4 END,n.course_id,n.lecture_id,n.id,'',n.title,n.body,0
+ UNION ALL SELECT 'note',CASE WHEN n.course_id=:pack THEN 3 ELSE 4 END,n.course_id,n.lecture_id,n.id,'',n.title,n.body,NULL,NULL
  FROM notes n WHERE ` + noteWhere + `
- UNION ALL SELECT 'courseware',CASE WHEN l.course_id=:pack THEN 3 ELSE 4 END,l.course_id,l.id,'',a.path,COALESCE(json_extract(a.meta_json,'$.name'),a.path),'',0
+ UNION ALL SELECT 'courseware',CASE WHEN l.course_id=:pack THEN 3 ELSE 4 END,l.course_id,l.id,'',a.path,COALESCE(json_extract(a.meta_json,'$.name'),a.path),'',NULL,NULL
  FROM assets a JOIN lectures l ON l.id=a.lecture_id WHERE a.kind IN ('courseware','material') AND instr(lower(a.path||' '||COALESCE(json_extract(a.meta_json,'$.name'),'')),lower(:query))>0
  )
- SELECT kind,tier,pack_id,lecture_id,note_id,path,title,substr(snippet,max(1,instr(lower(snippet),lower(:query))-32),180),start_ms
+ SELECT kind,tier,pack_id,lecture_id,note_id,path,title,substr(snippet,max(1,instr(lower(snippet),lower(:query))-32),180),start_ms,end_ms
  FROM hits WHERE (:courses='null' OR pack_id IN (SELECT value FROM json_each(:courses))) AND (:kinds='null' OR kind IN (SELECT value FROM json_each(:kinds))) ORDER BY tier,CASE WHEN instr(lower(title),lower(:query))>0 THEN 0 ELSE 1 END,kind,title,start_ms LIMIT :limit`
 	if len(kinds) == 0 {
 		kinds = nil
@@ -68,7 +70,7 @@ func (s *Store) SearchInScope(ctx context.Context, q, pack string, limit int, co
 	hits := []UnifiedHit{}
 	for rows.Next() {
 		var h UnifiedHit
-		if err = rows.Scan(&h.Kind, &h.Tier, &h.PackID, &h.LectureID, &h.NoteID, &h.Path, &h.Title, &h.Snippet, &h.StartMs); err != nil {
+		if err = rows.Scan(&h.Kind, &h.Tier, &h.PackID, &h.LectureID, &h.NoteID, &h.Path, &h.Title, &h.Snippet, &h.StartMs, &h.EndMs); err != nil {
 			return nil, err
 		}
 		hits = append(hits, h)

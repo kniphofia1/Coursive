@@ -3,13 +3,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'core/app_state.dart';
 
-import 'l10n/l10n.dart';
+
 import 'core/study_reference.dart';
 import 'widgets/coursive_markdown.dart' show openLibraryFile;
 import 'features/player/player_page.dart';
+import 'features/practice/inline_practice.dart';
 import 'features/library/markdown_material.dart';
 import 'features/library/markdown_focus_reader.dart';
-import 'features/library/notebooks.dart' show openNotebook;
+import 'features/library/canvas_navigation.dart';
+import 'features/courses/course_page.dart';
+import 'features/materials/materials_page.dart';
 
 /// Opens a reference where no supporting pane exists (chat, player panel):
 /// timestamps seek, slides and courseware open in a sheet, lectures in the
@@ -34,22 +37,9 @@ void routeReference(
     ).push(MaterialPageRoute(builder: (_) => MarkdownMaterialPage.note(ref.noteId)));
     return;
   }
+  if (ref is LibraryRef){_openLibraryLink(context,ref.uri);return;}
   if (ref is CanvasRef) {
-    if (ref.notebook) {
-      openNotebook(
-        context,
-        ref.lectureId,
-        l10n.documentCanvas,
-        initialCardId: ref.targetId,
-      );
-      return;
-    }
-    Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            PlayerPage(lectureId: ref.lectureId, canvasCardId: ref.targetId),
-      ),
-    );
+    _openLibraryLink(context,ref.external);
     return;
   }
   if (ref is FileRef) {
@@ -107,4 +97,56 @@ void routeReference(
       ),
     ),
   );
+}
+
+
+Future<void> _openLibraryLink(BuildContext context, Uri uri) async {
+  if (uri.host == 'quiz') {
+    await showModalBottomSheet<void>(
+      context: context, useRootNavigator: true, useSafeArea:true, isScrollControlled:true,
+      builder:(sheet)=>FractionallySizedBox(heightFactor:.85,child:InlinePractice(
+        quizId:uri.pathSegments.single, initialItem: int.tryParse(uri.queryParameters['q'] ?? '') ?? 0,
+        onClose:()=>Navigator.pop(sheet),
+      )),
+    );
+    return;
+  }
+  final api = context.read<AppState>().api;
+  try {
+    final target = await api.resolveLibraryLink(uri);
+    if (!context.mounted) return;
+    final q = Uri.parse(target['uri'] as String).queryParameters;
+    final lecture = target['lectureId'] as String?;
+    final start = int.tryParse(q['start_ms'] ?? '');
+    final page = int.tryParse(q['page'] ?? '');
+    final navigator = Navigator.of(context, rootNavigator: true);
+    if (lecture != null && start != null) {
+      await navigator.push(MaterialPageRoute<void>(
+        builder: (_) => PlayerPage(lectureId: lecture, startMs:start),
+      ));
+      return;
+    }
+    switch (target['kind']) {
+      case 'canvas':
+        final metadata = await api.canvasSummary(target['canvasId'] as String);
+        final object = target['objectId'] as String?;
+        if (context.mounted) {
+          await openCanvasSummary(context, metadata,
+          initialCardId: q['ink'] == '1' ? 'ink/$object' : object);
+        }
+      case 'material':
+        final path = target['path'] as String;
+        if (lecture != null && page != null && page > 0) {
+          routeReference(context, CoursewareRef(lecture,path,'',page:page));
+        } else {
+          await openLibraryFile(context, path);
+        }
+      case 'space':
+        final course = target['courseId'] as String?;
+        await navigator.push(MaterialPageRoute<void>(builder: (_) =>
+          course==null ? const MaterialsPage() : CoursePage(courseId:course)));
+    }
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+  }
 }

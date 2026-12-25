@@ -3,7 +3,6 @@
 package vault
 
 import (
-	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -14,8 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
 )
 
 // KeyPath is the per-install key used to seal secrets at rest.
@@ -53,7 +50,7 @@ func sealKey() ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if err = filecommit.Create(root, filepath.Base(KeyPath), bytes.NewReader(b), 0600); err != nil {
+	if err = publishSecret(root, filepath.Base(KeyPath), b, true); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			existing, err := root.ReadFile(filepath.Base(KeyPath))
 			if err == nil && len(existing) == 32 {

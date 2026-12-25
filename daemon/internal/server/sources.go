@@ -141,10 +141,14 @@ func (s *Server) sourceRoutes(h func(string, func(http.ResponseWriter, *http.Req
 		}
 		// The registry must drop these providers before the LMS invalidates
 		// refreshes that captured the old provider list.
+		var cleanup error
 		for _, src := range forget {
-			s.LMS.Forget(src)
+			cleanup = errors.Join(cleanup, s.LMS.Forget(src))
 		}
 		s.relayed.reset()
+		if cleanup != nil {
+			return nil, fmt.Errorf("插件已卸载，清理缓存失败：%w", cleanup)
+		}
 		return ok(), nil
 	})
 	h("POST /api/sources/{plugin}/{source}/sign-in", func(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -229,10 +233,10 @@ func (s *Server) signedIn(a sources.Auth, err error) (any, error) {
 		return nil, err
 	}
 	if a.State == sources.SignedIn {
-		go func() {
+		s.spawn(func() {
 			s.syncCourses(s.Ctx)
 			s.lmsSync(s.Ctx)
-		}()
+		})
 	}
 	return a, nil
 }
@@ -266,8 +270,54 @@ func (s *Server) refreshable(c store.Course) bool {
 
 // syncCourses stores the courses of every signed-in source.
 func (s *Server) syncCourses(ctx context.Context) error {
-	s.syncMu.Lock()
-	defer s.syncMu.Unlock()
+	return s.refreshCourses(ctx, false)
+}
+
+// Only one refresh may write source snapshots. Manual requests wait with
+// cancellation. A background request can skip a refresh another call started.
+func (s *Server) refreshCourses(ctx context.Context, background bool) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.syncMu.Lock()
+		done := s.courseDone
+		if background && (done != nil || time.Since(s.lastCourse) <= 10*time.Minute) {
+			s.syncMu.Unlock()
+			return nil
+		}
+		if done == nil {
+			s.courseDone = make(chan struct{})
+			s.syncMu.Unlock()
+			break
+		}
+		s.syncMu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	count := -1
+	defer func() {
+		s.syncMu.Lock()
+		if count >= 0 {
+			s.lastCourse = time.Now()
+		}
+		close(s.courseDone)
+		s.courseDone = nil
+		s.syncMu.Unlock()
+		if count >= 0 {
+			s.Bus.Publish("courses_changed", map[string]int{"count": count})
+		}
+	}()
+	var err error
+	count, err = s.fetchCourses(ctx)
+	return err
+}
+
+// A negative count suppresses publication when a refresh was interrupted.
+func (s *Server) fetchCourses(ctx context.Context) (int, error) {
 	var errs []error
 	n := 0
 	for _, p := range s.Sources.SignedIn() {
@@ -284,14 +334,15 @@ func (s *Server) syncCourses(ctx context.Context) error {
 			if err := s.St.UpsertCourse(ctx, store.Course{ID: c.ID, Source: p.ID, URL: c.URL, Title: c.Title, Teacher: c.Teacher,
 				Teachers: teachers, College: c.College, Term: c.Term, Thumb: c.Thumb, StartAt: c.StartAt, EndAt: c.EndAt,
 				LectureTotal: c.LectureTotal, Progress: c.Progress, LastSubID: c.LastLectureID, LastLearnAt: c.LastLearnAt}); err != nil {
-				return err
+				return -1, err
 			}
 		}
 		n += len(cs)
 	}
-	s.lastCourse = time.Now()
-	s.Bus.Publish("courses_changed", map[string]int{"count": n})
-	return errors.Join(errs...)
+	if err := ctx.Err(); err != nil {
+		return -1, err
+	}
+	return n, errors.Join(errs...)
 }
 
 // syncLectures stores a course's lectures from its source.

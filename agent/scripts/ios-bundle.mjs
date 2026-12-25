@@ -18,6 +18,7 @@ const sdk = {
 	SessionManager: "core/session-manager.js",
 	SettingsManager: "core/settings-manager.js",
 	ModelRuntime: "core/model-runtime.js",
+	readStoredCredential: "core/auth-storage.js",
 };
 const shims = {
 	fs: "fs",
@@ -120,7 +121,7 @@ for (const file of result.outputFiles) {
 await cp(local("view").replace(/view\.mjs$/, "host.html"), join(out, "host.html"));
 await cp(require.resolve("quickjs-wasi/quickjs.wasm"), join(out, "quickjs.wasm"));
 await cp(join(root, "plugins/catalog.json"), join(out, "plugins/catalog.json"), { recursive: true });
-await cp(join(root, "plugins/socratic"), join(out, "plugins/socratic"), { recursive: true });
+await cp(join(root, "skills"), join(out, "skills"), { recursive: true });
 await cp(join(pi, "../package.json"), join(out, "package.json"));
 const { MODELS } = await import(join(root, "node_modules/@earendil-works/pi-ai/dist/models.generated.js"));
 const origins = {};

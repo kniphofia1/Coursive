@@ -1,31 +1,108 @@
-part of 'study_canvas.dart';
+import 'canvas_ports.dart';
+import '../../core/api.dart';
+import '../../core/models.dart' show MediaRef;
+import '../../core/format.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
+import '../../widgets/states.dart';
+import '../player/lecture_player.dart';
+import '../plugins/plugin_contributions.dart' show PluginViewPatchScope;
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import 'study_canvas_local_video.dart';
+import 'study_document.dart';
+import 'study_pdf_selection.dart';
 
 const _linksPath = '/api/sources/links';
 
-extension _LinkImport on StudyCanvasState {
-  Future<void> _importMediaLink() async {
+mixin CanvasLinkImport on ImportExportBase {
+  Future<List<Map>> _linkSources() async => (await widget.api.get(_linksPath) as List).cast<Map>();
+
+  @override
+  Future<void> chooseImport() async {
+    final sources = _linkSources().catchError((Object _) => <Map>[]);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: Text(l10n.studyLocalMedia),
+              onTap: () => Navigator.pop(sheet, 'file'),
+            ),
+            ListTile(
+              key: const ValueKey('study-import-link'),
+              leading: const Icon(Icons.add_link),
+              title: Text(l10n.studyPasteLink),
+              onTap: () => Navigator.pop(sheet, 'link'),
+            ),
+            FutureBuilder<List<Map>>(
+              future: sources,
+              builder: (context, snapshot) => Column(
+                children: [
+                  for (final p in snapshot.data ?? const <Map>[])
+                    ListTile(
+                      leading: const Icon(Icons.extension_outlined),
+                      title: Text('${p['title']}'),
+                      onTap: () => Navigator.pop(sheet, 'provider/${p['id']}'),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'file') {
+      await import();
+      return;
+    }
+    await importMediaLink(selected: choice);
+  }
+
+  @override
+  Future<void> importMediaLink({String? selected, Uri? pasted, Offset? at}) async {
     final d = document;
     if (d == null || !d.editable(d.activeLayer)) return;
     try {
-      final providers = (await widget.api.get(_linksPath) as List).cast<Map>();
-      if (!mounted || document != d) return;
+      List<Map> providers;
+      try {
+        providers = await _linkSources();
+      } catch (_) {
+        if (pasted == null) rethrow;
+        providers = [];
+      }
+      if (!context.mounted || document != d) return;
+      if (pasted != null && providers.isEmpty) {
+        await insertPlainLink(d, pasted, at);
+        return;
+      }
       if (providers.isEmpty) {
-        _toast(l10n.studyNoLinkSource);
+        toast(l10n.studyNoLinkSource, kind: ToastKind.warning);
         return;
       }
       final result = await showDialog<Map>(
         context: context,
-        builder: (_) => _ImportLinkDialog(widget.api, providers),
+        builder: (_) =>
+            _ImportLinkDialog(widget.api, providers, initial: pasted?.toString(), selected: selected),
         barrierDismissible: false,
       );
-      if (!mounted ||
-          result == null ||
-          document != d ||
-          !d.editable(d.activeLayer)) {
+      if (!mounted || result == null || document != d || !d.editable(d.activeLayer)) {
         return;
       }
-      if (d.cards.length >= 2000) {
-        _toast(l10n.studyCardLimit);
+      if (!d.canAddObjects()) {
+        toast(l10n.studyCardLimit, kind: ToastKind.warning);
+        return;
+      }
+      if (pasted != null && result['plain'] == true) {
+        await insertPlainLink(d, pasted, at);
         return;
       }
       final timeline = StudyTranscript.read(result['transcript']);
@@ -40,36 +117,39 @@ extension _LinkImport on StudyCanvasState {
         layer: d.activeLayer,
         title: result['title'],
         rect: Rect.fromCenter(
-          center: _world(_viewport.center(Offset.zero)),
+          center: canvasScope.viewport.toWorld(canvasScope.viewport.size.center(Offset.zero)),
           width: 520,
           height: 380,
         ),
         text: timeline.cues.map((c) => c.text).join('\n'),
         transcript: timeline,
+        mediaRef: result['public_ref'] as MediaRef? ?? MediaRef('provider', timeline.ref,
+            provider: timeline.provider, sha256: timeline.digest ?? ''),
       );
       d.checkpoint();
       d.cards.add(card);
       d.changed();
-      _revealCard(card);
-    } catch (e) {
-      if (mounted) _toast(l10n.studyImportError('$e'));
+      canvasScope.drawer.revealCard(card);
+    } catch (_) {
+      if (mounted) toast(l10n.studyMediaFailed, kind: ToastKind.error);
     }
   }
 
   LecturePlayer? _nativeSession(StudyCard card) {
     if (card.type == 'video') {
-      return _localVideoKeys[card.id]?.currentState?._session;
+      return canvasScope.media.localVideoKeys[card.id]?.currentState?.session;
     }
     final ref = card.transcript?.ref;
-    if (ref == null || ref == widget._player?.lectureId) return widget._player;
-    for (final entry in _localVideoKeys.values) {
-      final session = entry.currentState?._session;
+    if (ref == null || ref == widget.player?.lectureId) return widget.player;
+    for (final entry in canvasScope.media.localVideoKeys.values) {
+      final session = entry.currentState?.session;
       if (session?.lectureId == ref) return session;
     }
     return null;
   }
 
-  StudyCue? _selectedCue(StudyCard card, Map data) {
+  @override
+  StudyCue? selectedCue(StudyCard card, Map data) {
     if (card.transcript case final timeline?) return timeline.find(data);
     if (card.type != 'video' && card.type != 'lecture') return null;
     final player = _nativeSession(card);
@@ -81,32 +161,33 @@ extension _LinkImport on StudyCanvasState {
     return cue.matches(data) ? cue : null;
   }
 
-  Future<void> _replaySubtitle(StudyCard card, StudyCue cue) async {
+  @override
+  Future<void> replaySubtitle(StudyCard card, StudyCue cue) async {
+    if (card.type=='video' && card.mediaRef!=null) {
+      await canvasScope.reader.openVideo(card, expanded:false,at:cue.start);
+      return;
+    }
     final timeline = card.transcript;
     final imported = timeline != null && timeline.provider.isNotEmpty;
     final player = imported ? null : _nativeSession(card);
     if (!imported && player == null) {
       if (timeline == null ||
-          !_showCanvasRecording(timeline.ref, cue.start, play: true)) {
-        _toast(l10n.studyVideoUnavailable);
+          !canvasScope.evidence.showCanvasRecording(timeline.ref, cue.start, play: true)) {
+        toast(l10n.studyVideoUnavailable, kind: ToastKind.warning);
       }
       return;
     }
     await showDialog<void>(
       context: context,
       builder: (_) => PluginViewPatchScope(
-        onPatch: _pluginPatch,
-        child: _SegmentDialog(
-          api: widget.api,
-          card: card,
-          cue: cue,
-          player: player,
-        ),
+        onPatch: canvasScope.scene.pluginPatch,
+        child: _SegmentDialog(api: widget.api, card: card, cue: cue, player: player),
       ),
     );
   }
 
-  Widget _liveCaption(StudyCard card, LecturePlayer player) => SafeArea(
+  @override
+  Widget liveCaption(StudyCard card, LecturePlayer player) => SafeArea(
     top: false,
     child: Material(
       child: ValueListenableBuilder<Duration>(
@@ -129,7 +210,8 @@ extension _LinkImport on StudyCanvasState {
     ),
   );
 
-  Widget _transcriptBody(StudyCard card) {
+  @override
+  Widget transcriptBody(StudyCard card) {
     final timeline = card.transcript!;
     return ListView.builder(
       key: PageStorageKey('transcript/${card.id}'),
@@ -147,7 +229,7 @@ extension _LinkImport on StudyCanvasState {
         message: l10n.studyReplayCue,
         child: TextButton(
           key: ValueKey('replay/${card.id}/${cue.start}'),
-          onPressed: () => _replaySubtitle(card, cue),
+          onPressed: () => replaySubtitle(card, cue),
           child: Text(fmtClock(cue.start)),
         ),
       ),
@@ -162,7 +244,8 @@ extension _LinkImport on StudyCanvasState {
 }
 
 class _ImportLinkDialog extends StatefulWidget {
-  const _ImportLinkDialog(this.api, this.providers);
+  const _ImportLinkDialog(this.api, this.providers, {this.initial, this.selected});
+  final String? initial, selected;
   final Api api;
   final List<Map> providers;
   @override
@@ -170,8 +253,10 @@ class _ImportLinkDialog extends StatefulWidget {
 }
 
 class _ImportLinkDialogState extends State<_ImportLinkDialog> {
-  late String provider = widget.providers.first['id'];
-  final input = TextEditingController();
+  late String provider =
+      (widget.providers.where((p) => 'provider/${p["id"]}' == widget.selected).firstOrNull ??
+      widget.providers.first)['id'];
+  late final input = TextEditingController(text: widget.initial);
   final cancel = Completer<void>();
   bool cloud = false, cache = false, busy = false;
   String? error;
@@ -195,12 +280,15 @@ class _ImportLinkDialogState extends State<_ImportLinkDialog> {
         'allow_cloud': cloud,
         'cache_video': cache,
       }, cancel.future);
-      if (mounted && !cancel.isCompleted) Navigator.pop(context, result);
+      if (mounted && !cancel.isCompleted) {
+        final source=MediaRef.publicLink(Uri.tryParse(input.text.trim()));
+        Navigator.pop(context, {...result, 'public_ref':?source});
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
-          error = '$e';
+          error = l10n.studyMediaFailed;
         });
       }
     }
@@ -223,10 +311,7 @@ class _ImportLinkDialogState extends State<_ImportLinkDialog> {
                 value: provider,
                 items: [
                   for (final p in widget.providers)
-                    DropdownMenuItem<String>(
-                      value: p['id'],
-                      child: Text(p['title']),
-                    ),
+                    DropdownMenuItem<String>(value: p['id'], child: Text(p['title'])),
                 ],
                 onChanged: busy ? null : (id) => setState(() => provider = id!),
               ),
@@ -243,24 +328,16 @@ class _ImportLinkDialogState extends State<_ImportLinkDialog> {
                 contentPadding: EdgeInsets.zero,
                 value: cloud,
                 title: Text(l10n.studyLinkCloud),
-                onChanged: busy
-                    ? null
-                    : (v) => setState(() => cloud = v == true),
+                onChanged: busy ? null : (v) => setState(() => cloud = v == true),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: cache,
                 title: Text(l10n.studyLinkVideo),
-                onChanged: busy
-                    ? null
-                    : (v) => setState(() => cache = v == true),
+                onChanged: busy ? null : (v) => setState(() => cache = v == true),
               ),
               if (busy) const LinearProgressIndicator(),
-              if (error != null)
-                Text(
-                  error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+              if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
           ),
         ),
@@ -273,6 +350,11 @@ class _ImportLinkDialogState extends State<_ImportLinkDialog> {
           },
           child: Text(l10n.commonCancel),
         ),
+        if (widget.initial != null)
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context, {'plain': true}),
+            child: Text(l10n.studyPlainLink),
+          ),
         FilledButton(
           key: const ValueKey('link-submit'),
           onPressed: busy ? null : _submit,
@@ -293,7 +375,7 @@ class _CueText extends StatelessWidget {
     key: ValueKey((card, ref, cue.start, cue.text)),
     contextMenuBuilder: (_, state) {
       final selection = state.textEditingValue.selection;
-      return _passageSelectionToolbar(
+      return passageSelectionToolbar(
         context,
         cue.selection(card, ref, selection.start, selection.end),
         state.contextMenuAnchors,
@@ -304,12 +386,7 @@ class _CueText extends StatelessWidget {
 }
 
 class _SegmentDialog extends StatefulWidget {
-  const _SegmentDialog({
-    required this.api,
-    required this.card,
-    required this.cue,
-    required this.player,
-  });
+  const _SegmentDialog({required this.api, required this.card, required this.cue, required this.player});
   final Api api;
   final StudyCard card;
   final StudyCue cue;
@@ -319,9 +396,9 @@ class _SegmentDialog extends StatefulWidget {
 }
 
 class _SegmentDialogState extends State<_SegmentDialog> {
-  final video = GlobalKey<_LocalVideoState>();
+  final video = GlobalKey<CanvasLocalVideoState>();
   bool armed = false, loop = false, failed = false;
-  LecturePlayer? get player => widget.player ?? video.currentState?._session;
+  LecturePlayer? get player => widget.player ?? video.currentState?.session;
   @override
   void initState() {
     super.initState();
@@ -336,7 +413,9 @@ class _SegmentDialogState extends State<_SegmentDialog> {
   @override
   void dispose() {
     widget.player?.position.removeListener(_position);
-    if (armed) unawaited(widget.player?.pause());
+    // The canvas owns the borrowed lecture player. Only _LocalVideo owns
+    // a session here, and closes it on disposal.
+    armed = false;
     super.dispose();
   }
 
@@ -344,23 +423,38 @@ class _SegmentDialogState extends State<_SegmentDialog> {
     if (!mounted) return;
     final p = player;
     if (p == null) return;
+    final duration = p.duration.inMilliseconds;
+    if (duration > 0 && widget.cue.start >= duration) {
+      armed = false;
+      setState(() => failed = true);
+      return;
+    }
     armed = true;
     try {
       await p.playFrom(widget.cue.start);
-      if (mounted && p.error != null) setState(() => failed = true);
+      if (!mounted) return;
+      if (p.error == null) {
+        _tick(p.position.value.inMilliseconds);
+        return;
+      }
     } catch (_) {
-      if (mounted) setState(() => failed = true);
+      if (!mounted) return;
     }
+    armed = false;
+    setState(() => failed = true);
   }
 
   void _position() => _tick(widget.player!.position.value.inMilliseconds);
   void _tick(int ms) {
-    if (!mounted || !armed || ms < widget.cue.end) return;
-    armed = false;
+    if (!mounted || !armed) return;
     final p = player;
     if (p == null) return;
+    final duration = p.duration.inMilliseconds;
+    final end = duration > 0 ? math.min(widget.cue.end, duration) : widget.cue.end;
+    if (ms < end) return;
+    armed = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || armed) return;
+      if (!mounted || armed || p.position.value.inMilliseconds < end) return;
       await p.pause();
       if (mounted && loop && !armed) await _play();
     });
@@ -372,11 +466,7 @@ class _SegmentDialogState extends State<_SegmentDialog> {
     final t = widget.card.transcript;
     final ref = t?.ref ?? widget.player!.lectureId;
     return AlertDialog(
-      title: Text(
-        widget.card.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(widget.card.title, maxLines: 1, overflow: TextOverflow.ellipsis),
       content: SizedBox(
         width: 580,
         child: SingleChildScrollView(
@@ -386,7 +476,7 @@ class _SegmentDialogState extends State<_SegmentDialog> {
               if (widget.player == null)
                 AspectRatio(
                   aspectRatio: 16 / 9,
-                  child: _LocalVideo(
+                  child: CanvasLocalVideo(
                     key: video,
                     api: widget.api,
                     title: widget.card.title,
@@ -424,10 +514,7 @@ class _SegmentDialogState extends State<_SegmentDialog> {
           icon: const Icon(Icons.replay),
           label: Text(l10n.studyReplayCue),
         ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.commonClose),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonClose)),
       ],
     );
   }

@@ -5,6 +5,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 )
 
 func TestReindexRepairsIndividualConflictsForOneBatch(t *testing.T) {
@@ -19,25 +22,25 @@ func TestReindexRepairsIndividualConflictsForOneBatch(t *testing.T) {
 	if err := root.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	batch := NewID()
+	batch := canvas.NewID()
 	conflicts := make(map[string]string)
 	for _, tag := range []string{"first", "second"} {
 		original, moved := dir+tag+".pdf", dir+tag+"-moved.pdf"
 		if err := root.WriteFile(original, []byte(tag), 0600); err != nil {
 			t.Fatal(err)
 		}
-		mirror := l.beginMirror()
-		mirror.j.BatchID = batch
-		if err := mirror.move(root, original, moved); err != nil {
+		mirror := l.BeginMirror()
+		mirror.J.BatchID = batch
+		if err := mirror.Move(root, original, moved); err != nil {
 			t.Fatal(err)
 		}
 		if err := root.WriteFile(original, []byte("peer edit"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := l.recoverMirrors(ctx); err != nil {
+		if err := l.RecoverMirrors(ctx); err != nil {
 			t.Fatal(err)
 		}
-		name := journalDir + "/" + batch + "." + mirror.token() + ".conflict"
+		name := courses.JournalDir + "/" + batch + "." + mirror.Token() + ".conflict"
 		if _, err := root.Stat(name); err != nil {
 			t.Fatal(err)
 		}
@@ -55,15 +58,15 @@ func TestReindexRepairsIndividualConflictsForOneBatch(t *testing.T) {
 	if _, err := root.Stat(conflicts["first"]); err != nil {
 		t.Fatal("background reindex settled a retained journal", err)
 	}
-	var pending *MirrorRepairPending
+	var pending *courses.MirrorRepairPending
 	if _, err := l.RepairAndReindex(ctx); !errors.As(err, &pending) ||
 		!strings.Contains(pending.Error(), "second-moved.pdf") || strings.Contains(pending.Error(), "first.pdf") {
 		t.Fatalf("repair result: %v", err)
 	}
-	if _, err := l.CourseFileBatchState(ctx, batch); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.CourseFileBatchState(ctx, batch); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("batch allowed during retained conflict: %v", err)
 	}
-	if err := root.Rename(conflicts["second"], journalDir+"/"+batch+".conflict"); err != nil {
+	if err := root.Rename(conflicts["second"], courses.JournalDir+"/"+batch+".conflict"); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.Rename(dir+"second.pdf", dir+"second-peer.pdf"); err != nil {
@@ -95,23 +98,23 @@ func TestReindexRepairsChangedMirrorAfterFileIsMovedAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	const name = "courses/outline.md"
-	const alreadyRestored = "courses/inventory.md"
+	const name = "spaces/.outline.md"
+	const alreadyRestored = "spaces/.inventory.md"
 	for _, rel := range []string{name, alreadyRestored} {
 		if err := root.WriteFile(rel, []byte("before"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	mirror := l.beginMirror()
+	mirror := l.BeginMirror()
 	for _, rel := range []string{name, alreadyRestored} {
-		if err := mirror.replaceRooted(root, rel, []byte("before"), []byte("uncommitted")); err != nil {
+		if err := mirror.ReplaceRooted(root, rel, []byte("before"), []byte("uncommitted")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := root.WriteFile(name, []byte("peer edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(ctx); err != nil {
+	if err := l.RecoverMirrors(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for rel, want := range map[string]string{name: "peer edit", alreadyRestored: "before"} {
@@ -122,7 +125,7 @@ func TestReindexRepairsChangedMirrorAfterFileIsMovedAside(t *testing.T) {
 	if err := root.WriteFile(name, []byte("uncommitted"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var pending *MirrorRepairPending
+	var pending *courses.MirrorRepairPending
 	if _, err := l.RepairAndReindex(ctx); !errors.As(err, &pending) {
 		t.Fatalf("repair used an occupied path: %v", err)
 	}
@@ -135,13 +138,13 @@ func TestReindexRepairsChangedMirrorAfterFileIsMovedAside(t *testing.T) {
 	if err := root.WriteFile(alreadyRestored, []byte("later edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := root.Rename(name, "courses/outline-peer.md"); err != nil {
+	if err := root.Rename(name, "spaces/.outline-peer.md"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.RepairAndReindex(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for rel, want := range map[string]string{name: "before", alreadyRestored: "later edit", "courses/outline-peer.md": "peer edit"} {
+	for rel, want := range map[string]string{name: "before", alreadyRestored: "later edit", "spaces/.outline-peer.md": "peer edit"} {
 		if data, err := root.ReadFile(rel); err != nil || string(data) != want {
 			t.Fatalf("%s after repair: %q, %v", rel, data, err)
 		}

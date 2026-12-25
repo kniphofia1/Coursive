@@ -41,7 +41,7 @@ func TestScheduleOperationReplaysCreatedAndMatchedRowsByID(t *testing.T) {
 			const route = "/api/creation-operations/schedule/card001"
 			const body = `{"source":"agent","kind":"exam","title":"复习计划","due_date":"2026-12-05"}`
 			var matchedID string
-			path := s.Lib.Abs("schedule.json")
+			path := s.Lib.Abs(s.Lib.Native.Snapshot().Personal().Dir() + "/space.json")
 			var before []byte
 			if matching {
 				existing := readScheduleOperationResponse(t, call(http.MethodPost, "/api/schedule", `{"kind":"exam","title":"复习，计划","due_date":"2026-12-05"}`))
@@ -95,7 +95,7 @@ func TestScheduleOperationReplaysCreatedAndMatchedRowsByID(t *testing.T) {
 func TestScheduleOperationKeepsItsExactLearningPlatformMatch(t *testing.T) {
 	due := time.Now().Add(time.Hour)
 	s, platform := lmsScheduleTestServer(t, []sources.Assignment{{ID: "work", Course: "c1", Title: "课堂练习", DueAt: &due}})
-	lib, err := library.Open(filepath.Dir(s.LMS.Path), s.St)
+	lib, err := library.Open(t.TempDir(), s.St)
 	if err != nil {
 		t.Fatal(err)
 	}

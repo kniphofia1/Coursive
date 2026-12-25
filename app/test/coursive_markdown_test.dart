@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'package:coursive/widgets/ui_fabric/fabric_context.dart';
+import 'package:coursive/widgets/ui_fabric/fabric_state.dart';
+import 'package:coursive/widgets/timestamp_links.dart';
 
 import 'package:coursive/core/api.dart';
 import 'package:coursive/core/app_state.dart';
@@ -204,6 +207,30 @@ void main() {
     }));
   });
 
+  testWidgets('Tier 0 keeps local images, skips fenced times and binds raw quoted offsets', (t) async {
+    const text = '> [!tip] Example\r\n> 🌍 [00:03]\r\n> ~~~\r\n> [00:17]\r\n> ~~~\r\n> [00:09]\r\n> ![](diagram.png)';
+    final clock = ValueNotifier<LecturePosition?>(null);
+    addTearDown(clock.dispose);
+    final offsets = <int>{};
+    final app = _CoursewareApp();
+    await t.pumpWidget(ChangeNotifierProvider<AppState>.value(
+      value: app,
+      child: MaterialApp(home: Scaffold(body: MarkdownTimeScope(
+        clock: clock,
+        bind: (stamp) {
+          offsets.add(stamp.offset);
+          return (id:'L', until: 30, open: () {});
+        },
+        child: CoursiveMarkdown(text, allowRemoteImages: false, fabric: UiFabricContext(
+          UiFabricSurface.reader, scopeId:'doc', store: UiFabricSessionStore(),
+        )),
+      ))),
+    ));
+    expect(offsets, {text.indexOf('[00:03]'),text.indexOf('[00:09]')});
+    expect(find.byIcon(Icons.hide_image_outlined), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
+  });
+
   test('prepareMarkdown repairs math and links timestamps outside math and code', () {
     final out = prepareMarkdown(note);
     expect(out, contains('\$v = \\frac{dx}{dt}\$'));
@@ -213,6 +240,13 @@ void main() {
     expect(out, contains(r'$[0:10]$'));
     expect(out, contains('# [00:10] stays code'));
     expect(prepareMarkdown(r'价格 $ 5 + $ 10'), r'价格 $ 5 + $ 10');
+  });
+
+  test('a fence nested in a list item keeps its timestamps literal', () {
+    const md = '10. 步骤\n\n    ```python\n    # [01:20]\n    ```\n\n正文 [01:20]';
+    final out = prepareMarkdown(md);
+    expect(out, contains('    # [01:20]\n'));
+    expect(out, contains('正文 [01:20](coursive://seek?t=80)'));
   });
 
   testWidgets('every formula renders as parsed math', (t) async {

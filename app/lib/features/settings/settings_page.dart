@@ -1,27 +1,14 @@
-import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/api.dart';
 import '../../core/app_state.dart';
 import '../../theme/prefs.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/report_screen.dart';
 import '../../widgets/states.dart';
-import '../../widgets/user_avatar.dart';
-import '../assistant/assistant_controller.dart';
 import '../plugins/plugins_page.dart';
-import '../profile/profile_dialog.dart';
 import '../../core/shell_navigation.dart';
 import '../../shell_layout.dart';
-import '../home/home_page.dart';
-import '../assistant/bot_avatar.dart';
-import '../assistant/bot_page.dart';
-import '../assistant/runtime_setup.dart';
-import '../usage/usage_page.dart';
-import '../lms/lms_page.dart';
-import '../sources/sources_page.dart';
 import 'about_page.dart';
 import 'asr_settings.dart';
 import 'data_settings.dart';
@@ -29,24 +16,20 @@ import 'desk_trust_page.dart';
 import 'diagnostics.dart';
 import 'knowledge_settings.dart';
 import 'mineru_settings.dart';
-import 'models_page.dart';
 import 'settings_common.dart';
 import 'settings_focus.dart';
 import 'watch_settings.dart';
 import '../../l10n/l10n.dart';
+import 'appearance_settings.dart';
+import 'assistant_settings.dart';
+import 'playback_settings.dart';
+import 'settings_account.dart';
+import 'settings_navigation.dart';
+import 'settings_tiles.dart';
 
 /// One row in the list pane and the pane it opens.
-class _Category {
-  const _Category(this.id, this.title, this.icon, this.summary, this.items);
-  final String id, title, summary;
-  final IconData icon;
-
-  /// What the pane holds, for search.
-  final List<String> items;
-}
-
 final _categories = [
-  _Category(
+  SettingsCategory(
     'account',
     l10n.settingsAccount,
     Icons.account_circle_outlined,
@@ -60,7 +43,7 @@ final _categories = [
       l10n.lmsTitle,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'appearance',
     l10n.settingsAppearance,
     Icons.palette_outlined,
@@ -86,7 +69,7 @@ final _categories = [
       l10n.settingsShortcuts,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'assistant',
     l10n.settingsAssistant,
     Icons.auto_awesome_outlined,
@@ -107,7 +90,7 @@ final _categories = [
       l10n.commonPlugins,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'transfer',
     l10n.settingsTransfer,
     Icons.download_outlined,
@@ -124,18 +107,22 @@ final _categories = [
       l10n.settingsMineru,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'knowledge',
     l10n.settingsKnowledge,
     Icons.local_library_outlined,
     l10n.settingsKnowledgeHint,
     [
+      'Obsidian',
+      'Notion',
+      l10n.knowledgeScopeTitle,
+      l10n.knowledgeScopeTranscripts,
       l10n.settingsLibraryLocation,
       l10n.knowledgeFolderTemplates,
       l10n.settingsSkillExport,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'data',
     l10n.settingsData,
     Icons.cloud_sync_outlined,
@@ -154,7 +141,7 @@ final _categories = [
       l10n.storageCompact,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'notifications',
     l10n.commonNotifications,
     Icons.notifications_outlined,
@@ -165,7 +152,7 @@ final _categories = [
       l10n.settingsRemindersKeyword,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'diagnostics',
     l10n.settingsDiagnostics,
     Icons.monitor_heart_outlined,
@@ -179,7 +166,7 @@ final _categories = [
       l10n.settingsRestartKeyword,
     ],
   ),
-  _Category(
+  SettingsCategory(
     'about',
     l10n.settingsAbout,
     Icons.info_outline_rounded,
@@ -197,14 +184,22 @@ final _categories = [
 /// The bot's section names (agent/src/operate.mjs) → categories.
 const _sectionAliases = {
   'player': 'appearance',
-  'models': 'assistant', 'plugins': 'assistant',
-  'downloads': 'transfer', 'transcript': 'transfer', 'courseware': 'transfer',
-  'sync': 'data', 'backup': 'data', 'storage': 'data',
+  'models': 'assistant',
+  'plugins': 'assistant',
+  'downloads': 'transfer',
+  'transcript': 'transfer',
+  'courseware': 'transfer',
+  'obsidian': 'knowledge',
+  'notion': 'knowledge',
+  'sync': 'data',
+  'backup': 'data',
+  'storage': 'data',
 };
 
 /// Width from which the list and the open category sit side by side.
 const double _twoPaneWidth = 840;
 
+/// The most a pane's column takes, a comfortable measure for its text.
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
   @override
@@ -250,7 +245,9 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       await _settings.put(key, value);
     } catch (e) {
-      if (mounted) showSnack(context, l10n.commonSaveFailed(e));
+      if (mounted) {
+        showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+      }
     }
   }
 
@@ -327,10 +324,16 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _list(BuildContext context) {
     final compact = context.isCompact;
-    final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final q = _query.text.trim().toLowerCase();
     final pad = compact ? Space.lg : Space.xl;
+    // Pages the current navigation leaves out; the rail shows them all.
+    final prefs = context.watch<UiPrefs>();
+    final shown = compact ? NavLayout.dock(prefs) : NavLayout.railOrder(prefs);
+    final hidden = [
+      for (final i in const [Tabs.downloads, Tabs.tasks, Tabs.plugins])
+        if (!shown.contains(i)) i,
+    ];
     return ListView(
       padding: EdgeInsets.fromLTRB(
         _twoPane ? Space.lg : pad,
@@ -346,10 +349,7 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(left: Space.sm),
-                child: Text(
-                  l10n.commonSettings,
-                  style: compact ? tt.headlineMedium : tt.headlineLarge,
-                ),
+                child: Text(l10n.commonSettings, style: context.pageTitleStyle),
               ),
               const SizedBox(height: Space.lg),
               SearchBar(
@@ -371,13 +371,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: Space.lg),
-              if (compact && q.isEmpty) Wrap(children:[
-                TextButton.icon(onPressed:()=>ShellScope.of(context).goTo(Tabs.downloads),icon:const Icon(Icons.download_outlined),label:Text(l10n.commonDownload)),
-                TextButton.icon(onPressed:()=>ShellScope.of(context).goTo(Tabs.plugins),icon:const Icon(Icons.extension_outlined),label:Text(l10n.commonPlugins)),
-              ]),
+              if (q.isEmpty && hidden.isNotEmpty) ...[
+                for (final i in hidden) SettingsDestinationTile(tab: i),
+                const SizedBox(height: Space.lg),
+              ],
               if (q.isEmpty)
                 for (final c in _categories)
-                  _CategoryTile(
+                  SettingsCategoryTile(
                     category: c,
                     selected: _twoPane && c.id == _selected,
                     onTap: () => _open(c.id),
@@ -427,52 +427,45 @@ class _SettingsPageState extends State<SettingsPage> {
 
   // ---- detail pane ----
 
-  Widget _pane(_Category c, {required bool header}) {
-    final pad = context.isCompact ? Space.lg : Space.xl;
-    return ListenableBuilder(
+  Widget _pane(SettingsCategory c, {required bool header}) {
+    final column = ListenableBuilder(
       listenable: _settings,
       builder: (context, _) {
         final tt = Theme.of(context).textTheme;
         final cs = Theme.of(context).colorScheme;
-        return ListView(
-          key: PageStorageKey('settings-${c.id}'),
-          padding: EdgeInsets.fromLTRB(
-            header ? Space.lg : pad,
-            header ? Space.xxl : Space.sm,
-            header ? Space.xl : pad,
-            Space.huge + MediaQuery.paddingOf(context).bottom,
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            ContentWidth(
-              max: 760,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (header) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(left: Space.xs),
-                      child: Text(c.title, style: tt.headlineSmall),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        left: Space.xs,
-                        top: Space.xs,
-                      ),
-                      child: Text(
-                        c.summary,
-                        style: tt.bodyMedium?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
-                  ..._sections(context, c.id),
-                ],
+            if (header) ...[
+              Padding(
+                padding: const EdgeInsets.only(left: Space.xs),
+                child: Text(c.title, style: tt.headlineSmall),
               ),
-            ),
+              Padding(
+                padding: const EdgeInsets.only(left: Space.xs, top: Space.xs),
+                child: Text(
+                  c.summary,
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+            ..._sections(context, c.id),
           ],
         );
       },
+    );
+    final key = PageStorageKey('settings-${c.id}');
+    if (header) return SettingsWidePane(storageKey: key, child: column);
+    final pad = context.isCompact ? Space.lg : Space.xl;
+    return ListView(
+      key: key,
+      padding: EdgeInsets.fromLTRB(
+        pad,
+        Space.sm,
+        pad,
+        Space.huge + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [ContentWidth(max: settingsColumnWidth, child: column)],
     );
   }
 
@@ -481,7 +474,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return switch (id) {
       'account' => [
         const SizedBox(height: Space.xl),
-        const _AccountSection(),
+        const SettingsAccountSection(),
         ListTile(
           leading: const Icon(Icons.school_outlined),
           title: Text(l10n.onboardReopen),
@@ -493,24 +486,24 @@ class _SettingsPageState extends State<SettingsPage> {
         SettingsGroup(
           title: l10n.sourcesTitle,
           icon: Icons.extension_outlined,
-          children: const [_SourcesEntry()],
+          children: const [SettingsSourcesEntry()],
         ),
       ],
       'appearance' => [
         SettingsGroup(
           title: l10n.settingsAppearanceGroup,
           icon: Icons.palette_outlined,
-          children: [_Appearance()],
+          children: [SettingsAppearance()],
         ),
         SettingsGroup(
           title: l10n.commonPlay,
           icon: Icons.play_circle_outline_rounded,
-          children: [_PlayerSettings()],
+          children: [SettingsPlayerSettings()],
         ),
         SettingsGroup(
           title: l10n.homeLayoutSettings,
           icon: Icons.dashboard_customize_outlined,
-          children: const [_LayoutSettings()],
+          children: const [SettingsLayoutSettings()],
         ),
       ],
       'assistant' => [
@@ -518,13 +511,16 @@ class _SettingsPageState extends State<SettingsPage> {
           title: l10n.commonAssistant,
           icon: Icons.auto_awesome_outlined,
           children: [
-            _AssistantSettings(),
+            SettingsAssistantSettings(),
             ListTile(
               leading: const Icon(Icons.verified_user_outlined),
               title: Text(l10n.deskTrustTitle),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => DeskTrustPage(api: context.read<AppState>().api),
-              )),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      DeskTrustPage(api: context.read<AppState>().api),
+                ),
+              ),
             ),
           ],
         ),
@@ -591,7 +587,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SliderTile(
+        SettingsSliderTile(
           title: l10n.settingsConnections,
           subtitle: l10n.settingsConnectionsHint,
           value: conns,
@@ -602,7 +598,7 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: (v) => _settings.set('download.max_conns', v.round()),
           onChangeEnd: (v) => _put('download.max_conns', v.round()),
         ),
-        _SliderTile(
+        SettingsSliderTile(
           title: l10n.settingsVideoParallel,
           value: par,
           min: 1,
@@ -664,759 +660,3 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 /// A category row. The account row shows who is signed in.
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({
-    required this.category,
-    required this.selected,
-    required this.onTap,
-  });
-  final _Category category;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final account = category.id == 'account';
-    final leading = account
-        ? const UserAvatar(size: 40)
-        : AnimatedContainer(
-            duration: Motion.durationOf(context, Motion.medium1),
-            curve: Motion.emphasized,
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: selected
-                  ? cs.surface.withValues(alpha: 0.6)
-                  : cs.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(Corners.md),
-            ),
-            child: Icon(
-              category.icon,
-              size: 22,
-              color: selected ? cs.onSecondaryContainer : cs.onSurfaceVariant,
-            ),
-          );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Space.xxs),
-      child: ListTile(
-        shape: const StadiumBorder(),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: Space.md,
-          vertical: Space.xxs,
-        ),
-        selected: selected,
-        selectedTileColor: cs.secondaryContainer,
-        selectedColor: cs.onSecondaryContainer,
-        leading: leading,
-        title: Text(
-          account ? userDisplayName(context) : category.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text(
-          category.summary,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        onTap: onTap,
-      ),
-    );
-  }
-}
-
-class _SliderTile extends StatelessWidget {
-  const _SliderTile({
-    required this.title,
-    this.subtitle,
-    required this.value,
-    required this.min,
-    required this.max,
-    this.divisions,
-    required this.label,
-    required this.onChanged,
-    this.onChangeEnd,
-  });
-  final String title;
-  final String? subtitle;
-  final double value, min, max;
-  final int? divisions;
-  final String label;
-  final ValueChanged<double> onChanged;
-  final ValueChanged<double>? onChangeEnd;
-  @override
-  Widget build(BuildContext context) {
-    final tt = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.sm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text(title, style: tt.bodyLarge)),
-              Text(label, style: tt.labelLarge?.copyWith(color: cs.primary)),
-            ],
-          ),
-          if (subtitle != null)
-            Text(
-              subtitle!,
-              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-            ),
-          Slider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            divisions: divisions,
-            label: label,
-            onChanged: onChanged,
-            onChangeEnd: onChangeEnd,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------- account
-
-/// The local profile, and the sources that bring courses in.
-class _AccountSection extends StatelessWidget {
-  const _AccountSection();
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return Container(
-      padding: const EdgeInsets.all(Space.xl),
-      decoration: BoxDecoration(
-        color: cs.secondaryContainer,
-        borderRadius: BorderRadius.circular(Corners.xlIncreased),
-      ),
-      child: Row(
-        children: [
-          Tooltip(
-            message: l10n.profileEdit,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () => showProfileDialog(context),
-              child: const UserAvatar(size: 56),
-            ),
-          ),
-          const SizedBox(width: Space.lg),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  userDisplayName(context),
-                  style: tt.titleLarge?.copyWith(color: cs.onSecondaryContainer),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  l10n.settingsProfileLocal,
-                  style: tt.bodyMedium?.copyWith(
-                    color: cs.onSecondaryContainer.withValues(alpha: 0.8),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () => showProfileDialog(context),
-            icon: const Icon(Icons.edit_outlined),
-            label: Text(l10n.profileEdit),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The settings rows for sources and their learning platforms.
-/// Entries for the home dashboard, the rail and the dock layouts.
-class _LayoutSettings extends StatelessWidget {
-  const _LayoutSettings();
-
-  @override
-  Widget build(BuildContext context) {
-    Widget tile(IconData icon, String title, String body, VoidCallback onTap, {bool chevron = true}) => ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(icon),
-      title: Text(title),
-      subtitle: Text(body),
-      trailing: chevron ? const Icon(Icons.chevron_right_rounded) : null,
-      onTap: onTap,
-    );
-    return Column(children: [
-      tile(Icons.dashboard_outlined, l10n.homeLayoutEditHome, l10n.homeLayoutEditHomeBody, () {
-        ShellNav.goTo(Tabs.home);
-        HomePage.editing.value = true;
-      }),
-      tile(Icons.view_sidebar_outlined, l10n.navEditRail, l10n.navEditRailBody,
-          () => showNavEditor(context, NavTarget.rail)),
-      tile(Icons.call_to_action_outlined, l10n.navEditDock, l10n.navEditDockBody,
-          () => showNavEditor(context, NavTarget.dock)),
-      tile(Icons.restart_alt_rounded, l10n.homeLayoutResetAll, l10n.homeLayoutResetAllBody, () {
-        final prefs = context.read<UiPrefs>();
-        NavLayout.reset(prefs);
-        prefs.update((p) => p.homeTiles = null);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.homeLayoutReset)));
-      }, chevron: false),
-    ]);
-  }
-}
-
-class _SourcesEntry extends StatelessWidget {
-  const _SourcesEntry();
-  @override
-  Widget build(BuildContext context) {
-    final app = context.watch<AppState>();
-    final ss = app.sources;
-    final signed = ss.where((s) => s.signedIn).length;
-    return Column(
-      children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.extension_outlined),
-          title: Text(l10n.sourcesTitle),
-          subtitle: Text(
-            ss.isEmpty ? l10n.sourcesNone : l10n.sourcesSummary(ss.length, signed),
-          ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const SourcesPage()),
-          ),
-        ),
-        if (ss.any((s) => s.signedIn && s.hasLms))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.assignment_outlined),
-            title: Text(l10n.lmsTitle),
-            subtitle: Text(l10n.lmsEntryHint),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const LmsPage()),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------- appearance
-
-class _Appearance extends StatelessWidget {
-  const _Appearance();
-  @override
-  Widget build(BuildContext context) {
-    final p = context.watch<UiPrefs>();
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    return FutureBuilder(
-      future: DynamicColorPlugin.getAccentColor(),
-      builder: (context, snap) {
-        final hasSystem = snap.data != null;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SizedBox(height: Space.sm),
-            SegmentedButton<ThemeMode>(
-              segments: [
-                ButtonSegment(
-                  value: ThemeMode.system,
-                  icon: Icon(Icons.brightness_auto_outlined),
-                  label: Text(l10n.themeSystem),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.light,
-                  icon: Icon(Icons.light_mode_outlined),
-                  label: Text(l10n.themeLight),
-                ),
-                ButtonSegment(
-                  value: ThemeMode.dark,
-                  icon: Icon(Icons.dark_mode_outlined),
-                  label: Text(l10n.themeDark),
-                ),
-              ],
-              selected: {p.themeMode},
-              onSelectionChanged: (s) => p.update((x) => x.themeMode = s.first),
-            ),
-            const SizedBox(height: Space.md),
-            if (hasSystem)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: p.dynamicColor,
-                onChanged: (v) => p.update((x) => x.dynamicColor = v),
-                title: Text(l10n.settingsUseSystemAccent),
-                subtitle: Text(l10n.settingsUseSystemAccentHint),
-              ),
-            AnimatedOpacity(
-              opacity: hasSystem && p.dynamicColor ? 0.4 : 1,
-              duration: Motion.durationOf(context, Motion.medium1),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l10n.settingsThemeColor, style: tt.titleSmall),
-                  const SizedBox(height: Space.sm),
-                  Wrap(
-                    spacing: Space.md,
-                    runSpacing: Space.md,
-                    children: [
-                      for (final (name, c) in kSeedPalette)
-                        Tooltip(
-                          message: name,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => p.update((x) {
-                              x.seed = c;
-                              x.dynamicColor = false;
-                            }),
-                            child: AnimatedContainer(
-                              duration: Motion.durationOf(context, Motion.medium1),
-                              curve: Motion.emphasized,
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                color: c,
-                                borderRadius: BorderRadius.circular(
-                                  p.seed.toARGB32() == c.toARGB32()
-                                      ? Corners.md
-                                      : 22,
-                                ),
-                                border: Border.all(
-                                  color: p.seed.toARGB32() == c.toARGB32()
-                                      ? cs.onSurface
-                                      : Colors.transparent,
-                                  width: 2,
-                                ),
-                              ),
-                              child: p.seed.toARGB32() == c.toARGB32()
-                                  ? const Icon(
-                                      Icons.check_rounded,
-                                      color: Colors.white,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: Space.lg),
-            Text(l10n.settingsSchemeStyle, style: tt.titleSmall),
-            const SizedBox(height: Space.sm),
-            Wrap(
-              spacing: Space.sm,
-              runSpacing: Space.sm,
-              children: [
-                for (final e in kVariantLabels.entries)
-                  ChoiceChip(
-                    label: Text(e.value),
-                    selected: p.variant == e.key,
-                    onSelected: (_) => p.update((x) => x.variant = e.key),
-                  ),
-              ],
-            ),
-            const SizedBox(height: Space.lg),
-            Text(l10n.settingsContrast, style: tt.titleSmall),
-            const SizedBox(height: Space.sm),
-            SegmentedButton<ContrastLevel>(
-              segments: [
-                for (final c in ContrastLevel.values)
-                  ButtonSegment(value: c, label: Text(c.label)),
-              ],
-              selected: {p.contrast},
-              onSelectionChanged: (s) => p.update((x) => x.contrast = s.first),
-            ),
-            const SizedBox(height: Space.lg),
-            DropdownMenu<String?>(
-              label: Text(l10n.settingsFont),
-              initialSelection: p.fontFamily,
-              expandedInsets: EdgeInsets.zero,
-              dropdownMenuEntries: [
-                for (final (l, f) in kFontChoices)
-                  DropdownMenuEntry(value: f, label: l),
-              ],
-              onSelected: (v) => p.update((x) => x.fontFamily = v),
-            ),
-            _SliderTile(
-              title: l10n.settingsTextSize,
-              value: p.textScale,
-              min: 0.85,
-              max: 1.3,
-              divisions: 9,
-              label: '${(p.textScale * 100).round()}%',
-              onChanged: (v) => p.update((x) => x.textScale = v),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: p.compactDensity,
-              onChanged: (v) => p.update((x) => x.compactDensity = v),
-              title: Text(l10n.settingsCompact),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: p.reduceMotion,
-              onChanged: (v) => p.update((x) => x.reduceMotion = v),
-              title: Text(l10n.settingsReduceMotion),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: p.glass,
-              onChanged: p.contrast == ContrastLevel.high
-                  ? null
-                  : (v) => p.update((x) => x.glass = v),
-              title: Text(l10n.settingsGlass),
-              subtitle: Text(
-                p.contrast == ContrastLevel.high
-                    ? l10n.settingsGlassHighContrast
-                    : l10n.settingsGlassHint,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _PlayerSettings extends StatelessWidget {
-  const _PlayerSettings();
-  @override
-  Widget build(BuildContext context) {
-    final p = context.watch<UiPrefs>();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: Space.sm),
-          child: Row(
-            children: [
-              Expanded(child: Text(l10n.settingsLectureView)),
-              SegmentedButton<bool>(
-                segments: [
-                  ButtonSegment(value: true, label: Text(l10n.settingsLectureViewCanvas)),
-                  ButtonSegment(value: false, label: Text(l10n.settingsLectureViewPlayer)),
-                ],
-                selected: {p.lectureCanvas},
-                onSelectionChanged: (s) => p.update((x) => x.lectureCanvas = s.single),
-              ),
-            ],
-          ),
-        ),
-        _SliderTile(
-          title: l10n.settingsDefaultSpeed,
-          value: p.defaultSpeed,
-          min: 0.5,
-          max: 3,
-          divisions: 10,
-          label: '${p.defaultSpeed}×',
-          onChanged: (v) =>
-              p.update((x) => x.defaultSpeed = (v * 4).round() / 4),
-        ),
-        _SliderTile(
-          title: l10n.settingsBoostSpeed,
-          subtitle: l10n.settingsBoostSpeedHint,
-          value: p.boostSpeed,
-          min: 1.5,
-          max: 4,
-          divisions: 10,
-          label: '${p.boostSpeed}×',
-          onChanged: (v) => p.update((x) => x.boostSpeed = (v * 4).round() / 4),
-        ),
-        _SliderTile(
-          title: l10n.settingsSeekStep,
-          value: p.seekStepSec.toDouble(),
-          min: 5,
-          max: 30,
-          divisions: 5,
-          label: l10n.commonSecondsValue(p.seekStepSec),
-          onChanged: (v) => p.update((x) => x.seekStepSec = v.round()),
-        ),
-        _SliderTile(
-          title: l10n.settingsSubtitleSize,
-          value: p.subtitleScale,
-          min: 0.8,
-          max: 1.6,
-          divisions: 8,
-          label: '${(p.subtitleScale * 100).round()}%',
-          onChanged: (v) => p.update((x) => x.subtitleScale = v),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.autoResume,
-          onChanged: (v) => p.update((x) => x.autoResume = v),
-          title: Text(l10n.settingsResume),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.showSubtitles,
-          onChanged: (v) => p.update((x) => x.showSubtitles = v),
-          title: Text(l10n.settingsShowSubtitlesHint),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.slideFollow,
-          onChanged: (v) => p.update((x) => x.slideFollow = v),
-          title: Text(l10n.settingsSlidesFollowHint),
-        ),
-        const SizedBox(height: Space.sm),
-        Text(
-          l10n.settingsShortcutsBody,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            height: 1.6,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AssistantSettings extends StatelessWidget {
-  const _AssistantSettings();
-  @override
-  Widget build(BuildContext context) {
-    final p = context.watch<UiPrefs>();
-    final a = context.watch<AssistantController>();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.memory_rounded),
-          title: Text(l10n.settingsModels),
-          subtitle: Text(
-            a.selected == null
-                ? l10n.commonNotConfigured
-                : '${a.selected!['provider']} / ${a.selected!['model']}',
-          ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(
-            context,
-            rootNavigator: true,
-          ).push(MaterialPageRoute(builder: (_) => const ModelsPage())),
-        ),
-        _VisionModelTile(a: a),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: BotAvatar(
-            size: 28,
-            shape: a.botShape,
-            color: a.botColor,
-            animate: false,
-          ),
-          title: Text(a.botName),
-          subtitle: Text(l10n.settingsBotHint),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(
-            context,
-            rootNavigator: true,
-          ).push(MaterialPageRoute(builder: (_) => const BotPage())),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.terminal_rounded),
-          title: Text(l10n.settingsRuntime),
-          subtitle: Text(
-            a.ready ? l10n.settingsRuntimeReady : l10n.settingsRuntimeMissing,
-          ),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => showRuntimeSetup(context),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.insights_outlined),
-          title: Text(l10n.settingsUsage),
-          subtitle: Text(l10n.settingsUsageHint),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => Navigator.of(
-            context,
-            rootNavigator: true,
-          ).push(MaterialPageRoute(builder: (_) => const UsagePage())),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.schedule_rounded),
-          title: Text(l10n.commonScheduledTasks),
-          subtitle: Text(l10n.settingsTasksHint),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: () => ShellScope.of(context).goTo(Tabs.tasks),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.assistantDocked,
-          onChanged: (v) => p.update((x) => x.assistantDocked = v),
-          title: Text(l10n.settingsDock),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.chatBubbles,
-          onChanged: (v) => p.update((x) => x.chatBubbles = v),
-          title: Text(l10n.settingsBubbles),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: p.showThinking,
-          onChanged: (v) => p.update((x) => x.showThinking = v),
-          title: Text(l10n.settingsShowThinking),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(l10n.settingsStreamAnimation),
-          subtitle: Padding(
-            padding: const EdgeInsets.only(top: Space.sm),
-            child: Wrap(
-              spacing: Space.sm,
-              runSpacing: Space.sm,
-              children: [
-                for (final (v, l) in [
-                  (GptMarkdownAnimation.none, l10n.commonNone),
-                  (GptMarkdownAnimation.fade, l10n.streamFade),
-                  (GptMarkdownAnimation.blurIn, l10n.streamBlur),
-                  (GptMarkdownAnimation.typewriter, l10n.streamTypewriter),
-                  (GptMarkdownAnimation.wave, l10n.streamWave),
-                ])
-                  ChoiceChip(
-                    label: Text(l),
-                    selected: p.streamAnimation == v,
-                    onSelected: (_) => p.update((x) => x.streamAnimation = v),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        _SliderTile(
-          title: l10n.settingsChatTextSize,
-          value: p.chatTextScale,
-          min: 0.85,
-          max: 1.3,
-          divisions: 9,
-          label: '${(p.chatTextScale * 100).round()}%',
-          onChanged: (v) => p.update((x) => x.chatTextScale = v),
-        ),
-      ],
-    );
-  }
-}
-
-/// Picks the model that transcribes slides and figures for text-only chat
-/// models (the assistant's "eyes"; it never takes part in the reasoning).
-class _VisionModelTile extends StatelessWidget {
-  const _VisionModelTile({required this.a});
-  final AssistantController a;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final vision = '${(a.models?['prefs'] as Map?)?['vision'] ?? ''}';
-    final direct = a.selected?['vision'] == true;
-    final ready = a.models?['vision_ready'] == true;
-    final subtitle = direct
-        ? l10n.visionNative(
-            vision.isEmpty ? '' : l10n.visionNativeFallback(vision),
-          )
-        : vision.isEmpty
-        ? l10n.visionNeeded
-        : ready
-        ? l10n.visionUsing(vision)
-        : l10n.visionUnavailable(vision);
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.image_search_rounded),
-      title: Text(l10n.settingsVisionModel),
-      subtitle: Text(
-        subtitle,
-        style: TextStyle(
-          color: !direct && (vision.isEmpty || !ready) ? cs.error : null,
-        ),
-      ),
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => _pick(context, vision),
-    );
-  }
-
-  Future<void> _pick(BuildContext context, String current) async {
-    final options = <(String, String, String)>[];
-    for (final p in a.providers) {
-      for (final m in jsonList(p['models']).whereType<Map>()) {
-        if (m['available'] == true && m['vision'] == true)
-          options.add((
-            '${p['id']}/${m['id']}',
-            '${m['name'] ?? m['id']}',
-            '${p['name'] ?? p['id']}',
-          ));
-      }
-    }
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (c) => SizedBox(
-        height: MediaQuery.sizeOf(c).height * 0.7,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.xl,
-                0,
-                Space.xl,
-                Space.sm,
-              ),
-              child: Text(
-                l10n.settingsVisionModel,
-                style: Theme.of(c).textTheme.titleLarge,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Space.xl,
-                0,
-                Space.xl,
-                Space.md,
-              ),
-              child: Text(
-                l10n.visionBody,
-                style: Theme.of(c).textTheme.bodySmall
-                    ?.copyWith(color: Theme.of(c).colorScheme.onSurfaceVariant),
-              ),
-            ),
-            Expanded(
-              child: RadioGroup<String>(
-                groupValue: current,
-                onChanged: (v) => Navigator.pop(c, v),
-                child: ListView(
-                  children: [
-                    RadioListTile(value: '', title: Text(l10n.visionNone)),
-                    for (final (id, name, provider) in options)
-                      RadioListTile(
-                        value: id,
-                        title: Text(name),
-                        subtitle: Text(provider),
-                      ),
-                    if (options.isEmpty)
-                      Padding(
-                        padding: EdgeInsets.all(Space.xl),
-                        child: Text(l10n.visionNoModels),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (picked == null || picked == current) return;
-    try {
-      await a.setPrefs({'vision': picked});
-    } catch (e) {
-      if (context.mounted) showSnack(context, l10n.commonSaveFailed(e));
-    }
-  }
-}

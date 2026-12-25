@@ -162,14 +162,6 @@ ThemeData buildTheme(ColorScheme cs, UiPrefs p) {
       showDragHandle: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Corners.xl))),
     ),
-    snackBarTheme: SnackBarThemeData(
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: cs.inverseSurface,
-      contentTextStyle: text.bodyMedium?.copyWith(color: cs.onInverseSurface),
-      actionTextColor: cs.inversePrimary,
-      shape: RoundedRectangleBorder(borderRadius: Corners.all(Corners.xs)),
-      width: 480,
-    ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(color: cs.inverseSurface, borderRadius: Corners.all(Corners.xs)),
       textStyle: text.bodySmall?.copyWith(color: cs.onInverseSurface),
@@ -190,11 +182,15 @@ ThemeData buildTheme(ColorScheme cs, UiPrefs p) {
       style: SegmentedButton.styleFrom(visualDensity: VisualDensity.standard),
     ),
     sliderTheme: SliderThemeData(
+      // This SDK still defaults to the 2023 design without the explicit opt-in.
+      // ignore: deprecated_member_use
       year2023: false,
       trackHeight: 12,
       inactiveTrackColor: cs.secondaryContainer,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
+      // This SDK still defaults to the 2023 design without the explicit opt-in.
+      // ignore: deprecated_member_use
       year2023: false,
       linearTrackColor: cs.secondaryContainer,
       circularTrackColor: cs.secondaryContainer,

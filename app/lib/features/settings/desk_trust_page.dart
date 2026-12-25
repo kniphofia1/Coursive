@@ -5,6 +5,7 @@ import '../../core/api.dart';
 import '../../core/app_state.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
+import '../../widgets/states.dart';
 
 class DeskTrustPage extends StatefulWidget {
   const DeskTrustPage({super.key, required this.api});
@@ -148,9 +149,9 @@ class _DeskTrustPageState extends State<DeskTrustPage> {
                   onPressed: busy ? null : () async {
                     try {
                       final out = await widget.api.post('/api/desk-actions/${receipt['receipt_id']}/undo');
-                      if (!mounted) return;
+                      if (!mounted||!context.mounted) return;
                       if (out is Map && out['retained'] is List && (out['retained'] as List).isNotEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${l10n.deskRetained} · ${(out['retained'] as List).join(', ')}')));
+                        showToast(context, '${l10n.deskRetained} · ${(out['retained'] as List).join(', ')}', kind: ToastKind.warning);
                       }
                       await _load();
                     } catch (e) { if (mounted) setState(() => error = '$e'); }

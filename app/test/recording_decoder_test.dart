@@ -82,11 +82,60 @@ class _LectureApi extends Api {
   }
 
   @override
-  Future<dynamic> put(String path, Object body) async => {};
+  Future<dynamic> put(String path, Object body) async {
+    positions.add((body as Map)['position_ms'] as int);
+    await pending?.future;
+    return {};
+  }
+  final positions = <int>[];
+  Completer<void>? pending;
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a switch waits for the last native decoder before ACK',() async {
+    SharedPreferences.setMockInitialValues({});
+    final api=_LectureApi();
+    var disposed=0;
+    final decoder=_Decoder((){disposed++;})..closing=Completer<void>();
+    final player=LecturePlayer(api:api,lectureId:'course',prefs:await UiPrefs.load(),
+      attachVideo:(_)=>null,createDecoder:()=>decoder);
+    await player.load();
+    var ack=false;
+    final switching=api.quiesce().then((_){ack=true;});
+    await Future<void>.delayed(Duration.zero);
+    expect(ack,isFalse);
+    expect(decoder.pauses.last,isTrue);
+    decoder.closing!.complete();
+    await switching;
+    expect(disposed,1);
+    await player.close();
+    expect(disposed,1);
+  });
+  test('a delayed position write cannot keep playing after close', () async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _LectureApi()..pending = Completer<void>();
+    final decoder = _Decoder(() {});
+    final player = LecturePlayer(
+      api: api, lectureId: 'course', prefs: await UiPrefs.load(),
+      initialPositionMs: 8317, attachVideo: (_) => null, createDecoder: () => decoder,
+    );
+    await player.load();
+    var closed = false;
+    final exit = player.close().then((_) => closed = true);
+    try {
+      await Future<void>.delayed(Duration.zero);
+      expect(api.positions, [8317]);
+      expect(closed, isFalse);
+      expect(decoder.pauses.lastOrNull, isTrue);
+    } finally {
+      api.pending!.complete();
+      await exit;
+    }
+    expect(closed, isTrue);
+    expect(api.positions, [8317]);
+  });
+
   test('a playable stream starts at the cited millisecond',() async {
     SharedPreferences.setMockInitialValues({});
     final decoder=_Decoder((){});

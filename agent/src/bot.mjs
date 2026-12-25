@@ -109,7 +109,7 @@ export class Bot {
 
 	async load() {
 		await mkdir(this.dir, { recursive: true, mode: 0o700 });
-		await chmod(this.dir, 0o700).catch(() => {});
+		await chmod(this.dir, 0o700);
 		await this.read();
 	}
 
@@ -212,9 +212,9 @@ export class Bot {
 		});
 	}
 
-	forget(id, logName) {
+	forget(id) {
 		return this.serial(async () => {
-			await this.commitKind(id, null, logName);
+			await this.commitKind(id, null);
 			await this.refresh();
 			if (Object.hasOwn(this.state.marks, id) || this.state.session_id === id) {
 				const marks = { ...this.state.marks };
@@ -355,37 +355,46 @@ export class Consolidator {
 		this.timer = null;
 		this.running = null;
 		this.queuedTrigger = null;
+		this.stopped = false;
+	}
+
+	#background(trigger) {
+		// now() publishes failures. Detached triggers have no caller to await them.
+		this.now(trigger).catch(() => {});
 	}
 
 	/** Called after each finished turn of a conversation that may be learned from. */
 	async touch() {
-		if (!this.bot.state.memory.auto) return;
+		if (this.stopped || !this.bot.state.memory.auto) return;
 		clearTimeout(this.timer);
 		const waiting = (await this.deps.candidates()).reduce((n, c) => n + c.turns.length, 0);
-		if (!this.bot.state.memory.auto) return;
+		if (this.stopped || !this.bot.state.memory.auto) return;
 		if (waiting >= this.turns) {
-			this.now("auto").catch(() => {});
+			this.#background("auto");
 			return;
 		}
 		clearTimeout(this.timer);
-		this.timer = setTimeout(() => this.now("auto").catch(() => {}), this.idleMs);
+		this.timer = setTimeout(() => this.#background("auto"), this.idleMs);
 		this.timer.unref?.();
 	}
 
 	/** Runs now, or once more after the current run. */
 	now(trigger = "manual") {
 		clearTimeout(this.timer);
-		if (trigger === "auto" && !this.bot.state.memory.auto) return Promise.resolve();
+		if (this.stopped || (trigger === "auto" && !this.bot.state.memory.auto)) return Promise.resolve();
 		if (this.running) {
 			if (this.queuedTrigger !== "manual") this.queuedTrigger = trigger;
 			return this.running;
 		}
-		this.running = this.once(trigger).finally(() => {
+		this.running = this.once(trigger).catch(error => {
+			this.deps.notify({ kind: "failed" });
+			throw error;
+		}).finally(() => {
 			this.running = null;
 			if (this.queuedTrigger) {
 				const next = this.queuedTrigger;
 				this.queuedTrigger = null;
-				this.now(next).catch(() => {});
+				this.#background(next);
 			}
 		});
 		return this.running;
@@ -396,9 +405,11 @@ export class Consolidator {
 		if (trigger === "auto" && !await this.bot.serial(() => this.bot.state.memory.auto)) return;
 		const run = { id: newId(), at: Date.now(), sessions: 0, turns: 0, changes: [], cost: 0, status: "empty", summary: "没有新的对话" };
 		const summaries = [];
+		let hasBatches = false;
 		try {
 			const batches = consolidationBatches(convs);
-			if (batches.length) this.deps.notify({ kind: "consolidating" });
+			hasBatches = batches.length > 0;
+			if (hasBatches) this.deps.notify({ kind: "consolidating" });
 			for (const batch of batches) {
 				const allowed = await this.bot.serial(() => (
 					(trigger !== "auto" || this.bot.state.memory.auto) &&
@@ -417,17 +428,19 @@ export class Consolidator {
 				run.status = run.changes.length ? "ok" : "empty";
 				run.summary = summaries.join(" ").slice(0, 300);
 			}
-			if (batches.length) this.deps.notify({ kind: "consolidated", changes: run.changes });
 		} catch (e) {
 			run.status = "error";
 			run.summary = String(e?.message ?? e).slice(0, 300);
-			this.deps.notify({ kind: "failed" });
 		}
 		await this.bot.addRun(run);
+		if (run.status === "error") this.deps.notify({ kind: "failed" });
+		else if (hasBatches) this.deps.notify({ kind: "consolidated", changes: run.changes });
 		return run;
 	}
 
 	stop() {
+		this.stopped = true;
+		this.queuedTrigger = null;
 		clearTimeout(this.timer);
 	}
 }

@@ -7,6 +7,7 @@ import '../../core/app_state.dart';
 import '../../l10n/app_localizations.dart';
 import '../library/canvas_navigation.dart';
 import '../study_canvas/canvas_toolbar_layout.dart';
+import '../../widgets/states.dart';
 
 /// Surfaces pending requests even when the app started without a canvas.
 class ExternalActionInbox with WidgetsBindingObserver {
@@ -100,9 +101,14 @@ class ExternalActionInbox with WidgetsBindingObserver {
     });
   }
 
-  void _insertEntry(OverlayEntry entry) {
+  // Track only inserted entries. A receipt can replace one before the first
+  // frame, when it already belongs to the overlay but is still unmounted.
+  bool _insertEntry(OverlayEntry entry) {
     final overlay = _overlay();
-    if (overlay == null) return;
+    if (overlay == null) {
+      entry.dispose();
+      return false;
+    }
     final top = _topRoute();
     _lastTopRoute = top;
     final popupBarrier =
@@ -110,11 +116,8 @@ class ExternalActionInbox with WidgetsBindingObserver {
             ? top.overlayEntries.first
             : null;
     _hiddenByPopup = top is PopupRoute;
-    if (popupBarrier != null) {
-      overlay.insert(entry, below: popupBarrier);
-    } else {
-      overlay.insert(entry);
-    }
+    overlay.insert(entry, below: popupBarrier);
+    return true;
   }
 
   void _syncOverlayOrder() {
@@ -132,17 +135,15 @@ class ExternalActionInbox with WidgetsBindingObserver {
             : null;
     for (final entry in [_bannerEntry, _scheduleEntry]) {
       if (entry == null) continue;
-      if (entry.mounted) entry.remove();
-      if (popupBarrier != null) {
-        overlay.insert(entry, below: popupBarrier);
-      } else {
-        overlay.insert(entry);
-      }
+      entry.remove();
+      overlay.insert(entry, below: popupBarrier);
     }
   }
 
   void _clearBanner() {
-    if (_bannerEntry?.mounted == true) _bannerEntry!.remove();
+    _bannerEntry
+      ?..remove()
+      ..dispose();
     _bannerEntry = null;
     _activeRequest = null;
     _shown = null;
@@ -153,7 +154,9 @@ class ExternalActionInbox with WidgetsBindingObserver {
   void _clearScheduleBanner() {
     _undoExpiry?.cancel();
     _undoExpiry = null;
-    if (_scheduleEntry?.mounted == true) _scheduleEntry!.remove();
+    _scheduleEntry
+      ?..remove()
+      ..dispose();
     _scheduleEntry = null;
   }
 
@@ -230,13 +233,13 @@ class ExternalActionInbox with WidgetsBindingObserver {
   void _show(Map request, {bool collapsed = false, bool trusted = false}) {
     _clearBanner();
     _attachSecondaryAnimation();
+    final entry = OverlayEntry(builder: _buildActionOverlay);
+    if (!_insertEntry(entry)) return;
+    _bannerEntry = entry;
     _activeRequest = request;
     _shown = _requestKey(request);
     _collapsed = collapsed;
     _trusted = trusted;
-    final entry = OverlayEntry(builder: _buildActionOverlay);
-    _bannerEntry = entry;
-    _insertEntry(entry);
   }
 
   Widget _buildActionOverlay(BuildContext overlayContext) {
@@ -585,6 +588,14 @@ class ExternalActionInbox with WidgetsBindingObserver {
   void _offerScheduleUndo(String id, {bool task = false}) {
     _clearScheduleBanner();
     late final OverlayEntry entry;
+
+    // A tap can finish on the previous card before its replacement is drawn.
+    bool dismissIfCurrent() {
+      if (!identical(entry, _scheduleEntry)) return false;
+      _clearScheduleBanner();
+      return true;
+    }
+
     entry = OverlayEntry(
       builder: (overlayContext) {
         if (_closed || _hiddenByPopup || !context.mounted) {
@@ -637,7 +648,7 @@ class ExternalActionInbox with WidgetsBindingObserver {
                             ),
                           ),
                           TextButton(
-                            onPressed: _clearScheduleBanner,
+                            onPressed: dismissIfCurrent,
                             style: TextButton.styleFrom(
                               visualDensity: VisualDensity.compact,
                             ),
@@ -645,7 +656,7 @@ class ExternalActionInbox with WidgetsBindingObserver {
                           ),
                           FilledButton.tonal(
                             onPressed: () async {
-                              _clearScheduleBanner();
+                              if (!dismissIfCurrent()) return;
                               try {
                                 final result = await app.api.post('/api/desk-actions/$id/undo');
                                 if (context.mounted && result is Map) {
@@ -656,7 +667,7 @@ class ExternalActionInbox with WidgetsBindingObserver {
                                     if (skipped is int && skipped > 0) l.deskUnreadableReceipts(skipped),
                                   ];
                                   if (details.isNotEmpty) {
-                                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(details.join('\n'))));
+                                    showToast(context, details.join('\n'), kind: ToastKind.warning);
                                   }
                                 }
                               } catch (error) {
@@ -683,22 +694,14 @@ class ExternalActionInbox with WidgetsBindingObserver {
         );
       },
     );
+    if (!_insertEntry(entry)) return;
     _scheduleEntry = entry;
-    _insertEntry(entry);
-    _undoExpiry = Timer(const Duration(seconds: 6), () {
-      if (!_closed && context.mounted && identical(entry, _scheduleEntry)) {
-        _clearScheduleBanner();
-      }
-    });
+    _undoExpiry = Timer(const Duration(seconds: 6), dismissIfCurrent);
   }
 
   void _error(Object error) {
     if (_closed || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(content: Text('$error'), duration: const Duration(seconds: 2)),
-    );
+    showToast(context, '$error', kind: ToastKind.error);
   }
 
   void dispose() {
@@ -732,6 +735,8 @@ class ExternalActionDetails extends StatelessWidget {
       'create_canvas' => l.bridgeCreate,
       'open_canvas' => l.bridgeOpen,
       'request_lecture_download' => l.bridgeDownload,
+      'request_lecture_transcribe' => l.bridgeTranscriptOnly,
+      'bind_canvas_course' => l.bridgeBindCourse,
       'propose_schedule' => l.bridgeSchedule,
       'request_material_prepare' => switch (input['action']) {
         'asr_full' => l.bridgeLocalFull,

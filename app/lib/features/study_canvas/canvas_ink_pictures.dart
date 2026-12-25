@@ -1,5 +1,8 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+
 import 'study_document.dart';
 
 typedef _Key = (Object, bool);
@@ -10,12 +13,44 @@ typedef _Batch = ({List<_Key> keys, Picture picture, int samples});
 /// before playback, including after edits, cropping the view, undo and redo.
 class CanvasInkPictures {
   CanvasInkPictures({this.maxPictures = 4096, this.maxPoints = 262144});
+
+  /// Active only in debug builds and never retains the owning document.
+  static void Function(int pictures, int points)? debugOnRecord;
   static const batchSize = 64;
   final int maxPictures, maxPoints;
   // A prefix may be a short view of a much larger in-flight list. A weak
   // identity token lets the sample buffer die independently of its picture.
   final _identity = Expando<Object>();
   final _entries = <_Key, _Batch>{};
+  // Each reverse reference belongs to a bounded batch. Index tokens, never
+  // sample lists, so even a removal of the *first* mark frees its old picture.
+  final _owners = <Object, Set<_Key>>{};
+  final eraseRevision = ValueNotifier(0);
+  int? _frame;
+
+  void scheduleErase() {
+    _frame ??= SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _frame = null;
+      eraseRevision.value++;
+    });
+  }
+
+  void endErase() {
+    if (_frame case final frame?) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(frame);
+      _frame = null;
+    }
+  }
+
+  void retire(StudyStroke? stroke) {
+    if (stroke == null) return clear();
+    final owners = _owners.remove(_identity[stroke]);
+    if (owners == null) return;
+    for (final key in owners) {
+      _release(_entries.remove(key)!);
+    }
+  }
+
   int _points = 0;
   int get length => _entries.length;
   int get points => _points;
@@ -73,16 +108,34 @@ class CanvasInkPictures {
     while (_entries.length >= maxPictures || _points + samples > maxPoints) {
       _release(_entries.remove(_entries.keys.first)!);
     }
+    for (final key in keys) {
+      (_owners[key.$1] ??= {}).add(keys.first);
+    }
     _points += samples;
+    assert(() {
+      debugOnRecord?.call(length + 1, _points);
+      return true;
+    }());
     return (keys: keys, picture: recorder.endRecording(), samples: samples);
   }
 
   void _release(_Batch batch) {
+    for (final key in batch.keys) {
+      final owners = _owners[key.$1];
+      owners?.remove(batch.keys.first);
+      if (owners != null && owners.isEmpty) _owners.remove(key.$1);
+    }
     _points -= batch.samples;
     batch.picture.dispose();
   }
 
+  void dispose() {
+    clear();
+    eraseRevision.dispose();
+  }
+
   void clear() {
+    endErase();
     for (final batch in _entries.values) {
       _release(batch);
     }

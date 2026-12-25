@@ -78,6 +78,15 @@ class StudyCanvasPapers {
     return results.every((ok) => ok);
   }
 
+  Future<void> releaseForLibrarySwitch() async {
+    _closed = true;
+    for (final entry in _files.entries.toList()) {
+      entry.value.readers = 0;
+      if (!await _retire(entry.key, entry.value)) throw StateError(l10n.pdfDockChanged);
+    }
+    await Future.wait(_closing.values.toList());
+  }
+
   Future<void> close() async {
     _closed = true;
     await flushIdle();

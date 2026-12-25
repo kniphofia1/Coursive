@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 type change struct {
+	Origin        string            `json:"origin,omitempty"`
 	UpdatedAt     int64             `json:"updated_at,omitempty"`
 	SchemaVersion int               `json:"schemaVersion,omitempty"`
 	Version       int               `json:"version,omitempty"`
@@ -33,6 +38,7 @@ type View struct {
 	Token      string
 	Incomplete bool
 	parts      map[string]string
+	projected  map[string][]byte
 }
 
 func validKey(key string) bool {
@@ -89,7 +95,7 @@ func readVerifiedPart(root *os.Root, key, hash string) ([]byte, error) {
 // change record before a blob; readers continue at the last complete revision.
 func publish(root *os.Root, name string, data []byte) error {
 	dir := path.Dir(name)
-	if err := root.MkdirAll(dir, 0700); err != nil {
+	if err := vault.At(root).MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	if prior, err := readFile(root, name, DocumentLimit*2); err == nil {
@@ -108,6 +114,23 @@ func publish(root *os.Root, name string, data []byte) error {
 		}
 	}
 	return err
+}
+
+// Immutable blobs can flush together. Limit open files even on a large import,
+// and wait for every write in the batch before returning an error or committing.
+func publishBlobs(root *os.Root, blobs map[string][]byte) error {
+	for batch := range slices.Chunk(slices.Collect(maps.Keys(blobs)), 4) {
+		var writes sync.WaitGroup
+		errs := make([]error, len(batch))
+		for i, name := range batch {
+			writes.Go(func() { errs[i] = publish(root, name, blobs[name]) })
+		}
+		writes.Wait()
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func history(root *os.Root) ([]revision, bool, error) {
@@ -142,7 +165,7 @@ func history(root *os.Root) ([]revision, bool, error) {
 			return nil, false, e
 		}
 		var c change
-		if digest(b) != id || json.Unmarshal(b, &c) != nil || (c.SchemaVersion < 1 && c.Version != 1) || len(c.Parts) > 50000 || len(c.Parents) > 4096 {
+		if digest(b) != id || json.Unmarshal(b, &c) != nil || (c.Origin != "" && !validHash(c.Origin)) || (c.SchemaVersion < 1 && c.Version != 1) || len(c.Parts) > 50000 || len(c.Parents) > 4096 {
 			delayed = true
 			continue
 		}
@@ -280,7 +303,7 @@ func ReadAt(root *os.Root, target string) (View, error) {
 			winner := index[ids[0]]
 			for _, id := range ids[1:] {
 				other := index[id]
-				if other.UpdatedAt > winner.UpdatedAt || other.UpdatedAt == winner.UpdatedAt && other.id > winner.id {
+				if other.winsOver(winner) {
 					winner = other
 				}
 			}
@@ -296,8 +319,20 @@ func ReadAt(root *os.Root, target string) (View, error) {
 			return View{}, nil
 		}
 		var failed string
+		projected := map[string][]byte{}
 		doc, e := decode(parts, func(key, h string) ([]byte, error) {
 			b, e := readVerifiedPart(root, key, h)
+			if e == nil && strings.HasPrefix(key, "cards/") && len(frontier[key]) > 1 {
+				merged, err := projectResponses(root, key, b, frontier[key], index, nodes)
+				if errors.Is(err, ErrIncomplete) {
+					delayed = true
+				} else if err != nil {
+					return nil, err
+				} else if !bytes.Equal(merged, b) {
+					projected[key] = merged
+					b = merged
+				}
+			}
 			if !errors.Is(e, ErrIncomplete) {
 				return b, e
 			}
@@ -307,7 +342,7 @@ func ReadAt(root *os.Root, target string) (View, error) {
 			}
 			failed = owners[ownerKey]
 			return nil, ErrIncomplete
-		})
+		}, concurrentExtensions(root, frontier, index, owners))
 		if errors.Is(e, ErrIncomplete) && target == "" && failed != "" && !excluded[failed] {
 			excluded[failed] = true
 			delayed = true
@@ -321,7 +356,7 @@ func ReadAt(root *os.Root, target string) (View, error) {
 			heads = append(heads, h)
 		}
 		sort.Strings(heads)
-		return View{Document: doc, Heads: heads, Token: digest([]byte(strings.Join(heads, "\n"))), Incomplete: delayed, parts: parts}, nil
+		return View{Document: doc, Heads: heads, Token: digest([]byte(strings.Join(heads, "\n"))), Incomplete: delayed, parts: parts, projected: projected}, nil
 	}
 }
 
@@ -330,6 +365,15 @@ func Save(root *os.Root, base View, raw []byte) (View, error) {
 }
 
 func save(root *os.Root, base View, raw []byte, decisionID string, patches ...DeskPatch) (View, error) {
+	return saveAt(root, base, raw, time.Now().UnixMilli(), decisionID, patches...)
+}
+
+// SaveRevision preserves the origin timestamp when replaying a linear revision.
+func SaveRevision(root *os.Root, base View, raw []byte, updatedAt int64) (View, error) {
+	return saveAt(root, base, raw, updatedAt, "")
+}
+
+func saveAt(root *os.Root, base View, raw []byte, updatedAt int64, decisionID string, patches ...DeskPatch) (View, error) {
 	current, err := ReadAt(root, "")
 	if err != nil {
 		return View{}, err
@@ -346,6 +390,9 @@ func save(root *os.Root, base View, raw []byte, decisionID string, patches ...De
 	}
 	if decisionID != "" {
 		if err = preserveDeskParts(s, current, raw, decisionID, func(key, hash string) ([]byte, error) {
+			if data := current.projected[key]; data != nil && current.parts[key] == hash {
+				return data, nil
+			}
 			return readVerifiedPart(root, key, hash)
 		}, patches...); err != nil {
 			return View{}, err
@@ -353,7 +400,13 @@ func save(root *os.Root, base View, raw []byte, decisionID string, patches ...De
 	}
 	delta := map[string]string{}
 	for k, v := range s.parts {
-		if current.parts[k] != v {
+		prior := current.parts[k]
+		// A normal save compares against the displayed answers, including
+		// explicit deletions that happen to recreate the old winning blob.
+		if data := current.projected[k]; data != nil && decisionID == "" {
+			prior = digest(data)
+		}
+		if prior != v {
 			delta[k] = v
 		}
 	}
@@ -365,17 +418,14 @@ func save(root *os.Root, base View, raw []byte, decisionID string, patches ...De
 	if len(delta) == 0 {
 		return current, nil
 	}
-	written := map[string]bool{}
+	blobs := make(map[string][]byte, len(delta))
 	for key, hash := range delta {
 		if hash == "" {
 			continue
 		}
 		name := blobPath(key, hash)
-		if written[name] {
-			continue
-		}
-		written[name] = true
 		data := s.files[name]
+		blobs[name] = data
 		if strings.HasPrefix(key, "cards/") {
 			var r record
 			if err := json.Unmarshal(data, &r); err != nil {
@@ -383,21 +433,19 @@ func save(root *os.Root, base View, raw []byte, decisionID string, patches ...De
 			}
 			if r.Body != "" {
 				bodyKey := "bodies/" + strings.TrimPrefix(key, "cards/")
-				name := blobPath(bodyKey, r.Body)
-				if body, staged := s.files[name]; staged {
-					if err := publish(root, name, body); err != nil {
-						return View{}, err
-					}
+				bodyName := blobPath(bodyKey, r.Body)
+				if body, staged := s.files[bodyName]; staged {
+					blobs[bodyName] = body
 				} else if _, err := readVerifiedPart(root, bodyKey, r.Body); err != nil {
 					return View{}, err
 				}
 			}
 		}
-		if err := publish(root, name, data); err != nil {
-			return View{}, err
-		}
 	}
-	manifest, err := json.Marshal(change{UpdatedAt: time.Now().UnixMilli(), SchemaVersion: SchemaVersion, Parents: current.Heads, Parts: delta})
+	if err := publishBlobs(root, blobs); err != nil {
+		return View{}, err
+	}
+	manifest, err := json.Marshal(change{UpdatedAt: updatedAt, SchemaVersion: SchemaVersion, Parents: current.Heads, Parts: delta})
 	if err != nil {
 		return View{}, err
 	}

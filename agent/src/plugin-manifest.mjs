@@ -96,9 +96,9 @@ export function entryPaths(entry) {
 	return null;
 }
 
-/** A 3.1 host also ships the 3.0 reader for packages pinned to that exact API. */
+/** The original 3.0.0 reader remains available throughout major version 3. */
 export function hostSupportsApi(range, host) {
-	return satisfiesApi(range, host) || (host === "3.1.0" && range === "3.0.0");
+	return satisfiesApi(text(range).trim() === "3.0.0" ? "^3.0.0" : range, host);
 }
 
 /**
@@ -111,6 +111,7 @@ export function satisfiesApi(range, host) {
 	const want = /^(?:\^|>=)?(\d+)\.(\d+)\.(\d+)$/.exec(r);
 	const have = /^(\d+)\.(\d+)\.(\d+)$/.exec(text(host).trim());
 	if (!want || !have) return false;
+	if ([...want.slice(1), ...have.slice(1)].some(v => /^0\d/.test(v) || !Number.isSafeInteger(+v))) return false;
 	const w = [+want[1], +want[2], +want[3]];
 	const h = [+have[1], +have[2], +have[3]];
 	const cmp = h[0] - w[0] || h[1] - w[1] || h[2] - w[2];
@@ -248,6 +249,8 @@ export function problems(pkg) {
 			add("slot-invalid", at + ".target", `unsupported slot target ${json(target)}`);
 		} else if (slot.mode !== undefined && slot.mode !== SLOT_TARGETS[target]) {
 			add("slot-invalid", at + ".mode", `插槽 ${target} 的模式是 ${SLOT_TARGETS[target]}`);
+		} else if (["selection.actions", "canvas.card.actions", "canvas.card.renderer"].includes(target) && !declared.has("library.read")) {
+			add("slot-permission", at + ".target", `插槽 ${target} 需要 library.read 权限`);
 		}
 	});
 	const seenSources = new Set();

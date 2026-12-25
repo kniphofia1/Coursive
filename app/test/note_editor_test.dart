@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:coursive/widgets/toast.dart';
 import 'package:coursive/core/api.dart';
 import 'package:coursive/core/app_state.dart';
 import 'package:coursive/core/daemon_service.dart';
@@ -24,7 +25,7 @@ class _Api extends Api {
 
   @override
   Future<dynamic> put(String path, Object body) {
-    expect(path, '/api/notes');
+    expectSync(path, '/api/notes');
     writes.add(body as Map);
     final reply = Completer<Map>();
     replies.add(reply);
@@ -105,7 +106,7 @@ void main() {
       api.responses['/api/library'] = {
         'stats': {'local_lectures': 3, 'bytes': 1024},
       };
-      await t.tap(find.byTooltip(l10n.screenLibrary));
+      await t.tap(find.byKey(const ValueKey('materials-index')));
       await t.pumpAndSettle();
       expect(find.textContaining('3 ${l10n.libraryStatLocal}'), findsOneWidget);
       await t.tap(find.text(l10n.libraryReindex));
@@ -127,7 +128,7 @@ void main() {
         ],
       };
       api.responses['/api/courses/new/lectures'] = {
-        'course': {'id': 'new', 'title': 'Current Pack'},
+        'course': {'id': 'new','spaceId':'course:new', 'title': 'Current Pack'},
         'lectures': [
           {
             'id': 'intro',
@@ -140,7 +141,7 @@ void main() {
       api.responses['/api/notes'] = [];
       api.canvases = [
         {
-          'id': 'nb:${shell.fixtureNotebook}',
+          'id': shell.fixtureNotebook,
           'title': 'Reading notes',
           'kind': 'notebook',
           'pack_ids': ['new'],
@@ -162,15 +163,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('handout.pdf'), findsOneWidget);
       for (final name in ['handout.pdf', 'summary.md']) {
-        await t.tap(
-          find.descendant(
-            of: find.byKey(ValueKey('material-entry-$name')),
-            matching: find.byType(Checkbox),
-          ),
-        );
+        await t.tap(find.byKey(ValueKey('material-select-$name')));
         await t.pump();
       }
-      await t.tap(find.byTooltip(l10n.coursePlaceItems));
+      await t.tap(find.widgetWithText(FilledButton, l10n.coursePlaceItems));
       await t.pumpAndSettle();
       await t.tap(find.text(l10n.coursePlaceInNew));
       await t.pumpAndSettle();
@@ -204,6 +200,141 @@ void main() {
   final title = find.byType(TextField).first;
   final body = find.byKey(const ValueKey('e'));
   final save = find.text(l10n.commonSave);
+
+  Future<void> createOnRoute(WidgetTester tester) async {
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: app,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => const MarkdownMaterialPage.create('course'),
+                  ),
+                ),
+                child: const Text('Open note'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open note'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('note back protects a changed title and allows explicit discard', (
+    tester,
+  ) async {
+    await createOnRoute(tester);
+    await tester.enterText(title, '我的标题');
+    await tester.pump();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.noteUnsavedChanges), findsOneWidget);
+    await tester.tap(find.text(l10n.studyKeepEditing));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(title).controller!.text, '我的标题');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.deskDiscard));
+    await tester.pumpAndSettle();
+    expect(find.text('Open note'), findsOneWidget);
+    expect(app.api.writes, isEmpty);
+  });
+
+  testWidgets('note back skips a draft that was edited and reverted', (
+    tester,
+  ) async {
+    await createOnRoute(tester);
+    await tester.enterText(body, '撤销前');
+    await tester.pump();
+    await tester.enterText(body, '');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Open note'), findsOneWidget);
+    expect(app.api.writes, isEmpty);
+  });
+
+  testWidgets('back during a save shows progress and exits only once on success', (t) async {
+    await createOnRoute(t);
+    await t.enterText(body, 'Pending note');
+    await t.pump();
+    await t.tap(save);
+    await t.pump();
+    await t.binding.handlePopRoute();
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text(l10n.commonSaving), findsOneWidget);
+    expect(find.byType(MarkdownNoteForm), findsOneWidget);
+    await t.binding.handlePopRoute();
+    app.api.replies.single.complete({'id': 'n1', 'title': 'Note', 'body': 'Pending note'});
+    await t.pumpAndSettle();
+    expect(find.text('Open note'), findsOneWidget);
+    expect(app.api.writes, hasLength(1));
+  });
+
+  test('English note exits have a note-specific heading and translated choices', () {
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect([en.noteUnsavedChanges, en.studyKeepEditing, en.deskDiscard, en.commonSave],
+        ['Unsaved changes', 'Keep editing', 'Discard', 'Save']);
+  });
+
+  testWidgets('note back waits for a successful save of the latest draft', (
+    tester,
+  ) async {
+    await createOnRoute(tester);
+    Future<void> saveOnExit() async {
+      final before = app.api.writes.length;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(AlertDialog), matching: save),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(app.api.writes.length, before + 1);
+    }
+
+    await tester.enterText(body, '本地笔记');
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(MarkdownNoteForm), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    app.api.replies.single.completeError(ApiError(503, 'offline'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(body).controller!.text, '本地笔记');
+    Toast.of(tester.element(save)).dismiss();
+    await tester.pumpAndSettle();
+
+    await saveOnExit();
+    app.api.replies.last.completeError(ApiError(503, 'offline'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(body).controller!.text, '本地笔记');
+    Toast.of(tester.element(save)).dismiss();
+    await tester.pumpAndSettle();
+
+    await saveOnExit();
+    await tester.enterText(body, '补充例子');
+    app.api.replies.last.complete({'id': 'n1', 'title': '笔记', 'body': '本地笔记'});
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(body).controller!.text, '补充例子');
+    await saveOnExit();
+    expect(app.api.writes.last['base_body'], '本地笔记');
+    expect(app.api.writes.last['body'], '补充例子');
+    app.api.replies.last.complete({'id': 'n1', 'title': '笔记', 'body': '补充例子'});
+    await tester.pumpAndSettle();
+    expect(find.text('Open note'), findsOneWidget);
+    expect(app.api.writes.length, 4);
+  });
+
   testWidgets(
     'typing during a save remains a draft based on the acknowledged body',
     (tester) async {
@@ -237,6 +368,113 @@ void main() {
       await tester.pump();
     },
   );
+  testWidgets('discard returns to the refreshed note and keeps the newest save base', (t) async {
+    final (api, _) = await shell.pump(
+      t,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const MarkdownMaterialPage.note('n1'),
+            ),
+          ),
+          child: const Text('Open existing'),
+        ),
+      ),
+    );
+    const path = '/api/notes/n1';
+    api.responses[path] = {'id': 'n1', 'title': '第一版', 'body': '旧正文'};
+    await t.tap(find.text('Open existing'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip(l10n.commonEdit));
+    await t.pumpAndSettle();
+    final slow = Completer<Map>();
+    api.responses[path] = slow.future;
+    api.syncEvents.add({'type': 'notes_changed'});
+    await t.pump();
+    api.responses[path] = {'id': 'n1', 'title': '第三版', 'body': '最新正文'};
+    api.syncEvents.add({'type': 'notes_changed'});
+    await t.pumpAndSettle();
+    slow.complete({'id': 'n1', 'title': '第二版', 'body': '迟到的正文'});
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(body).controller!.text, '最新正文');
+    await t.enterText(body, '尚未提交的改动');
+    await t.pump();
+    await t.tap(find.widgetWithText(TextButton, l10n.commonBack));
+    await t.pumpAndSettle();
+    await t.tap(find.text(l10n.deskDiscard));
+    await t.pumpAndSettle();
+    final reader = t.widget<MarkdownFocusReader>(find.byType(MarkdownFocusReader));
+    expect(reader.document.body, '最新正文');
+    expect(reader.document.title, '第三版');
+    await t.tap(find.byTooltip(l10n.commonEdit));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(body).controller!.text, '最新正文');
+    expect(t.widget<MarkdownNoteForm>(find.byType(MarkdownNoteForm)).note!.body, '最新正文');
+  });
+
+  testWidgets('changes received while typing are visible on discard, never the save base', (t) async {
+    final refreshed = <Note>[];
+    await t.pumpWidget(
+      ChangeNotifierProvider<AppState>.value(
+        value: app,
+        child: MaterialApp(
+          home: Scaffold(
+            body: MarkdownNoteForm(
+              note: Note({'id': 'n1', 'title': '迭代', 'body': '第一版'}),
+              onSaved: saved.add,
+              onReloaded: refreshed.add,
+              onRead: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.enterText(body, '我的新草稿');
+    await t.pump();
+    app.changes.add({'type': 'notes_changed', 'data': {'id': 'other'}});
+    app.changes.add({'type': 'notes_changed', 'data': {'canvas_id': 'c'}});
+    await t.pump();
+    expect(app.api.reads, isEmpty);
+    app.changes.add({'type': 'notes_changed', 'data': {'id': 'n1'}});
+    await t.pump();
+    expect(app.api.reads, hasLength(1));
+    app.api.reads.single.complete({'id': 'n1', 'title': '同步', 'body': '第二版'});
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(body).controller!.text, '我的新草稿');
+    expect(app.api.writes, isEmpty);
+    await t.tap(save);
+    await t.pump();
+    expect(app.api.writes.single['base_body'], '第一版');
+    expect(app.api.writes.single['base_title'], '迭代');
+    app.api.replies.single.completeError(ApiError(409, 'conflict'));
+    // The save indicator is still animating behind the conflict dialog.
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text(l10n.studyKeepEditing));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextButton, l10n.commonBack));
+    await t.pumpAndSettle();
+    await t.tap(find.text(l10n.deskDiscard));
+    await t.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(refreshed.single.body, '第二版');
+  });
+
+  testWidgets('a reload is not a save and cannot switch the editor to another note', (tester) async {
+    await open(tester);
+    for (final id in ['n1', 'other']) {
+      app.changes.add({'type': 'notes_changed'});
+      await tester.pump();
+      app.api.reads.last.complete({'id': id, 'title': '算法', 'body': '内容 $id'});
+      await tester.pump();
+      expect(tester.widget<TextField>(body).controller!.text, '内容 n1');
+    }
+    expect(app.api.writes, isEmpty);
+    expect(saved, isEmpty);
+  });
+
   testWidgets('a refresh started before a save cannot replace the saved note', (
     tester,
   ) async {
@@ -262,16 +500,14 @@ void main() {
       app.api.replies.single.completeError(ApiError(409, 'conflict'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.text('另存为新笔记'));
+      await tester.tap(find.text(l10n.noteSaveCopy));
       await tester.pump();
       expect(app.api.writes.length, 2);
       expect(app.api.writes.last.containsKey('id'), isFalse);
       app.api.replies.last.completeError(ApiError(503, 'unavailable'));
       await tester.pump();
       await tester.pumpAndSettle();
-      tester
-          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
-          .removeCurrentSnackBar();
+      Toast.of(tester.element(save)).dismiss();
       await tester.pumpAndSettle();
       await tester.tap(save);
       expect(app.api.writes.last['id'], 'n1');

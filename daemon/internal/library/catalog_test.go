@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -35,7 +36,7 @@ func TestCatalogSeparatesCategoryFromFormatAndOmitsUnsafeEntries(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	seen := map[string]CatalogItem{}
+	seen := map[string]canvas.CatalogItem{}
 	for _, it := range items {
 		if _, ok := seen[it.Path]; ok {
 			t.Fatal("duplicate path")

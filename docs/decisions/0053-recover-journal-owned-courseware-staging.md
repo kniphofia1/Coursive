@@ -30,7 +30,7 @@ An age cutoff cannot protect a slow or suspended parser. A separate registry req
 
 ## Links
 
-- [Stage ownership and recovery](../../daemon/internal/library/courseware_stage.go)
+- [Stage ownership and recovery](../../daemon/internal/courses/courseware_stage.go)
 - [Input versions and output publication](0052-bind-courseware-parses-to-input-versions.md)
 - [Apple flock manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/flock.2.html)
 - [Linux flock manual](https://man7.org/linux/man-pages/man2/flock.2.html)

@@ -24,7 +24,6 @@ func scheduledRoute(pattern string) bool {
 		"GET /api/recent", "GET /api/search", "GET /api/notes", "GET /api/notes/{id}",
 		"GET /api/activity", "GET /api/activity/day", "GET /api/quizzes", "GET /api/quizzes/{id}",
 		"GET /api/schedule", "GET /api/canvases/{id}/document",
-		"GET /api/lectures/{id}/study-canvas", "GET /api/notebooks/{id}/canvas",
 		"POST /api/desk/{kind}/{id}/drafts/{task}":
 		return true
 	default:
@@ -33,7 +32,7 @@ func scheduledRoute(pattern string) bool {
 }
 
 func (s *Server) serveCourseImage(w http.ResponseWriter, r *http.Request, rel string) bool {
-	f, err := s.Lib.OpenCourseImage(rel)
+	f, err := s.Lib.Courses.OpenCourseImage(rel)
 	if err != nil {
 		return false
 	}
@@ -42,6 +41,6 @@ func (s *Server) serveCourseImage(w http.ResponseWriter, r *http.Request, rel st
 	if err != nil {
 		return false
 	}
-	http.ServeContent(w, r, path.Base(rel), st.ModTime(), f)
+	serveContent(w, r, path.Base(rel), st.ModTime(), f)
 	return true
 }

@@ -1,0 +1,135 @@
+[
+  {
+    "id": "guided-review",
+    "kind": "skill",
+    "files": [
+      "package.json",
+      "index.mjs",
+      "skills/"
+    ],
+    "config": {
+      "reveal_after": 2
+    },
+    "native": false,
+    "copyKey": "exampleA"
+  },
+  {
+    "id": "coursive-flashcards",
+    "kind": "card",
+    "files": [
+      "package.json",
+      "cards/review.json"
+    ],
+    "config": {
+      "dailyLimit": 12
+    },
+    "native": false,
+    "copyKey": "exampleB"
+  },
+  {
+    "id": "reading-map",
+    "kind": "view",
+    "files": [
+      "package.json",
+      "views/chapters.json"
+    ],
+    "config": {
+      "depth": 2
+    },
+    "native": false,
+    "copyKey": "exampleC"
+  },
+  {
+    "id": "coursive-dictionary",
+    "kind": "selection",
+    "files": [
+      "package.json",
+      "actions/lookup.mjs"
+    ],
+    "config": {
+      "language": "en"
+    },
+    "native": false,
+    "copyKey": "exampleD"
+  },
+  {
+    "id": "campus-lms-source",
+    "kind": "source",
+    "files": [
+      "manifest.json",
+      "bin/provider"
+    ],
+    "config": {
+      "sync": "manual"
+    },
+    "native": true,
+    "copyKey": "exampleE"
+  },
+  {
+    "id": "campus-lecture-source",
+    "kind": "source",
+    "files": [
+      "manifest.json",
+      "bin/provider"
+    ],
+    "config": {
+      "sync": "manual"
+    },
+    "native": true,
+    "copyKey": "exampleF"
+  },
+  {
+    "id": "web-video-captions",
+    "kind": "source",
+    "files": [
+      "manifest.json",
+      "bin/provider"
+    ],
+    "config": {
+      "subtitles": true
+    },
+    "native": false,
+    "copyKey": "exampleG"
+  },
+  {
+    "id": "page-text",
+    "kind": "compute",
+    "files": [
+      "package.json",
+      "services/ocr.mjs"
+    ],
+    "config": {
+      "mode": "local"
+    },
+    "native": false,
+    "copyKey": "exampleH"
+  },
+  {
+    "id": "review-reminder",
+    "kind": "automation",
+    "files": [
+      "package.json",
+      "tasks/review.mjs"
+    ],
+    "config": {
+      "time": "19:00"
+    },
+    "native": false,
+    "copyKey": "exampleI"
+  },
+  {
+    "id": "reading-list",
+    "kind": "connector",
+    "files": [
+      "package.json",
+      "connectors/list.mjs"
+    ],
+    "config": {
+      "fields": [
+        "title"
+      ]
+    },
+    "native": false,
+    "copyKey": "exampleJ"
+  }
+]

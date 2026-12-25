@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -20,7 +20,7 @@ import (
 // from the model's arguments. A fresh run gets its own evidence lease on retries.
 func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error) {
 	canvas := r.PathValue("id")
-	kind, id, err := library.SplitCanvasID(canvas)
+	kind, id, err := s.Lib.Boards.ResolveCanvas(canvas)
 	if err != nil {
 		return nil, studyError(err)
 	}
@@ -41,21 +41,39 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 		return nil, apiError{403, "会话不属于此画布"}
 	}
 	task := drawerTask(canvas, session, turn)
-	g := deskGrant{Kind: kind, ID: id, Task: task, Session: "drawer-" + digest([]byte(task+"|"+run)), Expires: time.Now().Add(4 * time.Minute)}
+	g := deskGrant{drawer: true, Kind: kind, ID: id, Task: task, Session: "drawer-" + digest([]byte(task+"|"+run)), Expires: time.Now().Add(4 * time.Minute)}
 	name := r.PathValue("tool")
 	visuals := opts.Get("visuals") == "1"
 	switch name {
+	case "read_course_source":
+		var q board.StudySourceRead
+		if err := deskBody(w, r, &q); err != nil {
+			return nil, err
+		}
+		input := catalogInput{Lecture: q.Source.LectureID, Path: q.Source.Path, Offset: q.Offset, Limit: q.Limit, ExpectedVersion: q.Source.Fingerprint}
+		source, proof, e := s.coursePassage(ctx, canvas, input)
+		if e != nil {
+			return nil, studyError(e)
+		}
+		if source.Availability != "readable" || source.Text == "" {
+			return map[string]any{"source": source}, nil
+		}
+		token, e := s.bridge.proofs.issue(g.Session, g.Task, g.Expires, proof)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"source": source, "source_token": token, "anchor": proof.Anchor}, nil
 	case "inspect_canvas_view":
 		if !visuals || opts.Get("ink") != "1" {
 			return nil, apiError{403, "本轮未启用手写查看"}
 		}
 		out, e := s.readDeskRegion(w, r, ctx, g)
 		return out, studyError(e)
-	case "propose_canvas_changes":
+	case "propose":
 		if opts.Get("edit") != "1" {
 			return nil, apiError{403, "请先指定画布修改"}
 		}
-		drafts, e := s.Lib.DeskDrafts(ctx, id)
+		drafts, e := s.Lib.Boards.DeskDrafts(ctx, id)
 		if e != nil {
 			return nil, studyError(e)
 		}
@@ -64,7 +82,7 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 				return drawerReceipt(d), nil
 			}
 		}
-		g.Direct = opts.Get("auto_apply") == "1"
+		g.Direct = opts.Get("auto_apply") == "1" && opts.Get("widget") != "1"
 		out, e := s.stageDeskDraft(w, r, ctx, g)
 		return out, studyError(e)
 	case "create_canvas_quiz":
@@ -88,18 +106,18 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	if q.Offset < 0 || q.Offset > 7*24*3600000 || q.Limit < 0 || q.Limit > 3000 || q.Page < 0 || q.Page > 5000 || len(q.Query) > 512 {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	var proof evidenceRead
 	out := map[string]any{}
 	switch name {
 	case "list_canvas_cards", "list_canvas_annotations":
-		doc, e := s.Lib.StudyCanvas(ctx, id)
+		doc, e := s.Lib.Boards.StudyCanvas(ctx, id)
 		if e != nil {
 			return nil, studyError(e)
 		}
 		if name == "list_canvas_cards" {
-			result := deskCanvasMap(doc, g, q.Offset, strings.ToLower(strings.TrimSpace(q.Query)))
+			result := s.deskCanvasMap(doc, g, q.Offset, strings.ToLower(strings.TrimSpace(q.Query)))
 			end := q.Offset + len(result["cards"].([]map[string]any))
 			if end < result["total"].(int) {
 				result["next_offset"] = end
@@ -136,13 +154,13 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 		}
 		return map[string]any{"annotations": rows[start:end], "total": len(rows)}, nil
 	case "list_workspace_materials":
-		folder, e := s.Lib.BrowseDeskFolder(ctx, canvas, q.Path, q.Query)
+		folder, e := s.Lib.Boards.BrowseDeskFolder(ctx, canvas, q.Path, q.Query)
 		if e != nil {
 			return nil, studyError(e)
 		}
 		start := min(q.Offset, len(folder.Items))
 		end := min(start+40, len(folder.Items))
-		resources, e := s.Lib.DrawerCourseResources(ctx, canvas, q.Query)
+		resources, e := s.Lib.Boards.DrawerCourseResources(ctx, canvas, q.Query)
 		if e != nil {
 			return nil, studyError(e)
 		}
@@ -159,14 +177,14 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 			return nil, studyError(e)
 		}
 		proof = read
-		out["source"] = library.StudyContextSource{ID: read.Anchor.ID, Label: path.Base(q.Path), Kind: read.Anchor.Kind, Text: text, Anchor: read.Anchor}
+		out["source"] = board.StudyContextSource{ID: read.Anchor.ID, Label: path.Base(q.Path), Kind: read.Anchor.Kind, Text: text, Anchor: read.Anchor}
 		if name == "read_lesson_transcript" {
 			out["next_offset"] = input.To
 		} else {
 			out["next_offset"] = read.Anchor.End
 		}
 	case "read_canvas_card":
-		doc, e := s.Lib.StudyCanvas(ctx, id)
+		doc, e := s.Lib.Boards.StudyCanvas(ctx, id)
 		if e != nil {
 			return nil, studyError(e)
 		}
@@ -188,15 +206,15 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 				return nil, studyError(e)
 			}
 			proof = read
-			out["source"] = library.StudyContextSource{ID: read.Anchor.ID, Label: card.Title, Kind: "video", Text: text, Anchor: read.Anchor}
+			out["source"] = board.StudyContextSource{ID: read.Anchor.ID, Label: card.Title, Kind: "video", Text: text, Anchor: read.Anchor}
 			break
 		}
-		sel := library.StudyContextRequest{Revision: doc.Revision, Objects: []string{q.Card}, TextOffset: q.Offset}
+		sel := board.StudyContextRequest{Revision: doc.Revision, Objects: []string{q.Card}, TextOffset: q.Offset}
 		if q.Page > 0 {
 			sel.ObjectPages = map[string]int{q.Card: q.Page}
 		}
-		data, e := s.Lib.StudyContext(ctx, id, sel)
-		if errors.Is(e, library.ErrStudyConflict) {
+		data, e := s.Lib.Boards.StudyContext(ctx, id, sel)
+		if errors.Is(e, board.ErrStudyConflict) {
 			return nil, apiError{409, "画布在读取期间已更新，请再次调用 read_canvas_card"}
 		}
 		if e != nil {
@@ -239,7 +257,7 @@ func (s *Server) drawerTool(w http.ResponseWriter, r *http.Request) (any, error)
 			return out, nil
 		}
 		proof = p
-		out["source"] = library.StudyContextSource{ID: p.Anchor.ID, Label: path.Base(q.Path), Kind: "pdf", Anchor: p.Anchor, Text: drawerExcerpt(page.Text, 6000)}
+		out["source"] = board.StudyContextSource{ID: p.Anchor.ID, Label: path.Base(q.Path), Kind: "pdf", Anchor: p.Anchor, Text: drawerExcerpt(page.Text, 6000)}
 		out["visual_needed"] = sparseDrawerText(page.Text)
 		if visuals && (q.Image || out["visual_needed"] == true) {
 			out["data"], out["mimeType"] = page.PNG, "image/png"
@@ -269,7 +287,7 @@ func sparseDrawerText(text string) bool {
 	return letters < 12 || strings.EqualFold(strings.TrimSpace(text), "[image placeholder]")
 }
 func (s *Server) drawerOriginalImage(ctx context.Context, id, rel string) ([]byte, string, error) {
-	f, err := s.Lib.StudySource(ctx, id, rel)
+	f, err := s.Lib.Boards.StudySource(ctx, id, rel)
 	if err != nil {
 		return nil, "", err
 	}
@@ -281,7 +299,7 @@ func (s *Server) drawerOriginalImage(ctx context.Context, id, rel string) ([]byt
 	}
 	mime := http.DetectContentType(b)
 	if len(b) > limit || !slices.Contains([]string{"image/png", "image/jpeg", "image/webp"}, mime) {
-		return nil, "", library.ErrStudyLimit
+		return nil, "", board.ErrStudyLimit
 	}
 	return b, mime, nil
 }
@@ -325,7 +343,7 @@ func (s *Server) drawerQuiz(ctx context.Context, w http.ResponseWriter, r *http.
 		question.Ref = quizEvidenceLink(proof)
 		quiz.Questions = append(quiz.Questions, question)
 	}
-	saved, created, e := s.Lib.SaveQuizOperation(ctx, digest([]byte("drawer-quiz/"+g.Task)), quiz)
+	saved, created, e := s.Lib.Courses.SaveQuizOperation(ctx, digest([]byte("drawer-quiz/"+g.Task)), quiz)
 	if e != nil {
 		return nil, creationOperationError(e)
 	}
@@ -336,15 +354,15 @@ func (s *Server) drawerQuiz(ctx context.Context, w http.ResponseWriter, r *http.
 }
 
 func (s *Server) drawerCourseResources(_ http.ResponseWriter, r *http.Request) (any, error) {
-	rows, err := s.Lib.DrawerCourseResources(r.Context(), r.PathValue("id"), r.URL.Query().Get("q"))
+	rows, err := s.Lib.Boards.DrawerCourseResources(r.Context(), r.PathValue("id"), r.URL.Query().Get("q"))
 	return rows, studyError(err)
 }
 
-func (s *Server) drawerPage(ctx context.Context, canvas, lecture, rel string, page int) (library.PDFPreview, evidenceRead, error) {
+func (s *Server) drawerPage(ctx context.Context, canvas, lecture, rel string, page int) (board.PDFPreview, evidenceRead, error) {
 	if lecture == "" {
 		return s.deskMaterialPage(ctx, canvas, rel, page)
 	}
-	var p library.PDFPreview
+	var p board.PDFPreview
 	var proof evidenceRead
 	lec, e := s.St.Lecture(ctx, lecture)
 	if e != nil {
@@ -353,17 +371,17 @@ func (s *Server) drawerPage(ctx context.Context, canvas, lecture, rel string, pa
 	if e = s.checkCourse(ctx, canvas, lec.CourseID); e != nil {
 		return p, proof, e
 	}
-	file, e := s.Lib.OpenDrawerCourseware(ctx, lecture, rel)
+	file, e := s.Lib.Boards.OpenDrawerCourseware(ctx, lecture, rel)
 	if e != nil {
 		return p, proof, e
 	}
 	defer file.Close()
-	b, e := io.ReadAll(io.LimitReader(file, library.PDFPreviewLimit+1))
+	b, e := io.ReadAll(io.LimitReader(file, board.PDFPreviewLimit+1))
 	if e != nil {
 		return p, proof, e
 	}
-	if len(b) > library.PDFPreviewLimit {
-		return p, proof, library.ErrStudyLimit
+	if len(b) > board.PDFPreviewLimit {
+		return p, proof, board.ErrStudyLimit
 	}
 	p, proof, e = s.readDeskPageBytes(ctx, canvas, rel, page, b)
 	proof.Args.Lecture = lecture
@@ -374,7 +392,7 @@ func (s *Server) drawerPage(ctx context.Context, canvas, lecture, rel string, pa
 func drawerTask(canvas, session, turn string) string {
 	return digest([]byte(canvas + "|" + session + "|" + turn))[:32]
 }
-func drawerReceipt(d library.DeskDraft) map[string]any {
+func drawerReceipt(d board.DeskDraft) map[string]any {
 	added := 0
 	card := ""
 	for _, op := range d.Operations {
@@ -405,7 +423,7 @@ func (s *Server) undoDrawerQuiz(w http.ResponseWriter, r *http.Request) (any, er
 		return nil, apiError{403, "会话不属于此画布"}
 	}
 	op := digest([]byte("drawer-quiz/" + drawerTask(canvas, q.Session, q.Turn)))
-	undone, err := s.Lib.UndoDeskQuiz(r.Context(), op, q.Quiz)
+	undone, err := s.Lib.Courses.UndoDeskQuiz(r.Context(), op, q.Quiz)
 	if err != nil {
 		return nil, studyError(err)
 	}

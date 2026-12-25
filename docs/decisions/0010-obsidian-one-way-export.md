@@ -1,7 +1,5 @@
 # Obsidian integration starts as a one-way export with standard Markdown links
 
-> Historical record. The built-in integration has been retired. Existing exported documents remain in their destination. Folder sync, WebDAV and local library export remain available.
-
 ## Status
 Proposed
 Class: feature

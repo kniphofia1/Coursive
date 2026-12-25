@@ -30,6 +30,6 @@ Filename ownership cannot distinguish student work. Hashes in the completed mani
 
 ## Links
 
-- [Course-notes exporter](../../daemon/internal/library/skill_export.go)
-- [Ownership and publication](../../daemon/internal/library/skill_markdown.go)
+- [Course-notes exporter](../../daemon/internal/export/skill_export.go)
+- [Ownership and publication](../../daemon/internal/export/skill_markdown.go)
 - [Export regressions](../../daemon/internal/library/skill_export_test.go)

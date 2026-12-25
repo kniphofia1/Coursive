@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/agent"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
@@ -134,7 +135,7 @@ func TestLocalCourseImportPlaybackAndRecovery(t *testing.T) {
 	}
 	r = httptest.NewRequest("POST", "/api/courses/"+course.ID+"/local-videos?name=large.mp4", nil)
 	r.Header.Set("Authorization", "Bearer test")
-	r.ContentLength = library.LocalVideoLimit + 1
+	r.ContentLength = canvas.LocalVideoLimit + 1
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != 413 {

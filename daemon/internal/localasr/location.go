@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // Where the engine and models live: Dir unless the user picked another
@@ -35,21 +37,20 @@ func (m *Manager) Root() string {
 	if loaded {
 		return r
 	}
+	r = m.Dir
+	var loc location
+	if b, err := os.ReadFile(m.locationFile()); err == nil && json.Unmarshal(b, &loc) == nil && filepath.IsAbs(loc.Dir) {
+		r = loc.Dir
+	}
 	m.rootMu.Lock()
 	defer m.rootMu.Unlock()
 	if !m.rootLoaded {
-		m.root, m.rootLoaded = m.Dir, true
-		var loc location
-		if b, err := os.ReadFile(m.locationFile()); err == nil && json.Unmarshal(b, &loc) == nil && filepath.IsAbs(loc.Dir) {
-			m.root = loc.Dir
-		}
+		m.root, m.rootLoaded = r, true
 	}
 	return m.root
 }
 
 func (m *Manager) setRoot(dir string) error {
-	m.rootMu.Lock()
-	defer m.rootMu.Unlock()
 	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
 		return err
 	}
@@ -59,11 +60,13 @@ func (m *Manager) setRoot(dir string) error {
 		}
 	} else {
 		b, _ := json.Marshal(location{Dir: dir})
-		if err := os.WriteFile(m.locationFile(), b, 0o600); err != nil {
+		if err := filecommit.WriteFile(m.locationFile(), b, 0o600); err != nil {
 			return err
 		}
 	}
+	m.rootMu.Lock()
 	m.root, m.rootLoaded = dir, true
+	m.rootMu.Unlock()
 	return nil
 }
 
@@ -107,6 +110,10 @@ func (m *Manager) Relocate(dir string, move bool, inUse func() bool) error {
 		return errors.New("请选择一个完整路径的文件夹")
 	}
 	dir = filepath.Clean(dir)
+	if !m.reserveChange() {
+		return ErrRunning
+	}
+	defer m.releaseChange()
 	old := filepath.Clean(m.Root())
 	if dir == old {
 		return nil
@@ -117,19 +124,13 @@ func (m *Manager) Relocate(dir string, move bool, inUse func() bool) error {
 	if err := writable(dir); err != nil {
 		return fmt.Errorf("不能写入这个文件夹：%w", err)
 	}
-	m.mu.Lock()
-	if m.st.State == "running" {
-		m.mu.Unlock()
-		return ErrRunning
-	}
 	if inUse != nil && inUse() {
-		m.mu.Unlock()
 		return ErrInUse
 	}
 	if !move {
-		m.mu.Unlock()
 		return m.setRoot(dir)
 	}
+	m.mu.Lock()
 	m.st = Progress{State: "running", Step: "移动到新位置", Note: dir}
 	m.mu.Unlock()
 	go func() {
@@ -218,9 +219,13 @@ func moveTree(src, dst string, tr *moveTracker) error {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if os.Rename(src, dst) == nil {
+		if err := moveExclusive(src, dst); err == nil {
 			tr.add(treeSize(dst))
 			return nil
+		} else if errors.Is(err, fs.ErrExist) {
+			// The destination arrived after the vacancy check. Neither copy
+			// belongs to a pre-existing merge, so preserve both.
+			return err
 		}
 	}
 	si, err := os.Lstat(src)
@@ -229,6 +234,9 @@ func moveTree(src, dst string, tr *moveTracker) error {
 	}
 	switch {
 	case si.IsDir():
+		if di, err := os.Lstat(dst); err == nil && !di.IsDir() {
+			return fs.ErrExist
+		}
 		if err := os.MkdirAll(dst, si.Mode().Perm()|0o700); err != nil {
 			return err
 		}
@@ -259,11 +267,24 @@ func moveTree(src, dst string, tr *moveTracker) error {
 			return os.Remove(src)
 		}
 		if err := copyFile(src, dst, si.Mode().Perm(), tr); err != nil {
-			os.Remove(dst)
 			return err
 		}
 		return os.Remove(src)
 	}
+}
+
+func moveExclusive(src, dst string) error {
+	from, err := os.OpenRoot(filepath.Dir(src))
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	return filecommit.MoveNewBetween(from, filepath.Base(src), to, filepath.Base(dst))
 }
 
 func treeSize(dir string) (n int64) {
@@ -284,36 +305,17 @@ func copyFile(src, dst string, perm fs.FileMode, tr *moveTracker) error {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".moving"
-	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	root, err := os.OpenRoot(filepath.Dir(dst))
 	if err != nil {
 		return err
 	}
-	buf := make([]byte, 1<<20)
-	for {
-		n, rerr := in.Read(buf)
-		if n > 0 {
-			if _, err := out.Write(buf[:n]); err != nil {
-				out.Close()
-				os.Remove(tmp)
-				return err
-			}
-			tr.add(int64(n))
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			out.Close()
-			os.Remove(tmp)
-			return rerr
-		}
-	}
-	if err := out.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
+	defer root.Close()
+	return filecommit.Create(root, filepath.Base(dst), io.TeeReader(in, tr), perm)
+}
+
+func (t *moveTracker) Write(b []byte) (int, error) {
+	t.add(int64(len(b)))
+	return len(b), nil
 }
 
 // AvailableBytes reports the free disk space on the volume containing dir.

@@ -13,6 +13,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import org.json.JSONArray
+import org.json.JSONObject
+import java.io.DataInputStream
 
 /** Private loopback file transport scoped to one persisted SAF tree grant. */
 class SyncFolderBridge(private val context: Context, private val tree: Uri) {
@@ -110,7 +112,8 @@ class SyncFolderBridge(private val context: Context, private val tree: Uri) {
     private fun reply(out: OutputStream, status: Int, body: ByteArray = byteArrayOf()) {
         out.write("HTTP/1.1 $status Result\r\nConnection: close\r\nContent-Length: ${body.size}\r\nContent-Type: application/json\r\n\r\n".toByteArray()); out.write(body); out.flush()
     }
-    @Synchronized private fun handle(socket: Socket) {
+    private val metadataLock = Any()
+    private fun handle(socket: Socket) {
         socket.use {
             socket.soTimeout = 120000
             val input = BufferedInputStream(socket.getInputStream()); val output = socket.getOutputStream()
@@ -119,15 +122,40 @@ class SyncFolderBridge(private val context: Context, private val tree: Uri) {
                 val headers = mutableMapOf<String, String>()
                 var headerCount = 0
                 while (true) { val h = line(input); if (h.isBlank()) break; require(++headerCount <= 64); val pos = h.indexOf(':'); if (pos > 0) headers[h.substring(0, pos).lowercase()] = h.substring(pos+1).trim() }
-                if (!MessageDigest.isEqual((headers["authorization"] ?: "").toByteArray(), "Bearer $token".toByteArray())) { reply(output, 403); return }
+                if (!MessageDigest.isEqual((headers["authorization"] ?: "").toByteArray(), "Bearer $token".toByteArray())) { reply(output, 401); return }
                 val requestUri = Uri.parse(request[1]); val path = requestUri.getQueryParameter("path") ?: ""
+                val inspect = requestUri.getQueryParameter("inspect") == "1"
+                if (request[0] == "POST" && requestUri.path == "/missing") {
+                    val length = headers["content-length"]?.toIntOrNull() ?: 0
+                    require(length in 2..1048576)
+                    val bytes = ByteArray(length)
+                    DataInputStream(input).readFully(bytes)
+                    val batch = JSONObject(String(bytes, Charsets.UTF_8))
+                    require(batch.length() <= 4096)
+                    val present = objectIndex.snapshot()
+                    val absent = JSONArray()
+                    for (hash in batch.keys()) {
+                        require(FolderObjectIndex.OBJECT_NAME.matches(hash) && batch.getLong(hash) >= 0)
+                        if (hash !in present) absent.put(hash)
+                    }
+                    reply(output, 200, absent.toString().toByteArray())
+                    return
+                }
+                if (request[0] == "GET" && requestUri.path == "/list" && path == "objects") {
+                    reply(output, 200, JSONArray(objectIndex.snapshot()).toString().toByteArray())
+                    return
+                }
+                if (request[0] == "GET" && requestUri.path == "/list" && path == "root") {
+                    reply(output, 200, JSONArray(children(rootId).keys).toString().toByteArray())
+                    return
+                }
                 if (request[0] == "GET" && requestUri.path == "/list" && path == "devices") {
                     val devices = children(rootId)["devices"]
                     val names = if (devices == null) emptyList() else {
                         val entries = children(devices)
                         val names = entries.keys.map { it.substringBefore(".previous-") }
                             .filter { it.matches(Regex("[a-f0-9]+\\.json")) }.distinct()
-                        names.filter { recover(devices, it) != null }
+                        names.filter { inspect || entries.containsKey(it) || synchronized(metadataLock) { recover(devices, it) != null } }
                     }
                     reply(output, 200, JSONArray(names).toString().toByteArray()); return
                 }
@@ -143,8 +171,11 @@ class SyncFolderBridge(private val context: Context, private val tree: Uri) {
                         fun open(id: String) = resolver.openInputStream(uri(id)) ?: throw java.io.IOException("无法打开文件")
                         // The daemon marks an upload's existence check; other reads expect the object.
                         val expected = requestUri.getQueryParameter("probe") != "1"
-                        val stream = if (objectPath) objectIndex.open(name, expected, ::open) else
-                            open(recover(metadataParent(false), name) ?: throw java.io.FileNotFoundException(path))
+                        val stream = if (inspect) {
+                            val parent = if (objectPath) directory("objects", false) else metadataParent(false)
+                            open(parent?.let { children(it)[name] } ?: throw java.io.FileNotFoundException(path))
+                        } else if (objectPath) objectIndex.open(name, expected, ::open) else
+                            synchronized(metadataLock) { open(recover(metadataParent(false), name) ?: throw java.io.FileNotFoundException(path)) }
                         stream.use { source ->
                             output.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n\r\n".toByteArray())
                             source.copyTo(output)
@@ -155,7 +186,7 @@ class SyncFolderBridge(private val context: Context, private val tree: Uri) {
                         val conditional = headers["if-none-match"] == "*"
                         fun write(parent: String, previous: String?) = publish(parent, name, previous, input,
                             headers["content-length"]?.toLongOrNull() ?: throw IllegalArgumentException("需要文件长度"))
-                        val written = if (objectPath) objectIndex.put(name, conditional, ::write) else {
+                        val written = if (objectPath) objectIndex.put(name, conditional, ::write) else synchronized(metadataLock) {
                             val parent = metadataParent(true)
                             val previous = recover(parent, name)
                             if (conditional && previous != null) false else { write(parent, previous); true }
@@ -173,10 +204,16 @@ class SyncFolderBridge(private val context: Context, private val tree: Uri) {
         // A candidate needs a live bridge for preview. Keep the daemon's
         // configured tree reachable until the user confirms a replacement.
         private val running = mutableMapOf<String, SyncFolderBridge>()
-        @Synchronized fun open(context: Context, tree: Uri, keep: String? = null): Map<String, String> {
+        @Synchronized fun open(context: Context, tree: Uri, keep: String? = null, renew: Boolean = false): Map<String, String> {
             val key = tree.toString()
             for (old in running.keys.toList()) {
                 if (old != key && old != keep) running.remove(old)?.close()
+            }
+            if (renew || running[key]?.server?.isClosed == true) {
+                val next = SyncFolderBridge(context.applicationContext, tree)
+                val old = running.put(key, next)
+                // Allow an already admitted request to finish during handover.
+                if (old != null) android.os.Handler(context.mainLooper).postDelayed({ old.close() }, 30_000)
             }
             val bridge = running.getOrPut(key) { SyncFolderBridge(context.applicationContext, tree) }
             return bridge.descriptor()

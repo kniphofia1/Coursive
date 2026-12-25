@@ -1,8 +1,25 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import '../../core/ui_slots.dart';
+import '../../l10n/l10n.dart';
+import '../player/pdf_dock.dart';
+import '../plugins/plugin_contributions.dart' show PluginViewPatchScope;
+import '../plugins/selection_context.dart';
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import 'pdf_selection.dart';
+import 'study_document.dart';
+import 'study_plugin_ui.dart';
 
 enum _PaperAction { annotate, ask, link }
 
-Widget _passageSelectionToolbar(
+Widget passageSelectionToolbar(
   BuildContext source,
   SelectionContext? selection,
   TextSelectionToolbarAnchors anchors,
@@ -11,9 +28,7 @@ Widget _passageSelectionToolbar(
   final scope = PluginViewPatchScope.maybeOf(source);
   final registry = source.read<UiSlotRegistry?>();
   Widget builtins() => AdaptiveTextSelectionToolbar.buttonItems(
-    key: selection == null
-        ? null
-        : ValueKey('selection-actions/${selection.cardId}'),
+    key: selection == null ? null : ValueKey('selection-actions/${selection.cardId}'),
     anchors: anchors,
     buttonItems: actions,
   );
@@ -29,17 +44,11 @@ Widget _passageSelectionToolbar(
           key: ValueKey('selection-actions/${selection.cardId}'),
           anchors: anchors,
           children: [
-            ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(
-              context,
-              actions,
-            ),
+            ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(context, actions),
             for (final slot in slots)
               ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: 240,
-                  maxHeight: 180,
-                ),
-                child: _CanvasSlot(slot, {'selection': selection.toJson()}),
+                constraints: const BoxConstraints(maxWidth: 240, maxHeight: 180),
+                child: CanvasSlot(slot, {'selection': selection.toJson()}),
               ),
           ],
         ),
@@ -48,18 +57,16 @@ Widget _passageSelectionToolbar(
   );
 }
 
-extension _PaperSelection on StudyCanvasState {
-  Widget _pdfTextLayer(
-    StudyCard card,
-    int page, {
-    StudyCard? root,
-    DockPDF? pdf,
-  }) {
+mixin CanvasPaperSelection on MaterialReaderBase {
+  @override
+  Widget pdfTextLayer(StudyCard card, int page, {StudyCard? root, DockPDF? pdf}) {
     final source = root ?? card;
     return ValueListenableBuilder<bool>(
-      valueListenable: _pinching,
+      valueListenable: canvasScope.input.pinching,
       builder: (context, pinching, _) {
-        if (pinching || _tool != StudyTool.select || _snapshotting) {
+        if (pinching ||
+            canvasScope.tools.activeTool != StudyTool.select ||
+            canvasScope.transfer.snapshotting) {
           return const SizedBox.shrink();
         }
         return PdfTextSurface(
@@ -68,7 +75,7 @@ extension _PaperSelection on StudyCanvasState {
           page: page,
           load: () async {
             final data = source.type == 'pdfdoc'
-                ? await _loadPDFPage(source, page) as Map
+                ? await canvasScope.edits.loadPDFPage(source, page) as Map
                 : {'text': card.text, 'boxes': card.textBoxes};
             final text = data['text'] as String? ?? '';
             var boxes = data['boxes'] as List? ?? [];
@@ -85,19 +92,18 @@ extension _PaperSelection on StudyCanvasState {
           },
           unavailable: (empty) {
             if (mounted) {
-              _toast(empty ? l10n.studyPdfScanHint : l10n.studyEvidenceMissing);
+              toast(empty ? l10n.studyPdfScanHint : l10n.studyEvidenceMissing);
             }
           },
           toolbar: (selection, at, dismiss) {
-            ContextMenuButtonItem action(String label, _PaperAction command) =>
-                ContextMenuButtonItem(
-                  label: label,
-                  onPressed: () {
-                    dismiss();
-                    unawaited(_applyPdfSelection(card, selection, command));
-                  },
-                );
-            return _passageSelectionToolbar(
+            ContextMenuButtonItem action(String label, _PaperAction command) => ContextMenuButtonItem(
+              label: label,
+              onPressed: () {
+                dismiss();
+                unawaited(_applyPdfSelection(card, selection, command));
+              },
+            );
+            return passageSelectionToolbar(
               context,
               selection,
               TextSelectionToolbarAnchors(primaryAnchor: at),
@@ -108,9 +114,7 @@ extension _PaperSelection on StudyCanvasState {
                   type: ContextMenuButtonType.copy,
                   onPressed: () {
                     dismiss();
-                    unawaited(
-                      Clipboard.setData(ClipboardData(text: selection.quote)),
-                    );
+                    unawaited(Clipboard.setData(ClipboardData(text: selection.quote)));
                   },
                 ),
                 action(l10n.studyPdfLink, _PaperAction.link),
@@ -122,21 +126,15 @@ extension _PaperSelection on StudyCanvasState {
     );
   }
 
-  Future<void> _applyPdfSelection(
-    StudyCard card,
-    SelectionContext selection,
-    _PaperAction action,
-  ) async {
+  Future<void> _applyPdfSelection(StudyCard card, SelectionContext selection, _PaperAction action) async {
     final d = document;
     if (!mounted ||
         d == null ||
         !d.cards.contains(card) ||
-        _tool != StudyTool.select) {
+        canvasScope.tools.activeTool != StudyTool.select) {
       return;
     }
-    final data = selection.toJson(),
-        range = data['utf16_range'] as List<int>,
-        page = data['page'] as int;
+    final data = selection.toJson(), range = data['utf16_range'] as List<int>, page = data['page'] as int;
     final oldPage = card.page;
     try {
       if (selection.quote.length > 1500) {
@@ -146,18 +144,14 @@ extension _PaperSelection on StudyCanvasState {
         'objects': [card.id],
         'object_pages': {card.id: page},
         'include_video': false,
-        'selection': {
-          'object_id': card.id,
-          'start': range.first,
-          'end': range.last,
-        },
+        'selection': {'object_id': card.id, 'start': range.first, 'end': range.last},
       };
-      final anchor = (await _selectionSources(query)).singleOrNull;
+      final anchor = (await canvasScope.edits.selectionSources(query)).singleOrNull;
       if (!mounted ||
           document != d ||
           !d.cards.contains(card) ||
           card.page != oldPage ||
-          _tool != StudyTool.select ||
+          canvasScope.tools.activeTool != StudyTool.select ||
           anchor == null ||
           anchor.objectId != card.id ||
           anchor.kind != 'pdf' ||
@@ -168,7 +162,7 @@ extension _PaperSelection on StudyCanvasState {
         throw FormatException(l10n.studySelectionChanged);
       }
       if (action == _PaperAction.ask) {
-        await _startConversation(
+        await canvasScope.drawer.startConversation(
           beside: card,
           passageAnchor: anchor,
           passageQuote: selection.quote,
@@ -177,7 +171,7 @@ extension _PaperSelection on StudyCanvasState {
         return;
       }
       if (!d.editable(card.layer)) throw FormatException(l10n.studyLocked);
-      if (d.cards.length + d.pluginObjects.length >= 2000) {
+      if (!d.canAddObjects()) {
         throw FormatException(l10n.studyCardLimit);
       }
       final note = action == _PaperAction.annotate;
@@ -185,10 +179,8 @@ extension _PaperSelection on StudyCanvasState {
         id: studyId(),
         type: 'text',
         layer: card.layer,
-        rect: _placeNear(card.visualBounds, const Size(320, 180)),
-        title: note
-            ? selection.quote.characters.take(60).toString()
-            : l10n.studyExcerpt,
+        rect: canvasScope.drawer.placeNear(card.visualBounds, const Size(320, 180)),
+        title: note ? selection.quote.characters.take(60).toString() : l10n.studyExcerpt,
         text: note ? '' : selection.quote,
         generation: note ? 'pdf-annotation' : '',
         sources: [anchor],
@@ -196,20 +188,18 @@ extension _PaperSelection on StudyCanvasState {
       d.checkpoint();
       d.cards.add(created);
       if (!note) {
-        d.connections.add(
-          StudyConnection(studyId(), card.id, created.id, l10n.studyPdfLink),
-        );
+        d.connections.add(StudyConnection(studyId(), card.id, created.id, l10n.studyPdfLink));
       }
       d.changed();
       if (note) {
-        if (_focusedMaterial != null) _closeMaterialReader();
-        _passageEditCheckpoint = null;
-        _editingPassage = created.id;
+        if (focusedMaterial != null) closeMaterialReader();
+        canvasScope.edits.passageEditCheckpoint = null;
+        canvasScope.edits.editingPassage = created.id;
       }
-      _showPassageCard(created);
+      showPassageCard(created);
     } catch (e) {
       if (mounted) {
-        _toast(e is FormatException ? e.message : l10n.studySelectionChanged);
+        toast(e is FormatException ? e.message : l10n.studySelectionChanged);
       }
     }
   }

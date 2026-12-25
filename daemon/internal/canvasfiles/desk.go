@@ -82,8 +82,24 @@ func preserveDeskParts(next snapshot, prior View, raw []byte, decisionID string,
 	}
 	for id, fields := range edits.Fields {
 		key, old := prior.DeskRecord("cards", id)
+		if old == "" && len(fields) > 0 {
+			newSource := true
+			for _, f := range fields {
+				if f != "anchor_links" {
+					newSource = false
+				}
+			}
+			// New cards already carry links in their full record. On undo the
+			// complete record can be gone, so no partial patch is necessary.
+			if newSource {
+				continue
+			}
+		}
 		if old == "" {
 			return ErrInvalid
+		}
+		if changed[id] == "" {
+			continue
 		}
 		var projected, original document
 		var newValue, oldValue document
@@ -113,7 +129,7 @@ func preserveDeskParts(next snapshot, prior View, raw []byte, decisionID string,
 			case "text":
 				copyField(original, projected, "body")
 				continue
-			case "format", "sources", "layer", "x", "y":
+			case "format", "sources", "layer", "x", "y", "anchor_links", "responses":
 			default:
 				return ErrInvalid
 			}

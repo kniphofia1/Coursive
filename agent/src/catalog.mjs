@@ -1,7 +1,8 @@
 // models.dev catalog: provider directory plus per-model prices and limits.
 // Cached in AGENT_DATA_DIR/models-dev.json and refreshed at most daily, so the
 // model screen works offline after the first fetch.
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { replaceFile } from "./atomic-file.mjs";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 const SOURCE = "https://models.dev/api.json";
@@ -44,6 +45,16 @@ const BASE_OF = {
 // When a bare model ID appears under several providers, prefer the maker.
 const PRIORITY = ["openai", "anthropic", "google", "deepseek", "moonshotai", "moonshotai-cn", "zhipuai", "alibaba", "alibaba-cn", "xai", "mistral", "minimax", "openrouter"];
 
+function parseCatalog(text) {
+	const value = JSON.parse(text);
+	const record = item => item && typeof item === "object" && !Array.isArray(item);
+	if (!record(value) || !Object.keys(value).length || !Object.values(value).every(provider =>
+		typeof provider?.id === "string" && record(provider.models ?? {}) &&
+		Object.values(provider.models ?? {}).every(model => typeof model?.id === "string")
+	)) throw new Error("模型目录格式无效");
+	return value;
+}
+
 export class Catalog {
 	constructor(dataDir) {
 		this.file = join(dataDir, "models-dev.json");
@@ -59,20 +70,23 @@ export class Catalog {
 		this.pending = (async () => {
 			if (!this.data) {
 				try {
-					this.data = JSON.parse(await readFile(this.file, "utf8"));
+					const snapshot = parseCatalog(await readFile(this.file, "utf8"));
 					this.fetchedAt = (await stat(this.file)).mtimeMs;
+					this.data = snapshot;
 					this.index = null;
-				} catch {}
+				} catch {
+					// A cache miss or malformed cache falls through to a fresh fetch.
+				}
 			}
 			if (refresh || !this.data || Date.now() - this.fetchedAt >= TTL) {
 				try {
 					const res = await fetch(SOURCE, { signal: AbortSignal.timeout(30_000) });
 					if (!res.ok) throw new Error(`HTTP ${res.status}`);
 					const text = await res.text();
-					this.data = JSON.parse(text);
+					this.data = parseCatalog(text);
 					this.fetchedAt = Date.now();
 					this.index = null;
-					await writeFile(this.file, text);
+					await replaceFile(this.file, text);
 				} catch (e) {
 					if (!this.data) throw new Error(`无法获取 models.dev 目录：${e.message}`);
 				}

@@ -2,7 +2,7 @@ package io.github.walkerkiller.coursive
 
 import java.io.FileNotFoundException
 
-/** One SAF tree, accessed under its bridge's request lock. Only immutable object
+/** One SAF tree, with independent index synchronization. Only immutable object
  * names are indexed. Backups are recovery candidates until successfully renamed;
  * [restore] gets a backup's ID, the object name and the backup's own name. */
 internal class FolderObjectIndex(
@@ -20,7 +20,7 @@ internal class FolderObjectIndex(
     private var missSize = 0
     private var missedAt = 0L
 
-    fun clear() {
+    @Synchronized fun clear() {
         objectsDirectoryId = null
         objects.clear()
         backups.clear()
@@ -43,6 +43,17 @@ internal class FolderObjectIndex(
         scannedAt = now()
         scannedSize = objects.size
         objectsDirectoryId = parent
+    }
+
+    /** A single snapshot for negative upload probes in this round. A backup
+     * still counts as present so opening it runs normal publication recovery. */
+    @Synchronized fun snapshot(): Set<String> {
+        try {
+            scan(false)
+        } catch (_: FileNotFoundException) {
+            return emptySet()
+        }
+        return objects.keys + backups.keys
     }
 
     private fun lookup(
@@ -94,7 +105,7 @@ internal class FolderObjectIndex(
 
     /** [expected] marks a read of an object the caller knows was published (a
      * download) rather than an upload's probe for whether to publish it. */
-    fun <T> open(name: String, expected: Boolean, openDocument: (String) -> T): T {
+    @Synchronized fun <T> open(name: String, expected: Boolean, openDocument: (String) -> T): T {
         try {
             val id = lookup(name, false, expected = expected) ?: throw FileNotFoundException(name)
             return try {
@@ -115,7 +126,7 @@ internal class FolderObjectIndex(
 
     /** False means the create-only precondition failed. The caller publishes
      * once and supplies the final ID returned by the provider. */
-    fun put(name: String, conditional: Boolean, publish: (String, String?) -> String): Boolean {
+    @Synchronized fun put(name: String, conditional: Boolean, publish: (String, String?) -> String): Boolean {
         try {
             val previous = lookup(name, true, conditional)
             if (conditional && previous != null) return false

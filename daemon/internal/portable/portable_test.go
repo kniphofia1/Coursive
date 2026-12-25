@@ -77,3 +77,13 @@ func TestNoLectureLeavesTimestamps(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestNoDeepLinks(t *testing.T) {
+	var used []string
+	c := converter(&used)
+	c.NoDeepLinks = true
+	got := c.Markdown("见 [12:03] 和 [这里](coursive://seek?t=5)，[第二讲](coursive://lecture/L9?t=1)", Doc{Path: "a.md", LectureID: "L1"})
+	if got != "见 [12:03] 和 这里，第二讲" {
+		t.Fatal(got)
+	}
+}

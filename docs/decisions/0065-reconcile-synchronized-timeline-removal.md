@@ -32,6 +32,6 @@ File absence alone could remove chapters during an interrupted transfer. The man
 
 ## Links
 
-- [Timeline publication and reindex](../../daemon/internal/library/timeline.go)
-- [Lecture manifest](../../daemon/internal/library/lecture_manifest.go)
+- [Timeline publication and reindex](../../daemon/internal/courses/timeline.go)
+- [Lecture manifest](../../daemon/internal/courses/lecture_manifest.go)
 - [Folder sync regression](../../daemon/internal/server/folder_integration_test.go)

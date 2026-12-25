@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/walkerkiller/coursive/daemon/internal/pluginbridge"
+	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 )
 
 // fakeHost answers the host routes the bridge uses: one v3 plugin with a read
@@ -208,5 +210,30 @@ func TestPluginsWebPage(t *testing.T) {
 	}
 	if _, err := p.WebPage(context.Background(), "cards", "changed"); err == nil || !strings.Contains(err.Error(), "与安装时不一致") {
 		t.Fatalf("a host refusal = %v", err)
+	}
+}
+
+func TestInkPostOnlyWhileObserved(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/events/card-ink" {
+			t.Error("unexpected ink request", r.Method, r.URL.Path)
+		}
+		calls.Add(1)
+		w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	var listening atomic.Bool
+	s := &Supervisor{inkObservers: &listening}
+	s.set(Status{State: "ready", Port: port})
+	for _, active := range []bool{false, true, false} {
+		listening.Store(active)
+		before := calls.Load()
+		s.PublishInk(t.Context(), pluginfabric.InkEvent{})
+		if (calls.Load() > before) != active {
+			t.Fatalf("observer %v, request count %d", active, calls.Load())
+		}
 	}
 }

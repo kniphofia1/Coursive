@@ -10,7 +10,7 @@ class SelectionContext {
 
   static final _id = RegExp(r'^[A-Za-z0-9_.:-]{1,256}$');
   static bool _ref(Object? v) => v is String && _id.hasMatch(v);
-  static bool _offset(Object? v) => v is int && v >= 0 && v <= 9007199254740991;
+  static bool _offset(Object? v) => v is num && v >= 0 && v <= 9007199254740991 && v == v.truncate();
 
   static bool _box(Object? r) => switch (r) {
     [num x, num y, num w, num h] =>
@@ -38,6 +38,8 @@ class SelectionContext {
           start >= end) {
         return null;
       }
+      s['start_ms'] = (start as num).toInt();
+      s['end_ms'] = (end as num).toInt();
       if (s.containsKey('sentence') &&
           (sentence is! String ||
               sentence.length > 8192 ||
@@ -52,7 +54,7 @@ class SelectionContext {
           r[1] - r[0] != quote.length) {
         return null;
       }
-      s['utf16_range'] = List<int>.unmodifiable(r);
+      s['utf16_range'] = List<int>.unmodifiable(r.cast<num>().map((n) => n.toInt()));
       if (s['kind'] == 'pdf') {
         final boxes = s['rects'];
         if (!only({'utf16_range', 'page', 'rects'}) ||
@@ -64,6 +66,7 @@ class SelectionContext {
             !boxes.every(_box)) {
           return null;
         }
+        s['page'] = (s['page'] as num).toInt();
         s['rects'] = List.unmodifiable([
           for (final box in boxes) List<num>.unmodifiable(box as List),
         ]);

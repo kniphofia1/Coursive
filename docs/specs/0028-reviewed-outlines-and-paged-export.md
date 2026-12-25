@@ -49,4 +49,4 @@ Load a saved outline proposal and its lecture note after upgrading.
 
 ## Evidence
 
-The [archived outline test](../../app/test/archived_outline_test.dart) exercises saved proposal compatibility.
+The [upgrade test](../../daemon/internal/upgrade/stage_test.go) checks that old proposals become readable turns, including citations and unresolved marks. [0052](0052-tool-registry.md) replaces the generation flow.

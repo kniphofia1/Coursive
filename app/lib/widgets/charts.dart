@@ -68,7 +68,7 @@ class ChartLegend extends StatelessWidget {
         Row(mainAxisSize: MainAxisSize.min, children: [
           Container(width: 10, height: 10, decoration: BoxDecoration(color: s.color, borderRadius: Corners.all(3))),
           const SizedBox(width: Space.xs + 2),
-          Text(s.label, style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+          Flexible(child: Text(s.label, style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant))),
         ]),
     ]);
   }

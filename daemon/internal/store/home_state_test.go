@@ -17,7 +17,7 @@ func TestPortableHomeStateLegacyClocksAndClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	sec := time.Now().Unix() - 30
-	if _, err := s.DB.Exec(`INSERT INTO canvas_visits VALUES('notebook','old',?)`, sec); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO canvas_visits VALUES('opaque-old','notebook','old',?)`, sec); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DB.Exec(`UPDATE courses SET pinned=1,alias='Old' WHERE id='c'`); err != nil {
@@ -35,9 +35,9 @@ func TestPortableHomeStateLegacyClocksAndClears(t *testing.T) {
 		}
 	}
 	newer := sec*1000 + 2
-	merge(UserState{CanvasVisits: []CanvasVisit{{"lecture", "valid", sec}, {"notebook", "old", newer}}, CoursePrefs: map[string]CoursePref{"c": {UpdatedAt: newer}, "online-only": {Alias: "Skip", UpdatedAt: newer}}}, true)
+	merge(UserState{CanvasVisits: []CanvasVisit{{"opaque-valid", "lecture", "valid", sec}, {"opaque-old", "notebook", "old", newer}}, CoursePrefs: map[string]CoursePref{"c": {UpdatedAt: newer}, "online-only": {Alias: "Skip", UpdatedAt: newer}}}, true)
 	merge(state, false)
-	invalid := UserState{CanvasVisits: []CanvasVisit{{"invalid", "id", sec}, {"lecture", "../bad", sec}, {"notebook", "", sec}, {"lecture", "future", time.Now().Add(48 * time.Hour).UnixMilli()}}, CoursePrefs: map[string]CoursePref{"c": {Color: "#ZZ0000", UpdatedAt: newer + 1}}}
+	invalid := UserState{CanvasVisits: []CanvasVisit{{"opaque-id", "invalid", "id", sec}, {"opaque-../bad", "lecture", "../bad", sec}, {"opaque-", "notebook", "", sec}, {"opaque-future", "lecture", "future", time.Now().Add(48 * time.Hour).UnixMilli()}}, CoursePrefs: map[string]CoursePref{"c": {Color: "#ZZ0000", UpdatedAt: newer + 1}}}
 	merge(invalid, false)
 	state, err = s.ExportUserState(ctx)
 	if err != nil || len(state.CanvasVisits) != 2 || state.CanvasVisits[0].Kind != "lecture" || state.CanvasVisits[1].OpenedAt != newer || state.CoursePrefs["c"].Pinned || state.CoursePrefs["c"].Alias != "" {

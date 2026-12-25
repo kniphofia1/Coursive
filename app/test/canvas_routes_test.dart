@@ -20,12 +20,12 @@ void main() {
       await request.response.close();
     });
     final client = Api('http://127.0.0.1:${server.port}', 'fixture');
-    await client.studyCanvas('week/2');
-    await client.saveStudyCanvas('week/2', {});
-    await client.studyContext('notebook:board', {});
-    await client.studyPDFPage('week/2', 'pages.pdf', 2);
-    await client.cancelStudyMedia('week/2', 'job');
-    await client.searchStudySources('week/2', 'exam');
+    await client.studyCanvas('lec:week/2');
+    await client.saveStudyCanvas('lec:week/2', {});
+    await client.studyContext('nb:board', {});
+    await client.studyPDFPage('lec:week/2', 'pages.pdf', 2);
+    await client.cancelStudyMedia('lec:week/2', 'job');
+    await client.searchStudySources('lec:week/2', 'exam');
     expect(seen, fixture['clientSamples']);
   });
 }

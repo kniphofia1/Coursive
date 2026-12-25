@@ -25,6 +25,7 @@ class _MinerUSettingsState extends State<MinerUSettings> {
   Map<String, dynamic>? _st;
   final _token = TextEditingController();
   bool _editing = false, _busy = false, _obscure = true;
+  Object? _loadError;
   String? _test;
   bool? _testOk;
 
@@ -46,25 +47,33 @@ class _MinerUSettingsState extends State<MinerUSettings> {
     try {
       final r = (await _api.get('/api/mineru') as Map).cast<String, dynamic>();
       if (mounted) setState(() => _st = r);
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) setState(() => _loadError = error);
+    }
   }
 
-  Future<void> _put(Map<String, dynamic> body) async {
+  Future<bool> _put(Map<String, dynamic> body) async {
     try {
       final r = (await _api.put('/api/mineru', body) as Map).cast<String, dynamic>();
       if (mounted) setState(() => _st = r);
+      return true;
     } catch (e) {
-      if (mounted) showSnack(context, l10n.commonSaveFailed(e));
+      if (mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
+      return false;
     }
   }
 
   Future<void> _saveToken() async {
     final t = _token.text.trim();
-    if (t.isEmpty) return;
+    if (_busy || t.isEmpty) return;
     setState(() => _busy = true);
-    await _put({'token': t});
-    _token.clear();
+    final saved = await _put({'token': t});
     if (!mounted) return;
+    _token.clear();
+    if (!saved) {
+      setState(() => _busy = false);
+      return;
+    }
     setState(() {
       _busy = false;
       _editing = false;
@@ -94,6 +103,9 @@ class _MinerUSettingsState extends State<MinerUSettings> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final st = _st;
+    if (st == null && _loadError != null) {
+      return ErrorState(error: _loadError!, onRetry: _load);
+    }
     if (st == null) return const Padding(padding: EdgeInsets.all(Space.lg), child: Center(child: CircularProgressIndicator()));
     final configured = st['configured'] == true;
     final opts = ((st['options'] as Map?) ?? const {}).cast<String, dynamic>();
@@ -176,27 +188,25 @@ class _MinerUSettingsState extends State<MinerUSettings> {
                         ),
                       ),
                       const SizedBox(height: Space.sm),
-                      Row(children: [
+                      Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: Space.xs, children: [
                         TextButton.icon(
                           onPressed: () => launchUrl(Uri.parse(_tokenPage)),
                           icon: const Icon(Icons.open_in_new_rounded, size: 16),
                           label: Text(l10n.mineruGetToken),
                         ),
-                        const Spacer(),
                         if (configured) ...[
                           TextButton(
                             onPressed: _busy
                                 ? null
                                 : () async {
-                                    await _put({'token': ''});
-                                    if (mounted) setState(() => _editing = false);
+                                    final cleared = await _put({'token': ''});
+                                    if (mounted && cleared) setState(() => _editing = false);
                                   },
                             style: TextButton.styleFrom(foregroundColor: cs.error),
                             child: Text(l10n.commonRemove),
                           ),
                           TextButton(onPressed: () => setState(() => _editing = false), child: Text(l10n.commonCancel)),
                         ],
-                        const SizedBox(width: Space.xs),
                         FilledButton(onPressed: _busy ? null : _saveToken, child: Text(l10n.commonSave)),
                       ]),
                     ]),

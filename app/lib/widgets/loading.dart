@@ -21,7 +21,7 @@ class _ExpressiveLoaderState extends State<ExpressiveLoader> with SingleTickerPr
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context)) {
+    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.valuesOf(context).enabled) {
       _c.stop();
     } else if (!_c.isAnimating) {
       _c.repeat();

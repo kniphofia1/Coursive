@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestLectureAssetWritesPreservePortableInventory(t *testing.T) {
@@ -18,7 +22,7 @@ func TestLectureAssetWritesPreservePortableInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Store.DeleteAsset(ctx, lec.ID, "transcript", lec.Dir+"/"+transcriptSRT); err != nil {
+	if err := l.Store.DeleteAsset(ctx, lec.ID, "transcript", lec.Dir+"/"+courses.TranscriptSRT); err != nil {
 		t.Fatal(err)
 	}
 	rel := l.Abs(lec.Dir + "/lecture.json")
@@ -47,7 +51,7 @@ func TestLectureAssetWritesPreservePortableInventory(t *testing.T) {
 		t.Fatalf("independent recording was discarded or rewritten: %q, %v", keep.String(), err)
 	}
 	var updated struct {
-		lectureManifestFile
+		courses.LectureManifestFile
 		Extension string `json:"extension"`
 	}
 	if err := json.Unmarshal(manifest.Files[1], &updated); err != nil || updated.Path != "transcript.srt" ||
@@ -81,7 +85,7 @@ func TestLectureAssetPublicationDistinguishesEmptyAndLegacyInventories(t *testin
 			}
 			_, err = l.ImportCourseware(ctx, "one", "new.pdf", strings.NewReader("new courseware"), 1024)
 			if fixture.want == nil {
-				if !errors.Is(err, ErrStudyInvalid) {
+				if !errors.Is(err, canvas.ErrStudyInvalid) {
 					t.Fatalf("malformed inventory edit error: %v", err)
 				}
 				if raw, err := os.ReadFile(rel); err != nil || string(raw) != input {
@@ -99,7 +103,7 @@ func TestLectureAssetPublicationDistinguishesEmptyAndLegacyInventories(t *testin
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(rel)
-			var manifest lectureManifest
+			var manifest courses.LectureManifest
 			if err != nil || json.Unmarshal(raw, &manifest) != nil {
 				t.Fatalf("published manifest: %q, %v", raw, err)
 			}
@@ -121,10 +125,10 @@ func TestLectureAssetRemovalWithdrawsUnindexedLocalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Store.DeleteAsset(ctx, lec.ID, "transcript", lec.Dir+"/"+transcriptSRT); err != nil {
+	if err := l.Store.DeleteAsset(ctx, lec.ID, "transcript", lec.Dir+"/"+courses.TranscriptSRT); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(l.Abs(lec.Dir+"/"+slideDirectory), 0700); err != nil {
+	if err := os.Mkdir(l.Abs(lec.Dir+"/"+courses.SlideDirectory), 0700); err != nil {
 		t.Fatal(err)
 	}
 	manifestFile := l.Abs(lec.Dir + "/lecture.json")
@@ -137,13 +141,13 @@ func TestLectureAssetRemovalWithdrawsUnindexedLocalFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{transcriptSRT, transcriptMarkdown, slideDirectory} {
+	for _, name := range []string{courses.TranscriptSRT, courses.TranscriptMarkdown, courses.SlideDirectory} {
 		if _, err := os.Lstat(l.Abs(lec.Dir + "/" + name)); !os.IsNotExist(err) {
 			t.Fatalf("removed path %s survived: %v", name, err)
 		}
 	}
 	raw, err := os.ReadFile(manifestFile)
-	var manifest lectureManifest
+	var manifest courses.LectureManifest
 	if err != nil || json.Unmarshal(raw, &manifest) != nil || len(manifest.Files) != 1 ||
 		manifest.Files[0].Path != "pending.mp4" {
 		t.Fatalf("removal left an incorrect inventory: %s, %v", raw, err)
@@ -180,11 +184,11 @@ func TestLectureManifestRefreshPreservesUnownedFields(t *testing.T) {
 	fields := read()
 	const extra = `{"parser":"external","revision":9007199254740993}`
 	fields["extension"] = json.RawMessage(extra)
-	if err := writeJSON(name, fields); err != nil {
+	if err := vault.WriteJSON(name, fields); err != nil {
 		t.Fatal(err)
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{
-		{Op: "rename", Path: asset.Path, Name: "新课件.pdf", Version: materialHash([]byte("source"))},
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{
+		{Op: "rename", Path: asset.Path, Name: "新课件.pdf", Version: vault.MaterialHash([]byte("source"))},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +204,7 @@ func TestLectureManifestRefreshPreservesUnownedFields(t *testing.T) {
 	if err := json.Compact(&compact, fields["extension"]); err != nil || compact.String() != extra {
 		t.Fatalf("extension after refresh = %s, %v", fields["extension"], err)
 	}
-	var files []lectureManifestFile
+	var files []courses.LectureManifestFile
 	if err := json.Unmarshal(fields["files"], &files); err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +221,7 @@ func TestLectureManifestRefreshPreservesUnownedFields(t *testing.T) {
 func TestLectureManifestRefreshWaitsForMirroredWrites(t *testing.T) {
 	l, _ := reviewFixture(t)
 	ctx := t.Context()
-	l.mirrorMu.Lock()
+	l.Commits.Lock()
 	started, done := make(chan struct{}), make(chan error, 1)
 	go func() {
 		close(started)
@@ -226,10 +230,10 @@ func TestLectureManifestRefreshWaitsForMirroredWrites(t *testing.T) {
 	<-started
 	select {
 	case err := <-done:
-		l.mirrorMu.Unlock()
+		l.Commits.Unlock()
 		t.Fatalf("manifest refresh ran during a mirrored write: %v", err)
 	case <-time.After(50 * time.Millisecond):
-		l.mirrorMu.Unlock()
+		l.Commits.Unlock()
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -282,11 +286,11 @@ func TestLectureManifestRefreshRejectsOversizedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := l.Abs(lec.Dir + "/lecture.json")
-	const oversized = lectureManifestByteLimit + 1
+	const oversized = courses.LectureManifestByteLimit + 1
 	if err := os.Truncate(name, oversized); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.WriteLectureJSON(ctx, "one"); !errors.Is(err, ErrStudyLimit) {
+	if err := l.WriteLectureJSON(ctx, "one"); !errors.Is(err, canvas.ErrStudyLimit) {
 		t.Fatalf("oversized manifest was not rejected: %v", err)
 	}
 	info, err := os.Stat(name)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
@@ -38,7 +39,7 @@ func TestRemoveFilesWaitsForDownloadWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel := dir + "/" + library.DownloadedVideoFilename
+	rel := dir + "/" + courses.DownloadedVideoFilename
 	for _, p := range []string{rel + ".part", rel + ".part.json"} {
 		if err := os.WriteFile(lib.Abs(p), []byte("fixture"), 0600); err != nil {
 			t.Fatal(err)

@@ -399,3 +399,43 @@ func TestReviewedDownloadKeepsPausedJob(t *testing.T) {
 		}
 	}
 }
+
+type failingCloud struct {
+	err error
+}
+
+func (p failingCloud) Status() mineru.Status {
+	return mineru.Status{Mode: "precise", MaxBytes: 1 << 20}
+}
+
+func (p failingCloud) Parse(ctx context.Context, _, _ string, _ mineru.Progress) (int, string, error) {
+	if err := mineru.CheckUploadReview(ctx); err != nil {
+		return 0, "precise", err
+	}
+	return 0, "precise", p.err
+}
+
+func TestDirectFolderPDFParseAuthorizesUploadAndSurfacesMinerUErrors(t *testing.T) {
+	f := newAppFixture(t)
+	p := new(recordingCloud)
+	p.mode.Store("flash")
+	f.server.bridge.parser = p
+	key := f.grant()["key"].(string)
+	canvas, _ := f.bindWithTrust(key, "create_canvas", map[string]any{"title": "Direct folder parse", "course_id": "math"}, true)
+	if _, e := f.server.Lib.UploadFolderMaterial(t.Context(), canvas, "paper.pdf", strings.NewReader("%PDF-1.7 body")); e != nil {
+		t.Fatal(e)
+	}
+	res := f.call("POST", "/api/canvases/"+canvas+"/folder/parse", f.server.Token, map[string]string{"path": "paper.pdf"}, 200).(map[string]any)
+	if res["state"] != "done" || p.bytes.Load() == 0 {
+		t.Fatalf("direct folder parse did not succeed: res=%v bytes=%d", res, p.bytes.Load())
+	}
+
+	if _, e := f.server.Lib.UploadFolderMaterial(t.Context(), canvas, "quota.pdf", strings.NewReader("%PDF-1.7 quota")); e != nil {
+		t.Fatal(e)
+	}
+	f.server.bridge.parser = failingCloud{err: mineru.Error{Code: "-60018"}}
+	errRes := f.call("POST", "/api/canvases/"+canvas+"/folder/parse", f.server.Token, map[string]string{"path": "quota.pdf"}, 429).(map[string]any)
+	if !strings.Contains(errRes["error"].(string), "额度") {
+		t.Fatalf("expected MinerU quota error, got %v", errRes)
+	}
+}

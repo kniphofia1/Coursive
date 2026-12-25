@@ -2,7 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_document.dart';
 
 StudyStroke stroke(
   String id,
@@ -53,7 +53,7 @@ void main() {
   test('legacy paged PDF source anchors retain a persistable PDF kind', () {
     final anchor = StudyAnchor.fromJson({
       'id': 'object-page',
-      'object_id': 'page',
+      'objectId': 'page',
       'kind': 'pdfdoc',
       'page': 3,
     });

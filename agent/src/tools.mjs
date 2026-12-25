@@ -1,3 +1,6 @@
+import { CORE, discoveryTool } from "./tool-discovery.mjs";
+export { CORE, GROUPS } from "./tool-discovery.mjs";
+import {ExecutionContext,ToolRegistry} from "./tool-registry/index.mjs";
 // Tools the resident assistant can call. All data comes from daemon; the
 // assistant reads and organizes here, and operates the app with the tools in
 // operate.mjs.
@@ -7,8 +10,8 @@
 // context of every request.
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
-import { api, get, readStudyCanvas, readNotebookCanvas, withScheduledAccess, saveConfirmedTimeline, scheduleItemPath, timelinePath } from "./daemon.mjs";
-import { checkQuiz, QUIZ_PLAYBOOK } from "./practice.mjs";
+import { api, get, lectureCanvasId, readStudyCanvas, readNotebookCanvas, withScheduledAccess, saveConfirmedTimeline, scheduleItemPath, timelinePath } from "./daemon.mjs";
+import { checkQuiz } from "./practice.mjs";
 import { TASK_WRITES } from "./tasks.mjs";
 import { draftTimeline } from "./timeline.mjs";
 import { noteRevision, resolveWorkspaceCourse } from "./course-files.mjs";
@@ -42,77 +45,11 @@ const GUIDE = {
 	transcript: `转写使用免费云端识别（必剪、剪映两个渠道负载均衡，可在 设置 → 转写 中开关渠道和选择分配方式）：自动提取 16kHz 单声道音频，切成 20 分钟的段识别，某渠道被限流时自动冷却并换另一个，已完成的段在重试时保留。结果写入 transcript.srt 与 transcript.md（按约 60 秒分段，带 [mm:ss] 时间戳），并建立全文索引。`,
 	courseware: `来源不一定提供课件，可以自己上传：播放器 → 资料 → 课件 → 上传（PDF、PPT、Word、Excel、图片）。上传后用 MinerU 在线解析为 Markdown（公式、表格、图片都会保留），解析结果保存在课件旁的 .parsed 目录，由课件记录指向当前版本，助手可以阅读。设置 → 课件解析 里填写 MinerU Token 后单文件可达 200 MB / 200 页、每天 1000 页优先额度；不填写时使用免登录轻量模式（10 MB / 20 页以内）。`,
 	outline: `大纲即时间轴：把一节课按阶段分成若干章节（格式“起始-结束：内容”，与课程笔记 skill 的 *_timeline.txt 相同）。在播放器的“大纲”页点“生成大纲”，或让助手生成。章节会显示在进度条上，点击即可跳转。`,
-	schedule: `日程页按月历和列表显示作业、考试、活动。助手只在原话里出现明确日期（如“10月20日交”“下周三考试”）时才会标记，每条都带原话和录像时间点，可以在聊天卡片里撤销。也可以在日程页手动添加、勾选完成。登录提供学习平台的来源后，平台上的作业会自动出现在日程里，点开在学习平台查看，只能勾选完成或从日程隐藏。`,
+	schedule: `日程页按月历和列表显示作业、考试、活动。助手只在原话里出现明确日期（如“10月20日交”“下周三考试”）时才会标记，每条都带原话和录像时间点，可以在聊天卡片里撤销。也可以在日程页手动添加、勾选完成。登录提供学习平台的来源后，平台上的作业会自动出现在日程里，点开在学习平台查看，可以勾选完成、添加本地备注或从日程隐藏。`,
 	notes: `笔记保存为 Markdown 文件（带 YAML 头），位于 课程库/courses/<课程>/<节次>/notes/。助手整理笔记时以字幕为主，遇到重点和不确定处会查看当时的 PPT、搜索已上传的课件来核对，然后保存，标记为 source: agent。笔记在阅读器里打开：左侧目录、正文里的时间戳/PPT/课件引用点开后在右侧显示原声、当时的 PPT 和课件原文。不能看图的对话模型需要在 设置 → 助手 → 识图模型 里选一个能看图的模型。资料库页面可全文搜索。`,
 	models: `设置 → 模型 可添加提供商：内置 40+ 家（OpenAI、Anthropic、DeepSeek、OpenRouter 等，只需填 API Key），或添加 OpenAI/Anthropic 兼容端点（Base URL + 模型 ID）。也可一键导入 Pi CLI（~/.pi/agent）的配置。可选思考强度。`,
-	library: `课程库是一个普通文件夹（默认 ~/Coursive），README.md 说明了结构，任何 AI 工具都能直接阅读。library.db 是可重建的 SQLite 索引。可导出为课程笔记 skill 的工作区格式（含时间轴大纲与课件）。`,
+	library: `课程库是一个普通文件夹（默认 ~/Coursive），README.md 说明了结构，任何 AI 工具都能直接阅读。library.db 是可重建的 SQLite 索引。可导出为课程笔记 skill 的工作区格式（含时间轴大纲与课件）。设置 → 知识库 → Obsidian 可把课程库单向导出到 Obsidian 仓库的子文件夹（标准 Markdown 链接，时间戳变成 coursive-app:// 链接、点击回到 Coursive；可开启笔记变化后自动导出；在 Obsidian 里改过的文件不会被覆盖，新版本另存为“(Coursive)”副本）。设置 → 知识库 → Notion 可把课程库单向同步到 Notion 的一个页面下。两者共用“同步内容”：可选全部或指定课程，以及是否包含转写稿。`,
 };
-
-// ---- groups for on-demand loading ----
-
-export const CORE = ["current_context", "find_tools", "read_transcript", "search_library", "suggest_actions"];
-
-export const GROUPS = {
-	course: { label: "课程与节次", tools: ["list_courses", "list_lectures", "lecture_info"], words: "课程 节次 课次 老师 列表 哪节 日期 course lecture" },
-	notes: {
-		label: "笔记",
-		tools: ["list_notes", "read_note", "save_note", "lecture_info", "read_timeline"],
-		with: ["materials"],
-		words: "笔记 整理 保存 总结 复习 讲义 知识点 note",
-	},
-	schedule: { label: "日程", tools: ["mark_schedule", "list_schedule", "update_schedule"], words: "日程 作业 考试 截止 ddl 活动 提醒 日历 安排 交 schedule homework exam deadline" },
-	outline: { label: "时间轴大纲", tools: ["read_timeline", "generate_timeline", "save_timeline"], words: "大纲 时间轴 时间线 章节 目录 结构 outline timeline chapter" },
-	materials: {
-		label: "PPT 与课件",
-		tools: ["view_slides", "list_courseware", "search_courseware", "read_courseware", "view_images"],
-		words: "ppt 幻灯片 截图 板书 图片 看图 课件 讲义 pdf 教材 资料 文档 courseware slides image",
-	},
-	practice: {
-		label: "练习题",
-		tools: ["create_quiz", "list_quizzes", "read_quiz_results", "lecture_info"],
-		with: ["materials"],
-		words: "出题 练习 测验 自测 题目 选择题 考考 刷题 错题 quiz test practice",
-	},
-	help: { label: "应用帮助", tools: ["app_guide"], words: "怎么 如何 功能 设置 帮助 使用 下载 登录 转写 模型 help" },
-};
-
-function matchGroups(query, groups = GROUPS) {
-	const q = (query ?? "").toLowerCase();
-	if (!q.trim()) return [];
-	return Object.entries(groups)
-		.map(([id, g]) => {
-			const terms = `${g.label} ${g.words} ${g.tools.join(" ")}`.toLowerCase().split(/\s+/);
-			const score = terms.filter((t) => t && (q.includes(t) || t.includes(q))).length;
-			return [id, score];
-		})
-		.filter(([, s]) => s > 0)
-		.sort((a, b) => b[1] - a[1])
-		.map(([id]) => id);
-}
-
-// Loaded with the notes group (via find_tools), so it costs no context until
-// the assistant actually writes notes.
-const NOTE_PLAYBOOK = `写课堂笔记的流程（按顺序执行）：
-1. 定位：lecture_info 看时长、PPT 时间点、已有大纲/笔记；有大纲就 read_timeline，用它做骨架。
-2. 先读字幕：read_transcript 从头按 from_sec 连续分页读完整节课，不能跳段（保存时会检查是否读完）。字幕是笔记的主体依据；已有的笔记最多作参考，不要照搬。边读边记两类位置（带时间）：
-   - 重点：定义、定理/公式/推导步骤、方法流程、例题、老师强调（“重点”“要考”“注意”“记住”）、课堂问答、作业与考试安排；
-   - 疑点：可能识别错的术语/人名/符号、口述的公式（“dp 等于 rho 乘…”）、指着画面说的话（“看这里”“这个图”“如图”）、含糊或前后矛盾处。
-3. 对照 PPT：view_slides 一次传入多个重点/疑点时间（每次 ≤6 个），看当时的 PPT，校正术语、符号、公式、图表。PPT 与字幕冲突时以 PPT 为准；PPT 也看不清的保留疑问。
-4. 查课件：list_courseware 有已解析的课件时，用 search_courseware 按关键词（概念名、公式名、例题名）查相关段落，必要时 read_courseware 读上下文、view_images 看插图，补全推导和准确表述。没有课件就跳过。
-5. 写作并保存：save_note 新建一篇（务必带 lecture_id 和 course_id，不要传 note_id；只有用户明确要求改写某篇时才覆盖），然后在回复里用两三句话说明覆盖了什么、哪些地方存疑，不要把整篇笔记贴进聊天。
-
-写作要求（适用于各类课程）：
-- 只写知识内容，不写“本笔记根据字幕整理”“从 PPT 可以看到”之类的过程描述。
-- 先判断课程类型再组织：
-  · 理工推导：概念 → 公式/定理 → 推导关键步骤 → 适用条件与物理/几何意义 → 例题与解法；
-  · 文史社科：核心论点 → 论据与案例 → 不同观点比较 → 时间线/人物/概念关系；
-  · 语言、编程、实验：规则或语法 → 代码/操作步骤（代码块）→ 常见错误 → 练习；
-  · 研讨、答疑：问题 → 各方观点 → 老师总结。
-- 结构：标题从 ### 开始。有作业/考试/签到/分组安排时，开头写“### 课程提醒”（带明确日期的同时用 mark_schedule 标记）。正文按大纲章节或课堂阶段展开，每个阶段都要覆盖，课堂问答和例题不能漏。结尾写“### 小结”（3–6 条）和“### 自测题”（3–5 道，附简要答案）。
-- 详细程度：不看录像也能学懂，每 10 分钟课程大约 300–600 字；推导写出关键中间步骤，不只给结论。
-- 每个要点后附时间戳 [mm:ss]。信息量大的 PPT（公式页、图表页、总结页，一般 2–6 张）用 view_slides 给出的写法嵌入；引用课件用 search_courseware 给出的链接。
-- 公式一律 LaTeX：行内 $...$，独立公式 $$...$$ 单独成行；公式里不写中文，需要时用 \\text{}。
-- 字幕、PPT、课件都无法确认的内容，用“> ⚠️ 存疑：……”单独标出，不要编造。`;
 
 // ---- schedule grounding ----
 
@@ -224,11 +161,8 @@ async function unread(conv, lectureId) {
  *   the bot's tools (operate.mjs, memory.mjs): more groups and core tools
  */
 export function createTools(conv, pluginGroups = {}, extra = {}) {
-	const own = { ...GROUPS, ...(extra.groups ?? {}) };
-	const all = { ...own, ...pluginGroups };
 	const core = [...CORE, ...(extra.core ?? [])];
 	if (conv.kind === "task") core.push("propose_canvas_note");
-	const plugins = Object.entries(pluginGroups);
 	const saveOutline = async (lectureId, text, before) => {
 		const base = before ?? await get(timelinePath(lectureId));
 		if (!extra.act) {
@@ -244,36 +178,6 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 		});
 	};
 	const tools = [
-		{
-			name: "find_tools",
-			label: "加载工具",
-			description:
-				"Load more tools before using them. Groups: " +
-				Object.entries(own)
-					.map(([id, g]) => `${id} (${g.label}: ${g.tools.join(", ")})`)
-					.join("; ") +
-				(plugins.length ? `. Plugin groups: ${plugins.map(([id, g]) => `${id} (${g.label})`).join("; ")}` : "") +
-				". Pass groups directly when you know them, or a query in the user's words. Loaded tools are callable from your next step.",
-			promptSnippet: `find_tools(groups|query): load tool groups (${Object.keys(own).join(", ")})`,
-			parameters: Type.Object({
-				groups: Type.Optional(Type.Array(Type.Union(Object.keys(all).map((k) => Type.Literal(k))))),
-				query: Type.Optional(Type.String({ description: "What you need to do, e.g. 标记作业截止日期" })),
-			}),
-			execute: async (_id, { groups = [], query }) => {
-				let ids = [...new Set([...groups, ...matchGroups(query, all)])].filter((id) => all[id]);
-				ids = [...new Set(ids.flatMap((id) => [id, ...(all[id]?.with ?? [])]))];
-				if (!ids.length) return text(`没有匹配的工具组。可选：${Object.entries(all).map(([id, g]) => `${id}（${g.label}）`).join("、")}`);
-				const names = [...new Set(ids.flatMap((id) => all[id].tools))];
-				conv.load(names);
-				const describe = (n) => tools.find((x) => x.name === n)?.description ?? plugins.find(([, g]) => n in g.descriptions)?.[1].descriptions[n] ?? "";
-				const lines = names.map((n) => `- ${n}: ${describe(n).split(/(?<=\.)\s/)[0]}`);
-				const playbook = [ids.includes("notes") && NOTE_PLAYBOOK, ids.includes("practice") && QUIZ_PLAYBOOK, ...ids.map((id) => pluginGroups[id]?.playbook)]
-					.filter(Boolean)
-					.map((p) => `\n\n${p}`)
-					.join("");
-				return text(`已加载 ${ids.map((id) => all[id].label).join("、")}，下一步即可调用：\n${lines.join("\n")}${playbook}`, { loaded: names });
-			},
-		},
 		{
 			name: "app_guide",
 			label: "功能介绍",
@@ -384,7 +288,9 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 				let slides = [];
 				try {
 					slides = await get(`/api/lectures/${enc(lecture_id)}/slides`);
-				} catch {}
+				} catch {
+					// Lecture metadata remains useful when the optional slide index is unavailable.
+				}
 				const info = {
 					course: r.course.title,
 					course_id: r.course.id,
@@ -562,7 +468,7 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 		{
 			name: "list_schedule",
 			label: "查看日程",
-			description: "List schedule items (homework, exams, activities) in a date range; open items only unless include_done.",
+			description: "List schedule items (homework, exams, activities) in a date range; include local_note on learning platform assignments. Open items only unless include_done.",
 			parameters: Type.Object({
 				from: Type.Optional(Type.String({ description: "YYYY-MM-DD, default today" })),
 				to: Type.Optional(Type.String()),
@@ -577,7 +483,7 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 				const items = await get(`/api/schedule?${q}`);
 				const rows = items.map(
 					(i) =>
-						`- ${i.due_date} ${weekday(i.due_date)}${i.due_time ? " " + i.due_time : ""} · ${i.title} [${i.kind}${i.done ? " 已完成" : ""}] · ${i.course_title || "无课程"} (id ${i.id}, ${i.source})`,
+						`- ${i.due_date} ${weekday(i.due_date)}${i.due_time ? " " + i.due_time : ""} · ${i.title} [${i.kind}${i.done ? " 已完成" : ""}] · ${i.course_title || "无课程"} (id ${i.id}, ${i.source})${i.local_note ? " · local_note: "+i.local_note : ""}`,
 				);
 				return text(`今天是 ${today()} ${weekday(today())}\n${rows.join("\n") || "这段时间没有日程"}`, { count: items.length });
 			},
@@ -586,19 +492,21 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 			name: "update_schedule",
 			label: "修改日程",
 			description:
-				"Change a schedule item (title, date, done) or remove one you marked by mistake (remove: true; only items with source agent). Items with source lms come from a learning platform: only done can change.",
+				"Change a schedule item (title, date, done) or remove one you marked by mistake (remove: true; only items with source agent). Items with source lms come from a learning platform: change done or a private local_note in separate calls. An empty local_note clears it. Neither edits the platform.",
 			parameters: Type.Object({
 				id: Type.String(),
 				title: Type.Optional(Type.String()),
 				due_date: Type.Optional(Type.String()),
 				due_time: Type.Optional(Type.String()),
 				done: Type.Optional(Type.Boolean()),
+				local_note: Type.Optional(Type.String({description:"Local LMS note, at most 8000 UTF-8 bytes"})),
 				remove: Type.Optional(Type.Boolean()),
 			}),
 			execute: async (_id, { id, remove, ...patch }) => {
 				const path = scheduleItemPath(id);
 				const it = await get(path);
 				if (remove) {
+					if (patch.local_note !== undefined) throw Error("请单独修改本地备注");
 					if (it.source === "lms") throw new Error("这条作业来自学习平台，不能删除；用户可以在日程页把它从日程隐藏。");
 					if (it.source !== "agent") throw new Error("这条是用户自己添加的，不能删除；请让用户在日程页处理。");
 					if (!extra.act) throw Error("删除日程需要用户通过确认卡应用");
@@ -609,7 +517,14 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 					});
 				}
 				if (!extra.act && it.source !== "agent") throw Error("修改原日程需要用户通过确认卡应用");
-				if (it.source === "lms" && Object.keys(patch).some(key => key !== "done")) throw Error("平台日程仅可修改完成状态");
+				if (patch.local_note !== undefined){
+					if(it.source!=="lms"||Object.keys(patch).length!==1||typeof patch.local_note!=="string"||Buffer.byteLength(patch.local_note)>8000)throw Error("本地备注仅适用于平台作业，请单独修改");
+					const before=it.local_note??"", after=patch.local_note.trim()?patch.local_note:"";
+					const edit=(from,to)=>({type:"edit_schedule",id,patch:{local_note:to},expected:{local_note:from}});
+					return extra.act({forceConfirm:true,kind:"schedule",title:`修改「${it.title}」本地备注`,doneTitle:"已保存本地备注",
+					  lines:[`${before} → ${after}`],op:edit(before,after),undo:edit(after,before),said:()=>"本地备注已更新"});
+				}
+				if (it.source === "lms" && Object.keys(patch).some(key => key !== "done")) throw Error("平台作业仅可单独修改完成状态或本地备注");
 				if (patch.title !== undefined) patch.title = patch.title.trim();
 				const original = Object.fromEntries(Object.keys(patch).map(key => [key, it[key]]));
 				const expected = Object.fromEntries(["source","kind","course_id","title","due_date","due_time","done"].map(key => [key, it[key]]));
@@ -675,7 +590,7 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 		{
 			name: "read_courseware",
 			label: "阅读课件",
-			description: "Read the parsed Markdown of a courseware file, paged by offset (characters); search_courseware gives offsets of relevant passages.",
+			description: "Read the parsed Markdown of a courseware file, paged by offset (UTF-16 units); search_courseware gives offsets of relevant passages.",
 			parameters: Type.Object({
 				lecture_id: Type.String(),
 				file: Type.String({ description: "path or name from list_courseware" }),
@@ -871,7 +786,7 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 				id: Type.String(), title: Type.String(), text: Type.String(),
 			}),
 			execute: async (callId, {kind, id, title, text: body}) => {
-				const board = kind === "lecture" ? await readStudyCanvas(id) : await readNotebookCanvas(id);
+				const board = kind === "lecture" ? await readStudyCanvas(await lectureCanvasId(id)) : await readNotebookCanvas(id);
 				const layer = board.layers.find(layer => layer.visible && !layer.locked);
 				if (!layer) throw Error("画布没有可放置草稿的图层");
 				const task = createHash("sha256").update(conv.session.sessionId + "/" + callId).digest("hex").slice(0, 32);
@@ -885,7 +800,9 @@ export function createTools(conv, pluginGroups = {}, extra = {}) {
 		});
 	}
 	tools.push(...(extra.tools ?? []));
-	return tools.map((t) => guard(conv, { ...t, exposure: core.includes(t.name) ? undefined : "deferred" }));
+	tools.unshift(discoveryTool(conv, pluginGroups, extra.groups, tools));
+	const context = new ExecutionContext("pi", {identity: conv.session?.sessionId, receiptScope: conv.session?.sessionId});
+	return new ToolRegistry(context, tools.map((t) => guard(conv, { ...t, exposure: core.includes(t.name) ? undefined : "deferred" }))).piTools();
 }
 
 // ---- harness ----
@@ -911,6 +828,7 @@ export function guard(conv, tool) {
 		...tool,
 		execute: async (id, params, signal, ...rest) => {
 			const kind = WRITE_TOOLS[tool.name];
+			if (conv.replaying && kind) throw new Error("重新生成时仅可读取，请在新消息中确认写入。");
 			const scheduled = conv.kind === "task" || Boolean(conv.writes);
 			if (scheduled && kind) {
 				throw new Error(`这个定时任务没有被允许「${TASK_WRITES[kind]}」，${tool.name} 已拒绝。不要再尝试写入，把结果写在总结里。`);

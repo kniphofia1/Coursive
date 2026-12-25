@@ -14,10 +14,10 @@ func TestLessonJournalAndMemoryTravelWithTheFullLibrary(t *testing.T) {
 	remote := t.TempDir()
 	configureTest(t, a, remote)
 	configureTest(t, b, remote)
-	writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+	writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 	event := `{"format":1,"parent":null,"fields":{"course":"local-pilot","revision":1},"sources":{},"attempts":[]}`
 	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(event)))
-	journal := filepath.Join("workspaces", "course-tutor", "course-"+courseHash("local-pilot"), name)
+	journal := filepath.Join(testContent, "learning-events", name)
 	writeFolderTest(t, root, journal, event)
 	memory := "agent/bot/memory/courses/local-pilot.md"
 	writeFolderTest(t, a.Roots.Data, memory, "prefer examples in this course")

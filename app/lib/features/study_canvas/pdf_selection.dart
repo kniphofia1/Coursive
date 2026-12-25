@@ -72,7 +72,8 @@ class PdfTextGeometry {
     Offset from,
     Offset to,
   ) {
-    if (size.isEmpty || !(Offset.zero & size).contains(from)) return null;
+    final sheet = Offset.zero & size;
+    if (size.isEmpty || !sheet.contains(from) || !sheet.contains(to)) return null;
     final a = _nearest(from, size, initial: true),
         b = _nearest(to, size, initial: false);
     if (a == null || b == null) return null;
@@ -169,7 +170,11 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
       _from!,
       _to!,
     );
-    setState(() => _value = selection);
+    final before = _value?.toJson()['utf16_range'] as List<int>?;
+    final after = selection?.toJson()['utf16_range'] as List<int>?;
+    if (before?.first != after?.first || before?.last != after?.last) {
+      setState(() => _value = selection);
+    }
     if (!_ended) return;
     _from = null;
     if (geometry.isEmpty) widget.unavailable(true);

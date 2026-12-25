@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
 	"github.com/walkerkiller/coursive/daemon/internal/pdftest"
 )
@@ -21,10 +22,10 @@ func boundDraft(f *appFixture, scope string, ops []map[string]any, want int) map
 	return f.call("POST", "/desk/tool/propose", scope, map[string]any{"base": m["base"], "title": "Review", "operations": ops}, want).(map[string]any)
 }
 func TestDeskAnnotationAnchorsDistinguishHiddenAndMissingCards(t *testing.T) {
-	doc := library.StudyDocument{
-		Layers: []library.StudyLayer{{ID: "main", Visible: true}, {ID: "hidden"}},
-		Objects: []library.StudyObject{
-			{ID: "note", Layer: "main", Type: "text", Generation: "markdown-annotation", Sources: []library.StudyAnchor{
+	doc := board.StudyDocument{
+		Layers: []board.StudyLayer{{ID: "main", Visible: true}, {ID: "hidden"}},
+		Objects: []board.StudyObject{
+			{ID: "note", Layer: "main", Type: "text", Generation: "markdown-annotation", Sources: []board.StudyAnchor{
 				{ObjectID: "sheet", Quote: "visible"}, {ObjectID: "sheet", Quote: "former text"},
 				{ObjectID: "private", Quote: "hidden"}, {ObjectID: "deleted", Quote: "saved quote"},
 			}},
@@ -47,8 +48,8 @@ func TestDeskAnnotationAnchorsDistinguishHiddenAndMissingCards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc.Objects[1].Collapsed = tc.collapsed
-			doc.Strokes = []library.StudyStroke{{Layer: tc.layer, Anchor: "sheet", Page: tc.page, Points: points}}
-			m := deskCanvasMap(doc, deskGrant{}, 0, "")
+			doc.Strokes = []board.StudyStroke{{Layer: tc.layer, Anchor: "sheet", Page: tc.page, Points: points}}
+			m := (&Server{}).deskCanvasMap(doc, deskGrant{}, 0, "")
 			cards := m["cards"].([]map[string]any)
 			if cards[1]["anchored_ink"] != tc.want || (len(m["ink_bounds"].([]inkBox)) > 0) != tc.want {
 				t.Fatalf("inconsistent ink visibility: %v", m)
@@ -182,7 +183,7 @@ func TestRejectedMaterialAcceptanceLeavesNoAssetBatch(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	doc.Objects = append(doc.Objects, library.StudyObject{ID: "mine", Type: "text", Layer: "main", Text: "edit", W: 200, H: 150})
+	doc.Objects = append(doc.Objects, board.StudyObject{ID: "mine", Type: "text", Layer: "main", Text: "edit", W: 200, H: 150})
 	if _, e = f.server.Lib.SaveStudyCanvas(ctx, raw, doc); e != nil {
 		t.Fatal(e)
 	}
@@ -302,5 +303,24 @@ func TestSplitAnswerPreviewMatchesAcceptedBounds(t *testing.T) {
 		if card.Y != op["y"] || card.H != op["initial_height"] || card.W != op["initial_width"] || card.Text != ops[i]["text"] || (i > 0 && doc.Objects[i-1].Y+doc.Objects[i-1].H >= card.Y) {
 			t.Fatalf("card %d: preview %+v, accepted %+v", i, op, card)
 		}
+	}
+}
+
+func TestDeskPDFAnnotationIsAPassageNote(t *testing.T) {
+	doc := board.StudyDocument{
+		Layers: []board.StudyLayer{{ID: "main", Visible: true}},
+		Objects: []board.StudyObject{
+			{ID: "pdf", Layer: "main", Type: "pdfdoc", Page: 2, Text: "Page 2"},
+			{ID: "aside", Layer: "main", Type: "text", Text: "My note", Generation: "pdf-annotation", Sources: []board.StudyAnchor{{ObjectID: "pdf", Page: 2, Quote: "Page 2"}}},
+			{ID: "other", Layer: "main", Type: "conversation", Generation: "pdf-annotation"},
+		},
+	}
+	notes := deskAnnotations(doc)
+	if len(notes) != 1 || notes[0]["kind"] != "passageNote" || notes[0]["highlight"] != true || notes[0]["card_id"] != "aside" {
+		t.Fatalf("unexpected PDF notes: %v", notes)
+	}
+	anchors := notes[0]["anchors"].([]map[string]any)
+	if len(anchors) != 1 || anchors[0]["page"] != 2 || anchors[0]["status"] != "linked" {
+		t.Fatalf("unexpected anchors: %v", anchors)
 	}
 }

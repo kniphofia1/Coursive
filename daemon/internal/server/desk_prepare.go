@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/asr"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 )
 
@@ -34,7 +34,7 @@ type deskPreparation struct {
 	Options     mineru.Options `json:"-"`
 }
 
-func (s *Server) deskParser() library.MaterialParser {
+func (s *Server) deskParser() canvas.MaterialParser {
 	if s.bridge.parser != nil {
 		return s.bridge.parser
 	}
@@ -44,7 +44,7 @@ func (s *Server) deskParser() library.MaterialParser {
 	return nil
 }
 func (s *Server) describePreparation(ctx context.Context, q studyTaskInput) (*deskPreparation, error) {
-	f, e := s.Lib.OpenFolderMaterial(ctx, q.Canvas, q.Path)
+	f, e := s.Lib.Boards.OpenFolderMaterial(ctx, q.Canvas, q.Path)
 	if e != nil {
 		return nil, materialError(e)
 	}
@@ -54,14 +54,14 @@ func (s *Server) describePreparation(ctx context.Context, q studyTaskInput) (*de
 		return nil, e
 	}
 	v := &deskPreparation{Size: fi.Size()}
-	limit := library.LocalVideoLimit
+	limit := canvas.LocalVideoLimit
 	if q.Action == "mineru" {
 		parser := s.deskParser()
 		if parser == nil {
 			return nil, apiError{503, "MinerU 不可用"}
 		}
 		st := parser.Status()
-		summary, e := s.Lib.CanvasSummaryOf(ctx, q.Canvas)
+		summary, e := s.Lib.Boards.CanvasSummaryOf(ctx, q.Canvas)
 		if e != nil {
 			return nil, e
 		}
@@ -84,7 +84,7 @@ func (s *Server) describePreparation(ctx context.Context, q studyTaskInput) (*de
 		}
 	}
 	if fi.Size() > limit {
-		return nil, library.ErrStudyLimit
+		return nil, canvas.ErrStudyLimit
 	}
 	v.Fingerprint, e = deskFileHash(io.LimitReader(f, limit+1))
 	return v, e
@@ -103,7 +103,7 @@ func (s *Server) checkPreparation(ctx context.Context, q studyTaskInput, approve
 // The folder parser provides an immutable local snapshot. Check its bytes
 // against the approval before even asking the provider for an upload ticket.
 type reviewedDeskParser struct {
-	library.MaterialParser
+	canvas.MaterialParser
 	expected *deskPreparation
 }
 
@@ -175,7 +175,7 @@ func (s *Server) runPreparation(ctx context.Context, a *appAction, q studyTaskIn
 		return s.checkPreparation(ctx, q, expected)
 	}
 	guarded := mineru.ReviewUpload(ctx, expected.Mode, expected.Options, expected.Credential, gate)
-	info, e := s.Lib.PrepareFolderPDF(guarded, q.Canvas, q.Path, reviewedDeskParser{s.deskParser(), expected})
+	info, e := s.Lib.Boards.PrepareFolderPDF(guarded, q.Canvas, q.Path, reviewedDeskParser{s.deskParser(), expected})
 	if e != nil {
 		return nil, e
 	}
@@ -202,7 +202,7 @@ func (s *Server) prepareLocalTranscript(ctx context.Context, q studyTaskInput, e
 		return nil, e
 	}
 	defer os.RemoveAll(dir)
-	f, e := s.Lib.OpenFolderMaterial(ctx, q.Canvas, q.Path)
+	f, e := s.Lib.Boards.OpenFolderMaterial(ctx, q.Canvas, q.Path)
 	if e != nil {
 		return nil, e
 	}
@@ -255,10 +255,10 @@ func (s *Server) prepareLocalTranscript(ctx context.Context, q studyTaskInput, e
 		suffix += fmt.Sprintf("-%d-%d", offset, q.Range[1])
 	}
 	out := strings.TrimSuffix(q.Path, path.Ext(q.Path)) + ".asr-" + suffix + ".srt"
-	item, e := s.Lib.UploadDeskTranscript(ctx, q.Canvas, out, strings.NewReader(body.String()))
+	item, e := s.Lib.Boards.UploadDeskTranscript(ctx, q.Canvas, out, strings.NewReader(body.String()))
 	created := e == nil
-	if errors.Is(e, library.ErrStudyConflict) {
-		saved, readErr := s.Lib.OpenFolderMaterial(ctx, q.Canvas, out)
+	if errors.Is(e, canvas.ErrStudyConflict) {
+		saved, readErr := s.Lib.Boards.OpenFolderMaterial(ctx, q.Canvas, out)
 		if readErr == nil {
 			sum, readErr := deskFileHash(saved)
 			saved.Close()

@@ -6,10 +6,9 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/lms"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
@@ -26,7 +25,7 @@ func (s *Server) lmsRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if len(s.lmsSources()) == 0 {
 			return nil, lmsErr(lms.ErrNoSource)
 		}
-		go s.lmsSync(s.Ctx)
+		s.spawn(func() { s.lmsSync(s.Ctx) })
 		return ok(), nil
 	})
 	h("GET /api/lms/course", func(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -157,23 +156,23 @@ func (s *Server) lmsDownload(_ http.ResponseWriter, r *http.Request) (any, error
 	if name == "" {
 		return nil, lmsErr(lms.ErrNotFound)
 	}
-	rel := "学习平台/" + library.Sanitize(name, "课程-"+in.Course)
+	rel := s.Lib.Native.Snapshot().Personal().Dir() + "/materials/学习平台/" + canvas.Sanitize(name, "课程-"+in.Course)
 	linked := s.LMS.LinkedCourse(in.Source, in.Course)
 	if c := linked; c != "" {
-		if dir, err := s.Lib.EnsureCourse(ctx, c); err == nil {
-			rel = dir + "/学习平台"
+		if dir, err := s.Lib.Courses.EnsureCourse(ctx, c); err == nil {
+			rel = dir + "/materials/学习平台"
 		}
 	}
 	// Finish the file even if the app stops waiting.
 	dctx, cancel := context.WithTimeout(s.Ctx, 15*time.Minute)
 	defer cancel()
-	p, err := s.LMS.Download(dctx, in.Source, in.Course, in.File, s.Lib.Abs(rel))
+	p, err := s.LMS.Download(dctx, in.Source, in.Course, in.File, s.Lib.Boards.Abs(rel))
 	if err != nil {
 		return nil, lmsErr(err)
 	}
 	source := rel + "/" + filepath.Base(p)
-	if linked != "" && strings.HasPrefix(rel, "courses/") {
-		if err := s.Lib.PublishPlatformMaterial(dctx, linked, source); err != nil {
+	if linked != "" {
+		if err := s.Lib.Courses.PublishPlatformMaterial(dctx, linked, source); err != nil {
 			return nil, materialError(err)
 		}
 	}
@@ -215,7 +214,7 @@ func (s *Server) lmsItems(ctx context.Context, q store.ScheduleQuery) []store.Sc
 // lmsScheduleEntry maps a learning-platform item onto the schedule shape the
 // clients already read.
 func lmsScheduleEntry(it lms.Item, courseTitle string) store.ScheduleItem {
-	return store.ScheduleItem{ID: it.ID, Kind: "homework", Title: it.Title, Detail: it.Detail, DueDate: it.DueDate,
+	return store.ScheduleItem{LocalNote: it.Note, ID: it.ID, Kind: "homework", Title: it.Title, Detail: it.Detail, DueDate: it.DueDate,
 		DueTime: it.DueTime, CourseID: it.CourseID, TMs: -1, Source: "lms", Done: it.Done, CreatedAt: it.UpdatedAt,
 		UpdatedAt: it.UpdatedAt, CourseTitle: courseTitle, URL: it.URL}
 }
@@ -261,6 +260,21 @@ func (s *Server) patchLMSItem(r *http.Request, id string) (any, error) {
 	rawBase, hasBase := p["base"]
 	var err error
 	switch {
+	case (len(p) == 1 || len(p) == 2 && hasBase) && p["local_note"] != nil:
+		note, ok := p["local_note"].(string)
+		if !ok || len(note) > 8000 {
+			return nil, badRequest("本地备注无效")
+		}
+		var base *string
+		if hasBase {
+			snapshot, _ := rawBase.(map[string]any)
+			previous, ok := snapshot["local_note"].(string)
+			if !ok || len(snapshot) != 1 {
+				return nil, badRequest("本地备注确认记录无效")
+			}
+			base = &previous
+		}
+		err = s.LMS.SetNoteIfCurrent(id, note, base)
 	case isDone && (len(p) == 1 || (len(p) == 2 && hasBase)):
 		var base *lms.CompletionBase
 		if hasBase {
@@ -280,7 +294,7 @@ func (s *Server) patchLMSItem(r *http.Request, id string) (any, error) {
 	case len(p) == 1 && isHidden && !hidden:
 		err = s.LMS.Unhide(id)
 	default:
-		return nil, badRequest("学习平台的作业只能标记完成；其他内容请在学习平台中修改")
+		return nil, badRequest("学习平台的作业只能标记完成或修改本地备注；其他内容请在学习平台中修改")
 	}
 	if err != nil {
 		return nil, lmsErr(err)

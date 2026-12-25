@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/core/models.dart';
 import 'package:coursive/features/study_canvas/study_canvas.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
+
 import 'support/study_canvas.dart' as fixture;
+import 'support/study_plugins.dart' show fillWithPlugin;
 
 class AnswerApi extends fixture.FixtureApi {
   AnswerApi(super.doc, {this.sources = const []});
@@ -49,8 +51,7 @@ class ShelfPlayer extends fixture.FixturePlayer {
   final chapters = [
     Chapter({'idx': 0, 'start_ms': 0, 'end_ms': 12000, 'title': '存储层次'}),
   ];
-  @override
-  final notes = <Note>[];
+
   int? sought;
   @override
   int segmentAt(int ms) => segments.lastIndexWhere((s) => s.startMs <= ms);
@@ -59,6 +60,30 @@ class ShelfPlayer extends fixture.FixturePlayer {
 }
 
 void main() {
+  testWidgets('pasting a drawer answer cannot displace the last plugin slot', (t) async {
+    final api = AnswerApi(StudyDocument().json());
+    final key = await fixture.open(t, api);
+    await t.tap(find.byKey(const ValueKey('study-ai-tab')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('drawer-input')), '讲解例题');
+    await t.tap(find.byTooltip('发送问题'));
+    await t.pumpAndSettle();
+    final d = key.currentState!.document!;
+    fillWithPlugin(d);
+    final before = (d.edit, d.debugUndoDepth, d.cards.length);
+    final paste = find.byTooltip('贴到画布');
+    await t.tap(paste);
+    await t.pumpAndSettle();
+    expect((d.edit, d.debugUndoDepth, d.cards.length), before);
+    expect(paste, findsOneWidget);
+    d.cards.removeLast();
+    await t.tap(paste);
+    await t.pumpAndSettle();
+    expect(d.cards.last.pinnedAnswer, isTrue);
+    expect(d.cards.length + d.pluginObjects.length, 2000);
+    await fixture.close(t);
+  });
+
   test('note Markdown becomes headings, lists, code and paragraphs', () {
     final blocks = studyBlocksFromMarkdown(
       '# 缓存\n命中率高。\n\n- 时间局部性\n- 空间局部性\n\n1. 查标签\n2. 比较\n\n```c\nint x;\n```',
@@ -125,44 +150,70 @@ void main() {
     await t.pumpAndSettle();
   });
 
-  testWidgets('notebook and lecture menus offer the same working actions', (t) async {
+  testWidgets('notebook and lecture menus offer the same working actions', (
+    t,
+  ) async {
     final menus = <List<String>>[];
     var created = 0;
     for (final notebook in [false, true]) {
       final api = AnswerApi(StudyDocument().json());
-      api.responses['${api.notebookCanvasPath('fixture')}/document'] = api.doc;
-      await fixture.open(t, api, notebook: notebook, onNewCanvas: () => created++);
+      api.responses['${api.canvasPath('fixture')}/document'] = api.doc;
+      await fixture.open(
+        t,
+        api,
+        notebook: notebook,
+        onNewCanvas: () => created++,
+      );
       await t.tap(find.byTooltip('画布菜单'));
       await t.pumpAndSettle();
-      menus.add(t.widgetList<PopupMenuItem<String>>(find.byType(PopupMenuItem<String>))
-          .where((item) => item.value != null)
-          .map((item) => item.value!).toList());
+      menus.add(
+        t
+            .widgetList<PopupMenuItem<String>>(
+              find.byType(PopupMenuItem<String>),
+            )
+            .where((item) => item.value != null)
+            .map((item) => item.value!)
+            .toList(),
+      );
       await t.tap(find.text('新建空白画布'));
       await t.pumpAndSettle();
       await fixture.close(t);
     }
-    expect(menus.first, ['sessions', 'desk', 'record', 'paste', 'fork', 'brush', 'links', 'export', 'new-canvas']);
+    expect(menus.first, [
+      'plugins',
+      'find',
+      'sessions',
+      'desk',
+      'record',
+      'paste',
+      'fork',
+      'brush',
+      'links',
+      'export',
+      'new-canvas',
+    ]);
     expect(menus.last, menus.first);
     expect(created, 2);
   });
 
-  testWidgets('a lecture canvas switches to the video page from the video tools', (
-    t,
-  ) async {
-    var classic = 0;
-    await fixture.open(
-      t,
-      AnswerApi(StudyDocument().json()),
-      onClassic: () => classic++,
-    );
-    await t.tap(find.byTooltip('页面与材料'));
-    await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(ListTile, '视频'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('切换到视频页'));
-    await t.pumpAndSettle();
-    expect(classic, 1);
-  });
+  testWidgets(
+    'a lecture canvas switches to the video page from the video tools',
+    (t) async {
+      var classic = 0;
+      await fixture.open(
+        t,
+        AnswerApi(StudyDocument().json()),
+        onClassic: () => classic++,
+      );
+      await t.tap(find.byTooltip('页面与材料'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(ListTile, '视频'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('切换到视频页'));
+      await t.pumpAndSettle();
+      expect(classic, 1);
+    },
+  );
 
   testWidgets(
     'drawer restores complete answers and ignores historical canvas operations',
@@ -214,7 +265,7 @@ void main() {
       final api = AnswerApi(
         doc.json(),
         sources: [
-          {'kind': 'text', 'object_id': 'text', 'quote': '课程原文'},
+          {'kind': 'text', 'objectId': 'text', 'quote': '课程原文'},
         ],
       );
       final key = await fixture.open(t, api);
@@ -288,36 +339,33 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await t.pumpAndSettle();
   });
-  test(
-    'PDF page ink survives persistence',
-    () {
-      final d = StudyDocument()
-        ..cards.add(
-          StudyCard(
-            id: 'pdf',
-            type: 'pdfdoc',
-            layer: 'main',
-            rect: const Rect.fromLTWH(0, 0, 600, 800),
-            page: 1,
-            pageCount: 2,
-          ),
-        );
-      final ink = StudyStroke(
-        id: 'ink',
-        layer: 'main',
-        points: [const InkPoint(Offset(30, 30), .5)],
-        color: 0xff000000,
-        width: 3,
-        anchor: 'pdf',
-        page: 1,
+  test('PDF page ink survives persistence', () {
+    final d = StudyDocument()
+      ..cards.add(
+        StudyCard(
+          id: 'pdf',
+          type: 'pdfdoc',
+          layer: 'main',
+          rect: const Rect.fromLTWH(0, 0, 600, 800),
+          page: 1,
+          pageCount: 2,
+        ),
       );
-      d.strokes.add(ink);
-      expect(d.strokeVisible(ink), true);
-      d.cards.first.page = 2;
-      expect(d.strokeVisible(ink), false);
-      expect(d.erase(const Offset(30, 30), const Offset(35, 35), 20), false);
-      final reopened = StudyDocument.fromJson(d.json());
-      expect(reopened.strokes.first.page, 1);
-    },
-  );
+    final ink = StudyStroke(
+      id: 'ink',
+      layer: 'main',
+      points: [const InkPoint(Offset(30, 30), .5)],
+      color: 0xff000000,
+      width: 3,
+      anchor: 'pdf',
+      page: 1,
+    );
+    d.strokes.add(ink);
+    expect(d.strokeVisible(ink), true);
+    d.cards.first.page = 2;
+    expect(d.strokeVisible(ink), false);
+    expect(d.erase(const Offset(30, 30), const Offset(35, 35), 20), false);
+    final reopened = StudyDocument.fromJson(d.json());
+    expect(reopened.strokes.first.page, 1);
+  });
 }

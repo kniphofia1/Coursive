@@ -7,11 +7,16 @@ import '../../core/models.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/page_fab.dart';
 import '../../widgets/report_screen.dart';
+import '../../widgets/selection.dart';
 import '../../widgets/states.dart';
 import 'schedule_store.dart';
+import 'schedule_import.dart';
 import 'schedule_kind.dart';
 import 'schedule_widgets.dart';
 import '../../l10n/l10n.dart';
+
+/// Below this width the title stacks above the import menu and filter.
+const _inlineHeaderMinWidth = 400.0;
 
 /// Month calendar beside an agenda of homework, exams and activities.
 class SchedulePage extends StatefulWidget {
@@ -27,10 +32,12 @@ class _SchedulePageState extends State<SchedulePage> {
   bool _monthOpen = false;
   final _keys = <String, GlobalKey>{};
   late final ScheduleFocus _focus;
+  final _pick = SelectionController();
 
   @override
   void initState() {
     super.initState();
+    _pick.addListener(() => setState(() {}));
     _focus = context.read<ScheduleFocus>()..addListener(_onFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onFocus());
   }
@@ -38,6 +45,7 @@ class _SchedulePageState extends State<SchedulePage> {
   @override
   void dispose() {
     _focus.removeListener(_onFocus);
+    _pick.dispose();
     super.dispose();
   }
 
@@ -56,8 +64,63 @@ class _SchedulePageState extends State<SchedulePage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final c = _keys[isoDate(_selected)]?.currentContext;
-      if (c != null) Scrollable.ensureVisible(c, duration: Motion.long2, curve: Motion.emphasized, alignment: 0.05);
+      if (c != null) {
+        Scrollable.ensureVisible(
+          c,
+          duration: Motion.long2,
+          curve: Motion.emphasized,
+          alignment: 0.05,
+        );
+      }
     });
+  }
+
+  /// Marks done or not done, or deletes, the picked items. Deleted items
+  /// come back with Undo; platform assignments are hidden instead.
+  Future<void> _bulk(ScheduleStore store, String action) async {
+    final picked = store.items.where((i) => _pick.contains(i.id)).toList();
+    final targets = switch (action) {
+      'done' => picked.where((i) => !i.done),
+      'undone' => picked.where((i) => i.done),
+      _ => picked,
+    }.toList();
+    if (targets.isEmpty) return;
+    if (action == 'delete' &&
+        !await confirmBulkDelete(
+          context,
+          targets.length,
+          l10n.scheduleBulkDeleteBody,
+        )) {
+      return;
+    }
+    final byId = {for (final i in targets) i.id: i};
+    final removed = <ScheduleItem>[];
+    final r = await runForEach(byId.keys, (id) async {
+      final it = byId[id]!;
+      if (action == 'delete') {
+        await store.remove(it);
+        removed.add(it);
+      } else {
+        await store.patch(it, {'done': action == 'done'});
+      }
+    });
+    if (!mounted) return;
+    _pick.end();
+    showBulkResult(
+      context,
+      switch (action) {
+        'done' => l10n.commonDone,
+        'undone' => l10n.scheduleMarkedUndone,
+        _ => l10n.commonDeleted,
+      },
+      r,
+      action: removed.isEmpty ? null : l10n.commonUndo,
+      onAction: removed.isEmpty
+          ? null
+          : () => runForEach([
+              for (final i in removed) i.id,
+            ], (id) => store.restore(removed.firstWhere((i) => i.id == id))),
+    );
   }
 
   /// Width the page needs for the calendar beside the agenda; the docked
@@ -65,7 +128,9 @@ class _SchedulePageState extends State<SchedulePage> {
   static const double _twoColumnWidth = 760;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) => _build(context, box.maxWidth >= _twoColumnWidth));
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => _build(context, box.maxWidth >= _twoColumnWidth),
+  );
 
   Widget _build(BuildContext context, bool wide) {
     final store = context.watch<ScheduleStore>();
@@ -74,27 +139,119 @@ class _SchedulePageState extends State<SchedulePage> {
     final open = store.items.where((i) => !i.done).length;
     final overdue = store.items.where((i) => i.overdue).length;
 
-    final header = Padding(
-      padding: EdgeInsets.fromLTRB(wide ? Space.xl : Space.lg, wide ? Space.xl : Space.lg, Space.lg, Space.sm),
-      child: Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(l10n.commonSchedule, style: tt.headlineMedium),
-            const SizedBox(height: 2),
-            Text(
-              [open == 0 ? l10n.scheduleNoTodos : l10n.scheduleOpenTodos(open), if (overdue > 0) l10n.scheduleOverdue(overdue)].join(' · '),
-              style: tt.bodyMedium?.copyWith(color: overdue > 0 ? cs.error : cs.onSurfaceVariant),
-            ),
-          ]),
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(l10n.commonSchedule, style: context.pageTitleStyle),
+        const SizedBox(height: 2),
+        Text(
+          [
+            open == 0 ? l10n.scheduleNoTodos : l10n.scheduleOpenTodos(open),
+            if (overdue > 0) l10n.scheduleOverdue(overdue),
+          ].join(' · '),
+          style: tt.bodyMedium?.copyWith(
+            color: overdue > 0 ? cs.error : cs.onSurfaceVariant,
+          ),
         ),
+      ],
+    );
+    final today = isoDate(dayOf(DateTime.now()));
+    // What the agenda shows, which 全选 picks.
+    final visible = [
+      for (final i in store.items)
+        if (_all || i.overdue || (!i.done && i.dueDate.compareTo(today) >= 0))
+          i,
+    ];
+    final picked = visible.where((i) => _pick.contains(i.id)).toList();
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: Space.xs,
+      children: [
+        if (visible.isNotEmpty && !_pick.active)
+          SelectionStartButton(onPressed: _pick.start),
+        ScheduleImportMenu(store: store),
         SegmentedButton<bool>(
           showSelectedIcon: false,
-          segments: [ButtonSegment(value: false, label: Text(l10n.scheduleTodos)), ButtonSegment(value: true, label: Text(l10n.commonAll))],
+          segments: [
+            ButtonSegment(value: false, label: Text(l10n.scheduleTodos)),
+            ButtonSegment(value: true, label: Text(l10n.commonAll)),
+          ],
           selected: {_all},
           onSelectionChanged: (s) => setState(() => _all = s.first),
         ),
-      ]),
+      ],
     );
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(
+        wide ? Space.xl : Space.lg,
+        wide ? Space.xl : Space.lg,
+        Space.lg,
+        Space.sm,
+      ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth <
+              MediaQuery.textScalerOf(context).scale(_inlineHeaderMinWidth)) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                heading,
+                const SizedBox(height: Space.xs),
+                actions,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: heading),
+              Flexible(child: actions),
+            ],
+          );
+        },
+      ),
+    );
+
+    final selectionBar = !_pick.active
+        ? null
+        : Padding(
+            padding: EdgeInsets.fromLTRB(
+              wide ? Space.xl - Space.xs : Space.md,
+              0,
+              Space.lg,
+              Space.sm,
+            ),
+            child: SelectionBar(
+              count: picked.length,
+              allSelected: picked.length == visible.length,
+              onClose: _pick.end,
+              onToggleAll: () => _pick.toggleAll(visible.map((i) => i.id)),
+              actions: [
+                SelectionAction(
+                  icon: Icons.task_alt_rounded,
+                  label: l10n.selectionMarkDone,
+                  onPressed: picked.any((i) => !i.done)
+                      ? () => _bulk(store, 'done')
+                      : null,
+                ),
+                SelectionAction(
+                  icon: Icons.radio_button_unchecked_rounded,
+                  label: l10n.scheduleMarkUndone,
+                  onPressed: picked.any((i) => i.done)
+                      ? () => _bulk(store, 'undone')
+                      : null,
+                ),
+                SelectionAction(
+                  icon: Icons.delete_outline_rounded,
+                  label: l10n.commonDelete,
+                  destructive: true,
+                  onPressed: picked.isEmpty
+                      ? null
+                      : () => _bulk(store, 'delete'),
+                ),
+              ],
+            ),
+          );
 
     final calendar = _MonthCalendar(
       month: _month,
@@ -109,48 +266,83 @@ class _SchedulePageState extends State<SchedulePage> {
     final agenda = !store.loaded
         ? const CenteredLoader()
         : store.items.isEmpty
-            ? EmptyState(
-                icon: Icons.event_available_outlined,
-                title: l10n.scheduleEmpty,
-                body: l10n.scheduleEmptyBody,
-                action: FilledButton.tonalIcon(
-                  onPressed: () => showScheduleEditor(context, day: _selected),
-                  icon: const Icon(Icons.add_rounded),
-                  label: Text(l10n.scheduleAdd),
-                ),
-              )
-            : _Agenda(items: store.items, all: _all, selected: _selected, keys: _keys, onSelect: _select);
+        ? EmptyState(
+            icon: Icons.event_available_outlined,
+            title: l10n.scheduleEmpty,
+            body: l10n.scheduleEmptyBody,
+          )
+        : SelectionScope(
+            controller: _pick,
+            child: _Agenda(
+              items: store.items,
+              all: _all,
+              selected: _selected,
+              keys: _keys,
+              onSelect: _select,
+            ),
+          );
 
     return ReportScreen(
-      value: {'screen': l10n.commonSchedule, 'open_items': '$open', 'overdue': '$overdue', 'selected_day': isoDate(_selected)},
+      value: {
+        'screen': l10n.commonSchedule,
+        'open_items': '$open',
+        'overdue': '$overdue',
+        'selected_day': isoDate(_selected),
+      },
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        floatingActionButton: PageFab(
-          child: FloatingActionButton.extended(
-            heroTag: 'schedule-add',
-            onPressed: () => showScheduleEditor(context, day: _selected.isBefore(dayOf(DateTime.now())) ? null : _selected),
-            icon: const Icon(Icons.add_rounded),
-            label: Text(l10n.commonNew),
-          ),
-        ),
-        body: wide
-            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                header,
-                Expanded(
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.md, Space.xl),
-                      child: SizedBox(width: 340, child: calendar),
-                    ),
-                    Expanded(child: agenda),
-                  ]),
+        floatingActionButton: _pick.active
+            ? null
+            : PageFab(
+                child: FloatingActionButton.extended(
+                  heroTag: 'schedule-add',
+                  onPressed: () => showScheduleEditor(
+                    context,
+                    day: _selected.isBefore(dayOf(DateTime.now()))
+                        ? null
+                        : _selected,
+                  ),
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(l10n.commonNew),
                 ),
-              ])
-            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                header,
-                Padding(padding: const EdgeInsets.symmetric(horizontal: Space.md), child: calendar),
-                Expanded(child: agenda),
-              ]),
+              ),
+        body: wide
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  ?selectionBar,
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            Space.xl,
+                            Space.sm,
+                            Space.md,
+                            Space.xl,
+                          ),
+                          child: SizedBox(width: 340, child: calendar),
+                        ),
+                        Expanded(child: agenda),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  header,
+                  ?selectionBar,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                    child: calendar,
+                  ),
+                  Expanded(child: agenda),
+                ],
+              ),
       ),
     );
   }
@@ -194,19 +386,27 @@ class _MonthCalendarState extends State<_MonthCalendar> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final m = widget.collapsed ? DateTime(widget.selected.year, widget.selected.month) : widget.month;
+    final m = widget.collapsed
+        ? DateTime(widget.selected.year, widget.selected.month)
+        : widget.month;
     final today = dayOf(DateTime.now());
-    final showToday = widget.selected != today || m != DateTime(today.year, today.month);
+    final showToday =
+        widget.selected != today || m != DateTime(today.year, today.month);
 
     // Monday-first grid; collapsed shows only the selected week.
     final List<DateTime> days;
     if (widget.collapsed) {
-      final start = widget.selected.subtract(Duration(days: widget.selected.weekday - 1));
+      final start = widget.selected.subtract(
+        Duration(days: widget.selected.weekday - 1),
+      );
       days = [for (var i = 0; i < 7; i++) start.add(Duration(days: i))];
     } else {
       final first = DateTime(m.year, m.month);
       final start = first.subtract(Duration(days: first.weekday - 1));
-      days = [for (var i = 0; i < 42; i++) DateTime(start.year, start.month, start.day + i)];
+      days = [
+        for (var i = 0; i < 42; i++)
+          DateTime(start.year, start.month, start.day + i),
+      ];
     }
 
     final grid = GridView.count(
@@ -229,68 +429,131 @@ class _MonthCalendarState extends State<_MonthCalendar> {
     );
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, Space.xs),
-      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(Corners.xl)),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(children: [
-          const SizedBox(width: Space.sm),
-          Text(l10n.dateYearMonth(m.year, m.month), style: tt.titleMedium),
-          if (showToday)
-            Padding(
-              padding: const EdgeInsets.only(left: Space.xs),
-              child: TextButton(onPressed: () => widget.onSelect(today), child: Text(l10n.commonToday)),
-            ),
-          const Spacer(),
-          IconButton(tooltip: widget.collapsed ? l10n.schedulePrevWeek : l10n.schedulePrevMonth, onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left_rounded)),
-          IconButton(tooltip: widget.collapsed ? l10n.scheduleNextWeek : l10n.scheduleNextMonth, onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right_rounded)),
-        ]),
-        Row(children: [
-          for (final w in weekdayNames)
-            Expanded(child: Center(child: Text(w, style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)))),
-        ]),
-        const SizedBox(height: Space.xs),
-        GestureDetector(
-          onHorizontalDragEnd: (d) {
-            final v = d.primaryVelocity ?? 0;
-            if (v.abs() > 200) _shift(v < 0 ? 1 : -1);
-          },
-          child: AnimatedSize(
-            duration: Motion.durationOf(context, Motion.medium4),
-            curve: Motion.emphasized,
-            alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: Motion.durationOf(context, Motion.medium2),
-              switchInCurve: Motion.emphasizedDecelerate,
-              transitionBuilder: (c, a) => FadeTransition(
-                opacity: a,
-                child: SlideTransition(position: Tween(begin: Offset(0.08 * _dir, 0), end: Offset.zero).animate(a), child: c),
+      padding: const EdgeInsets.fromLTRB(
+        Space.sm,
+        Space.sm,
+        Space.sm,
+        Space.xs,
+      ),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(Corners.xl),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const SizedBox(width: Space.sm),
+              Text(l10n.dateYearMonth(m.year, m.month), style: tt.titleMedium),
+              if (showToday)
+                Padding(
+                  padding: const EdgeInsets.only(left: Space.xs),
+                  child: TextButton(
+                    onPressed: () => widget.onSelect(today),
+                    child: Text(l10n.commonToday),
+                  ),
+                ),
+              const Spacer(),
+              IconButton(
+                tooltip: widget.collapsed
+                    ? l10n.schedulePrevWeek
+                    : l10n.schedulePrevMonth,
+                onPressed: () => _shift(-1),
+                icon: const Icon(Icons.chevron_left_rounded),
               ),
-              layoutBuilder: (cur, prev) => Stack(alignment: Alignment.topCenter, children: [...prev.map((p) => Positioned.fill(child: p)), ?cur]),
-              child: grid,
-            ),
+              IconButton(
+                tooltip: widget.collapsed
+                    ? l10n.scheduleNextWeek
+                    : l10n.scheduleNextMonth,
+                onPressed: () => _shift(1),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
           ),
-        ),
-        if (widget.onToggle != null)
-          SizedBox(
-            height: 28,
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              tooltip: widget.collapsed ? l10n.scheduleExpandMonth : l10n.scheduleCollapseMonth,
-              onPressed: widget.onToggle,
-              icon: AnimatedRotation(
-                turns: widget.collapsed ? 0 : 0.5,
+          Row(
+            children: [
+              for (final w in weekdayNames)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      w,
+                      style: tt.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          GestureDetector(
+            onHorizontalDragEnd: (d) {
+              final v = d.primaryVelocity ?? 0;
+              if (v.abs() > 200) _shift(v < 0 ? 1 : -1);
+            },
+            child: AnimatedSize(
+              duration: Motion.durationOf(context, Motion.medium4),
+              curve: Motion.emphasized,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
                 duration: Motion.durationOf(context, Motion.medium2),
-                child: Icon(Icons.expand_more_rounded, color: cs.onSurfaceVariant),
+                switchInCurve: Motion.emphasizedDecelerate,
+                transitionBuilder: (c, a) => FadeTransition(
+                  opacity: a,
+                  child: SlideTransition(
+                    position: Tween(
+                      begin: Offset(0.08 * _dir, 0),
+                      end: Offset.zero,
+                    ).animate(a),
+                    child: c,
+                  ),
+                ),
+                layoutBuilder: (cur, prev) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [
+                    ...prev.map((p) => Positioned.fill(child: p)),
+                    ?cur,
+                  ],
+                ),
+                child: grid,
               ),
             ),
           ),
-      ]),
+          if (widget.onToggle != null)
+            SizedBox(
+              height: 28,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                tooltip: widget.collapsed
+                    ? l10n.scheduleExpandMonth
+                    : l10n.scheduleCollapseMonth,
+                onPressed: widget.onToggle,
+                icon: AnimatedRotation(
+                  turns: widget.collapsed ? 0 : 0.5,
+                  duration: Motion.durationOf(context, Motion.medium2),
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
 
 class _DayCell extends StatelessWidget {
-  const _DayCell({required this.day, required this.inMonth, required this.today, required this.selected, required this.items, required this.onTap});
+  const _DayCell({
+    required this.day,
+    required this.inMonth,
+    required this.today,
+    required this.selected,
+    required this.items,
+    required this.onTap,
+  });
   final DateTime day;
   final bool inMonth, today, selected;
   final List<ScheduleItem> items;
@@ -300,53 +563,83 @@ class _DayCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final fill = today ? cs.primary : selected ? cs.secondaryContainer : Colors.transparent;
+    final fill = today
+        ? cs.primary
+        : selected
+        ? cs.secondaryContainer
+        : Colors.transparent;
     final fg = today
         ? cs.onPrimary
         : selected
-            ? cs.onSecondaryContainer
-            : inMonth
-                ? cs.onSurface
-                : cs.onSurface.withValues(alpha: 0.38);
+        ? cs.onSecondaryContainer
+        : inMonth
+        ? cs.onSurface
+        : cs.onSurface.withValues(alpha: 0.38);
     final dots = items.take(3).toList();
     return Semantics(
       button: true,
       selected: selected,
-      label: l10n.scheduleDayLabel(day.month, day.day, items.isEmpty ? '' : l10n.scheduleDayItems(items.length)),
+      label: l10n.scheduleDayLabel(
+        day.month,
+        day.day,
+        items.isEmpty ? '' : l10n.scheduleDayItems(items.length),
+      ),
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          AnimatedContainer(
-            duration: Motion.durationOf(context, Motion.medium1),
-            curve: Motion.emphasized,
-            width: 34,
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: fill,
-              shape: BoxShape.circle,
-              border: selected && today ? Border.all(color: cs.secondaryContainer, width: 2, strokeAlign: BorderSide.strokeAlignOutside) : null,
-            ),
-            child: Text('${day.day}', style: tt.bodyMedium?.copyWith(color: fg, fontWeight: today || selected ? FontWeight.w600 : null)),
-          ),
-          const SizedBox(height: 3),
-          SizedBox(
-            height: 5,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final it in dots)
-                Container(
-                  width: 5,
-                  height: 5,
-                  margin: const EdgeInsets.symmetric(horizontal: 1),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: it.done ? cs.outlineVariant : it.overdue ? cs.error : KindStyle.of(context, it.kind).accent,
-                  ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: Motion.durationOf(context, Motion.medium1),
+              curve: Motion.emphasized,
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: fill,
+                shape: BoxShape.circle,
+                border: selected && today
+                    ? Border.all(
+                        color: cs.secondaryContainer,
+                        width: 2,
+                        strokeAlign: BorderSide.strokeAlignOutside,
+                      )
+                    : null,
+              ),
+              child: Text(
+                '${day.day}',
+                style: tt.bodyMedium?.copyWith(
+                  color: fg,
+                  fontWeight: today || selected ? FontWeight.w600 : null,
                 ),
-            ]),
-          ),
-        ]),
+              ),
+            ),
+            const SizedBox(height: 3),
+            SizedBox(
+              height: 5,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final it in dots)
+                    Container(
+                      width: 5,
+                      height: 5,
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: it.done
+                            ? cs.outlineVariant
+                            : it.overdue
+                            ? cs.error
+                            : KindStyle.of(context, it.kind).accent,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -355,7 +648,13 @@ class _DayCell extends StatelessWidget {
 // ---------------------------------------------------------------- agenda
 
 class _Agenda extends StatelessWidget {
-  const _Agenda({required this.items, required this.all, required this.selected, required this.keys, required this.onSelect});
+  const _Agenda({
+    required this.items,
+    required this.all,
+    required this.selected,
+    required this.keys,
+    required this.onSelect,
+  });
   final List<ScheduleItem> items;
   final bool all;
   final DateTime selected;
@@ -367,8 +666,12 @@ class _Agenda extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final today = isoDate(dayOf(DateTime.now()));
-    final overdue = all ? <ScheduleItem>[] : items.where((i) => i.overdue).toList();
-    final shown = items.where((i) => all || (!i.done && i.dueDate.compareTo(today) >= 0)).toList();
+    final overdue = all
+        ? <ScheduleItem>[]
+        : items.where((i) => i.overdue).toList();
+    final shown = items
+        .where((i) => all || (!i.done && i.dueDate.compareTo(today) >= 0))
+        .toList();
     final byDay = <String, List<ScheduleItem>>{};
     for (final i in shown) {
       byDay.putIfAbsent(i.dueDate, () => []).add(i);
@@ -379,16 +682,28 @@ class _Agenda extends StatelessWidget {
 
     final children = <Widget>[];
     if (overdue.isNotEmpty) {
-      children.add(Padding(
-        padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, 0, Space.sm),
-        child: Row(children: [
-          Icon(Icons.error_outline_rounded, size: 18, color: cs.error),
-          const SizedBox(width: Space.sm),
-          Text(l10n.scheduleOverdueHeader, style: tt.titleSmall?.copyWith(color: cs.error)),
-        ]),
-      ));
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, 0, Space.sm),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline_rounded, size: 18, color: cs.error),
+              const SizedBox(width: Space.sm),
+              Text(
+                l10n.scheduleOverdueHeader,
+                style: tt.titleSmall?.copyWith(color: cs.error),
+              ),
+            ],
+          ),
+        ),
+      );
       for (final i in overdue) {
-        children.add(Padding(padding: const EdgeInsets.only(bottom: Space.sm), child: ScheduleTile(item: i, showDate: true)));
+        children.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: Space.sm),
+            child: ScheduleTile(item: i, showDate: true),
+          ),
+        );
       }
       children.add(const SizedBox(height: Space.md));
     }
@@ -398,22 +713,51 @@ class _Agenda extends StatelessWidget {
       final month = '${d.year}-${d.month}';
       if (month != lastMonth) {
         lastMonth = month;
-        children.add(Padding(
-          padding: const EdgeInsets.fromLTRB(Space.sm, Space.lg, 0, Space.sm),
-          child: Text(d.year == DateTime.now().year ? l10n.dateMonth(d.month) : l10n.dateYearMonth(d.year, d.month), style: tt.titleSmall?.copyWith(color: cs.primary)),
-        ));
+        children.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.sm, Space.lg, 0, Space.sm),
+            child: Text(
+              d.year == DateTime.now().year
+                  ? l10n.dateMonth(d.month)
+                  : l10n.dateYearMonth(d.year, d.month),
+              style: tt.titleSmall?.copyWith(color: cs.primary),
+            ),
+          ),
+        );
       }
-      children.add(KeyedSubtree(
-        key: keys.putIfAbsent(k, GlobalKey.new),
-        child: _DayRow(day: d, items: byDay[k]!, today: k == today, selected: d == selected, onSelect: onSelect),
-      ));
+      children.add(
+        KeyedSubtree(
+          key: keys.putIfAbsent(k, GlobalKey.new),
+          child: _DayRow(
+            day: d,
+            items: byDay[k]!,
+            today: k == today,
+            selected: d == selected,
+            onSelect: onSelect,
+          ),
+        ),
+      );
     }
-    return ListView(padding: EdgeInsets.fromLTRB(Space.md, 0, Space.lg, 96 + MediaQuery.paddingOf(context).bottom), children: children);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        Space.md,
+        0,
+        Space.lg,
+        96 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: children,
+    );
   }
 }
 
 class _DayRow extends StatelessWidget {
-  const _DayRow({required this.day, required this.items, required this.today, required this.selected, required this.onSelect});
+  const _DayRow({
+    required this.day,
+    required this.items,
+    required this.today,
+    required this.selected,
+    required this.onSelect,
+  });
   final DateTime day;
   final List<ScheduleItem> items;
   final bool today, selected;
@@ -425,56 +769,94 @@ class _DayRow extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.md),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(Corners.lg),
-          onTap: () => onSelect(day),
-          child: SizedBox(
-            width: 56,
-            child: Column(children: [
-              const SizedBox(height: Space.xs),
-              Text(l10n.weekdayName(weekdayNames[day.weekday - 1]), style: tt.labelMedium?.copyWith(color: today ? cs.primary : cs.onSurfaceVariant)),
-              const SizedBox(height: 2),
-              AnimatedContainer(
-                duration: Motion.durationOf(context, Motion.medium1),
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: today ? cs.primary : selected ? cs.secondaryContainer : Colors.transparent,
-                ),
-                child: Text('${day.day}',
-                    style: tt.titleLarge?.copyWith(color: today ? cs.onPrimary : selected ? cs.onSecondaryContainer : cs.onSurface)),
-              ),
-            ]),
-          ),
-        ),
-        const SizedBox(width: Space.sm),
-        Expanded(
-          child: items.isEmpty
-              ? Container(
-                  height: 56,
-                  margin: const EdgeInsets.only(top: Space.xs),
-                  padding: const EdgeInsets.symmetric(horizontal: Space.md),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: cs.outlineVariant),
-                    borderRadius: BorderRadius.circular(Corners.lg),
-                  ),
-                  child: Row(children: [
-                    Expanded(child: Text(l10n.scheduleDayEmpty, style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant))),
-                    TextButton.icon(
-                      onPressed: () => showScheduleEditor(context, day: day),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: Text(l10n.commonAdd),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(Corners.lg),
+            onTap: () => onSelect(day),
+            child: SizedBox(
+              width: 56,
+              child: Column(
+                children: [
+                  const SizedBox(height: Space.xs),
+                  Text(
+                    l10n.weekdayName(weekdayNames[day.weekday - 1]),
+                    style: tt.labelMedium?.copyWith(
+                      color: today ? cs.primary : cs.onSurfaceVariant,
                     ),
-                  ]),
-                )
-              : Column(children: [
-                  for (final i in items) Padding(padding: const EdgeInsets.only(bottom: Space.sm), child: ScheduleTile(item: i)),
-                ]),
-        ),
-      ]),
+                  ),
+                  const SizedBox(height: 2),
+                  AnimatedContainer(
+                    duration: Motion.durationOf(context, Motion.medium1),
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: today
+                          ? cs.primary
+                          : selected
+                          ? cs.secondaryContainer
+                          : Colors.transparent,
+                    ),
+                    child: Text(
+                      '${day.day}',
+                      style: tt.titleLarge?.copyWith(
+                        color: today
+                            ? cs.onPrimary
+                            : selected
+                            ? cs.onSecondaryContainer
+                            : cs.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: items.isEmpty
+                ? Container(
+                    height: 56,
+                    margin: const EdgeInsets.only(top: Space.xs),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.md),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: cs.outlineVariant),
+                      borderRadius: BorderRadius.circular(Corners.lg),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.scheduleDayEmpty,
+                            style: tt.bodyMedium?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () =>
+                              showScheduleEditor(context, day: day),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(l10n.commonAdd),
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (final i in items)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: Space.sm),
+                          child: ScheduleTile(item: i),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -492,42 +874,72 @@ class UpcomingSchedule extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final course = context.read<AppState>();
-    return LayoutBuilder(builder: (context, c) {
-      final cols = (c.maxWidth / 260).floor().clamp(1, 4);
-      final w = (c.maxWidth - Space.md * (cols - 1)) / cols;
-      return Wrap(spacing: Space.md, runSpacing: Space.md, children: [
-        for (final it in items.take(cols * (cols == 1 ? 3 : 1)))
-          SizedBox(
-            width: w,
-            child: Material(
-              color: cs.surfaceContainer,
-              borderRadius: BorderRadius.circular(Corners.lg),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onOpen(it.day),
-                child: Padding(
-                  padding: const EdgeInsets.all(Space.md),
-                  child: Row(children: [
-                    DateLeaf(date: it.day, style: KindStyle.of(context, it.kind), size: 44),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(it.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall),
-                        const SizedBox(height: 2),
-                        Text(
-                          [fmtCountdown(it), if (it.courseTitle.isNotEmpty) it.courseTitle else course.course(it.courseId)?.title ?? ''].where((s) => s.isNotEmpty).join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: tt.bodySmall?.copyWith(color: it.overdue ? cs.error : cs.onSurfaceVariant),
-                        ),
-                      ]),
+    return LayoutBuilder(
+      builder: (context, c) {
+        final cols = (c.maxWidth / 260).floor().clamp(1, 4);
+        final w = (c.maxWidth - Space.md * (cols - 1)) / cols;
+        return Wrap(
+          spacing: Space.md,
+          runSpacing: Space.md,
+          children: [
+            for (final it in items.take(cols * (cols == 1 ? 3 : 1)))
+              SizedBox(
+                width: w,
+                child: Material(
+                  color: cs.surfaceContainer,
+                  borderRadius: BorderRadius.circular(Corners.lg),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onOpen(it.day),
+                    child: Padding(
+                      padding: const EdgeInsets.all(Space.md),
+                      child: Row(
+                        children: [
+                          DateLeaf(
+                            date: it.day,
+                            style: KindStyle.of(context, it.kind),
+                            size: 44,
+                          ),
+                          const SizedBox(width: Space.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  it.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.titleSmall,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    fmtCountdown(it),
+                                    if (it.courseTitle.isNotEmpty)
+                                      it.courseTitle
+                                    else
+                                      course.course(it.courseId)?.title ?? '',
+                                  ].where((s) => s.isNotEmpty).join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tt.bodySmall?.copyWith(
+                                    color: it.overdue
+                                        ? cs.error
+                                        : cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ]),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ]);
-    });
+          ],
+        );
+      },
+    );
   }
 }

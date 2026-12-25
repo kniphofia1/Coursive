@@ -43,7 +43,7 @@ class ToolsApi extends FixtureApi {
           'anchor': {
             'id': 'object-$key',
             'kind': 'text',
-            'object_id': key,
+            'objectId': key,
             'page': 3,
           },
         },
@@ -52,7 +52,7 @@ class ToolsApi extends FixtureApi {
           'anchor': {
             'id': 'selected-ink',
             'kind': 'ink',
-            'object_id': '',
+            'objectId': '',
             'stroke_ids': q['selection']['stroke_ids'],
           },
         },
@@ -96,7 +96,7 @@ class SelectionApi extends FixtureApi {
             'anchor': {
               'id': 'selected-ink',
               'kind': 'ink',
-              'object_id': query['selection']['object_id'] ?? '',
+              'objectId': query['selection']['object_id'] ?? '',
               'stroke_ids': query['selection']['stroke_ids'],
             },
           },
@@ -109,8 +109,8 @@ class SelectionApi extends FixtureApi {
             'anchor': {
               'id': 'object-$id',
               'kind': 'text',
-              'object_id': id,
-              'workspace_id': 'fixture',
+              'objectId': id,
+              'canvasId': 'lec:fixture',
               'fingerprint': 'page',
             },
           },

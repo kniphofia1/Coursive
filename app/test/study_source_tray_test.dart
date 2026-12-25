@@ -38,7 +38,7 @@ class TrayApi extends fixture.FixtureApi {
             'label': '第 ${'$o'.substring(1)} 份课堂讲义（含板书与例题推导）',
             'text': '材料',
             'availability': 'text',
-            'anchor': {'object_id': '$o'},
+            'anchor': {'objectId': '$o'},
           },
       ],
     };

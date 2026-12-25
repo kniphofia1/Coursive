@@ -101,7 +101,7 @@ Future<void> installSourcePlugin(BuildContext context, {ApiCall? api}) async {
     preview = ((await call('POST', '/api/sources/preview', {'path': dir})) as Map)
         .cast<String, dynamic>();
   } catch (e) {
-    if (context.mounted) showSnack(context, l10n.sourcesCannotRead('$e'));
+    if (context.mounted) showToast(context, l10n.sourcesCannotRead('$e'), kind: ToastKind.error);
     return;
   }
   if (!context.mounted) return;
@@ -128,7 +128,7 @@ Future<bool> installListedSource(
     staged = ((await call('POST', '/api/sources/market/$id/stage')) as Map)
         .cast<String, dynamic>();
   } catch (e) {
-    if (context.mounted) showSnack(context, l10n.sourcesCannotInstall('$e'));
+    if (context.mounted) showToast(context, l10n.sourcesCannotInstall('$e'), kind: ToastKind.error);
     return false;
   } finally {
     onStaged?.call();
@@ -160,11 +160,11 @@ Future<bool> _consentAndInstall(
     await install();
     await app.loadSources();
   } catch (e) {
-    if (context.mounted) showSnack(context, l10n.sourcesCannotInstall('$e'));
+    if (context.mounted) showToast(context, l10n.sourcesCannotInstall('$e'), kind: ToastKind.error);
     return false;
   }
   if (!context.mounted) return true;
-  showSnack(context, l10n.sourcesInstalled(p.title));
+  showToast(context, l10n.sourcesInstalled(p.title), kind: ToastKind.success);
   final first = app.plugins
       .where((x) => x.id == p.id)
       .expand((x) => x.sources)
@@ -203,7 +203,7 @@ Future<bool> removeSourcePlugin(BuildContext context, SourcePlugin plugin) async
     await app.loadSources();
     await app.loadCourses(quiet: true);
   } catch (e) {
-    if (context.mounted) showSnack(context, '$e');
+    if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
     return false;
   }
   return true;
@@ -213,7 +213,7 @@ Future<bool> removeSourcePlugin(BuildContext context, SourcePlugin plugin) async
 Future<void> signInSource(BuildContext context, Source s) async {
   final app = context.read<AppState>();
   if (!await showSignInSheet(context, s) || !context.mounted) return;
-  showSnack(context, l10n.sourceSignedIn(s.title));
+  showToast(context, l10n.sourceSignedIn(s.title), kind: ToastKind.success);
   await app.loadSources();
   await app.loadCourses(sync: true);
 }
@@ -328,7 +328,7 @@ class SourcePluginCard extends StatelessWidget {
       }
       await app.loadSources();
     } catch (e) {
-      if (context.mounted) showSnack(context, '$e');
+      if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
     }
   }
 
@@ -454,7 +454,7 @@ class _SourceRow extends StatelessWidget {
           try {
             await app.api.post('/api/sources/${s.id}/restart');
           } catch (e) {
-            if (context.mounted) showSnack(context, '$e');
+            if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
           }
           await app.loadSources();
         },
@@ -467,7 +467,7 @@ class _SourceRow extends StatelessWidget {
             await app.api.post('/api/sources/${s.id}/sign-out');
             await app.loadSources();
           } catch (e) {
-            if (context.mounted) showSnack(context, '$e');
+            if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
           }
         },
         child: Text(l10n.sourceSignOut),

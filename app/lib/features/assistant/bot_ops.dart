@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -16,32 +15,14 @@ import '../schedule/schedule_store.dart';
 import '../settings/settings_focus.dart';
 import '../sources/sources_page.dart';
 import '../usage/usage_page.dart';
+import 'bot_op_history.dart';
 import 'bot_page.dart';
 import '../../l10n/l10n.dart';
+export 'bot_op_history.dart';
 
 // The app side of the bot operating the app (details.app of its tools,
 // docs/specs/0007-resident-bot-and-course-agents.md): navigation, the open
 // player and preferences.
-
-final kOpenTargets = <String, String>{
-  'home': l10n.screenHome,
-  'courses': l10n.commonCourses,
-  'course': l10n.commonCourses,
-  'lecture': l10n.commonLecture,
-  'canvas': l10n.studyOpenCanvas,
-  'note': l10n.commonNotes,
-  'schedule': l10n.commonSchedule,
-  'downloads': l10n.commonDownload,
-  'library': l10n.screenLibrary,
-  'sources': l10n.sourcesTitle,
-  'lms': l10n.lmsTitle,
-  'tasks': l10n.commonScheduledTasks,
-  'plugins': l10n.commonPlugins,
-  'settings': l10n.commonSettings,
-  'activity': l10n.commonActivity,
-  'usage': l10n.commonUsage,
-  'bot': 'Bot',
-};
 
 const _tabTargets = {
   'home': Tabs.home,
@@ -54,30 +35,13 @@ const _tabTargets = {
   'settings': Tabs.settings,
 };
 
-/// A short label for an operation's chip.
-String appOpLabel(Map<String, dynamic> op) => switch (op['op']) {
-      'open' => l10n.botOpened(kOpenTargets[op['target']] ?? op['target']),
-      'player' => switch (op['action']) {
-          'play' => l10n.botResumed,
-          'pause' => l10n.botPaused,
-          'seek' => l10n.botSeeked,
-          _ => l10n.botRateSet(op['rate']),
-        },
-      _ => '${op['label'] ?? l10n.commonDone}',
-    };
-
 /// Runs operations and remembers where the user was, for 返回.
 abstract final class BotOps {
-  static int? _backTab;
-  static int? _pushedTab;
-  static bool _rootPushed = false;
-  static Map<String, dynamic>? _lastOpen;
-
   /// Whether the last opened page can be left with [back].
-  static bool get canGoBack => _backTab != null;
+  static bool get canGoBack => BotOpHistory.canGoBack;
 
   /// Whether [op] opened the page [back] would leave (older chips cannot).
-  static bool canGoBackFrom(Map<String, dynamic> op) => canGoBack && mapEquals(op, _lastOpen);
+  static bool canGoBackFrom(Map<String, dynamic> op) => BotOpHistory.canGoBackFrom(op);
 
   static Future<void> run(BuildContext context, Map<String, dynamic> op) async {
     switch (op['op']) {
@@ -86,7 +50,7 @@ abstract final class BotOps {
       case 'player':
         final h = context.read<PlayerHub>().value;
         if (h is! LecturePlayer || (op['lecture_id'] != null && h.lectureId != op['lecture_id'])) {
-          showSnack(context, l10n.botNoLecture);
+          showToast(context, l10n.botNoLecture, kind: ToastKind.warning);
           return;
         }
         switch (op['action']) {
@@ -104,9 +68,9 @@ abstract final class BotOps {
         final execute = player is LecturePlayer ? player.canvasCommand : null;
         try {
           final completed = execute != null && await execute(op);
-          if (!completed && context.mounted) showSnack(context, l10n.studySelectionChanged);
+          if (!completed && context.mounted) showToast(context, l10n.studySelectionChanged, kind: ToastKind.warning);
         } catch (_) {
-          if (context.mounted) showSnack(context, l10n.studySelectionChanged);
+          if (context.mounted) showToast(context, l10n.studySelectionChanged, kind: ToastKind.warning);
         }
       case 'prefs':
         final set = (op['set'] as Map?)?.cast<String, dynamic>();
@@ -116,10 +80,7 @@ abstract final class BotOps {
 
   static void _open(BuildContext context, Map<String, dynamic> op) {
     final target = '${op['target']}';
-    _lastOpen = Map.of(op);
-    _backTab = ShellNav.current;
-    _pushedTab = null;
-    _rootPushed = false;
+    BotOpHistory.beginOpen(op);
     final tab = _tabTargets[target];
     // Tabs sit under full-screen routes (the compact assistant, a sheet, the
     // player): close them so the page shows, as the chat's buttons do.
@@ -134,12 +95,12 @@ abstract final class BotOps {
     }
     void pushTab(int t, Widget page) {
       ShellNav.push(t, page);
-      _pushedTab = t;
+      BotOpHistory.recordPushedTab(t);
     }
 
     void pushRoot(Widget page) {
       rootNavigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => page));
-      _rootPushed = true;
+      BotOpHistory.recordRootPushed();
     }
 
     switch (target) {
@@ -166,15 +127,5 @@ abstract final class BotOps {
   }
 
   /// Leaves the page the bot opened and returns to the tab the user was on.
-  static void back() {
-    final tab = _backTab;
-    if (tab == null) return;
-    if (_rootPushed) rootNavigatorKey.currentState?.maybePop();
-    if (_pushedTab != null) ShellNav.pop(_pushedTab!);
-    if (tab != ShellNav.current) ShellNav.goTo(tab);
-    _backTab = null;
-    _pushedTab = null;
-    _rootPushed = false;
-    _lastOpen = null;
-  }
+  static void back() => BotOpHistory.back();
 }

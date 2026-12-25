@@ -4,24 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"golang.org/x/text/unicode/norm"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
-
-type hashRec struct {
-	Size  int64  `json:"size"`
-	MTime int64  `json:"mtime_ns"`
-	Hash  string `json:"sha256"`
-}
-
-func (s *Service) cachePath() string { return filepath.Join(s.Roots.Data, "sync-cache.json") }
 
 func hashFile(p string) (string, error) {
 	f, err := os.Open(p)
@@ -36,62 +26,6 @@ func hashFile(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// localFiles lists this device's files with their hashes, reusing hashes of
-// files whose size and time did not change.
-func (s *Service) localFiles(ctx context.Context, media bool) (map[string]File, map[string]string, error) {
-	return s.localFilesScoped(ctx, media, nil)
-}
-
-func (s *Service) localFilesScoped(ctx context.Context, media bool, accept func(File) bool) (map[string]File, map[string]string, error) {
-	s.setProgress(&Progress{Step: "检查本地文件"})
-	cache := map[string]hashRec{}
-	if b, err := os.ReadFile(s.cachePath()); err == nil {
-		json.Unmarshal(b, &cache)
-	}
-	files := map[string]File{}
-	hashes := map[string]string{}
-	next := map[string]hashRec{}
-	library, err := s.Roots.ScanLibrary(media)
-	if err != nil {
-		return nil, nil, err
-	}
-	data, scanErr := s.Roots.ScanData()
-	if scanErr != nil && !errors.Is(scanErr, errProfileUnavailable) {
-		return nil, nil, scanErr
-	}
-	all := append(library, data...)
-	for i, f := range all {
-		if i%50 == 0 {
-			s.setProgress(&Progress{Step: "检查本地文件", Done: i, Total: len(all)})
-		}
-		f.Path = norm.NFC.String(f.Path)
-		if _, exists := files[f.Path]; exists {
-			return nil, nil, fmt.Errorf("同步路径重名：%s", f.Path)
-		}
-
-		if accept != nil && !accept(f) {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		rec, ok := cache[f.Path]
-		if !ok || rec.Size != f.Size || rec.MTime != f.ModTime.UnixNano() {
-			h, err := hashFile(f.Abs)
-			if err != nil {
-				return nil, nil, err
-			}
-			rec = hashRec{Size: f.Size, MTime: f.ModTime.UnixNano(), Hash: h}
-		}
-		files[f.Path], hashes[f.Path], next[f.Path] = f, rec.Hash, rec
-	}
-	s.setProgress(&Progress{Step: "检查本地文件", Done: len(all), Total: len(all)})
-	if b, err := json.Marshal(next); err == nil {
-		writeFile(s.cachePath(), time.Time{}, func(f *os.File) error { _, err := f.Write(b); return err })
-	}
-	return files, hashes, scanErr
-}
-
 // Sync runs one round on the configured connection.
 func (s *Service) Sync(ctx context.Context) (Result, error) {
 	return s.sync(ctx, nil)
@@ -102,12 +36,35 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if !s.runMu.TryLock() {
+	if !s.controlAvailable() {
 		return Result{}, ErrBusy
 	}
-	defer s.runMu.Unlock()
+	admitted := false
+	var completed *Result
+	defer func() {
+		if !admitted {
+			s.control.Unlock()
+			return
+		}
+		s.mu.Lock()
+		s.running, s.progress, s.roundCancel = false, nil, nil
+		close(s.roundDone)
+		s.roundDone = nil
+		s.mu.Unlock()
+		// A completion observer may immediately disconnect or start another
+		// round. Release the old round before delivering the event.
+		if completed != nil {
+			event := *completed
+			event.Targeted = true
+			s.publish("sync_done", event)
+		}
+	}()
 	s.mu.Lock()
 	s.loadLocked()
+	if s.switchCancel != nil {
+		s.mu.Unlock()
+		return Result{}, ErrBusy
+	}
 	if admit != nil && (s.indexPausedLocked() || !admit()) {
 		s.mu.Unlock()
 		return Result{}, nil
@@ -130,18 +87,48 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 		}
 		s.cfg = next
 	}
+	// A manual recovery must allow one subsequent automatic admission.
+	recovering := s.indexPausedLocked()
+	if admit != nil && s.cfg.Kind == "cloud" && s.cfg.PendingSave && s.dirtyCanvas != "" && !recovering {
+		ctx = context.WithValue(ctx, scanHint{}, s.dirtyCanvas)
+	}
 	generation := s.saveGeneration
+	epoch := s.epoch
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.roundCancel = cancel
+	s.idle = nil
+	s.restoreIdle = false
 	s.running = true
+	s.roundDone = make(chan struct{})
+	admitted = true
 	s.indexRemaining = syncIndexTimeout
 	s.mu.Unlock()
+	s.control.Unlock()
 	s.setProgress(&Progress{Step: "连接同步资料库"})
 	res, err := s.transfer(ctx, admit != nil)
+	if err != nil || res.Downloaded != 0 || res.Deleted != 0 || res.Partial || res.ConflictDir != "" {
+		s.burst = nil
+	}
 	res.At = time.Now().UnixMilli()
 	if err != nil {
 		res.Error = err.Error()
+		res.Rebind = errors.Is(err, errBridge)
 	}
 	s.mu.Lock()
-	s.running, s.progress = false, nil
+	if recovering || epoch != s.epoch || err != nil || ctx.Err() != nil || generation != s.saveGeneration ||
+		!res.converged() || s.pendingRefreshLocked() != (RefreshScope{}) {
+		s.idle = nil
+	}
+	if epoch != s.epoch {
+		s.cfg.PendingSave = true
+		if checkRoots() == nil {
+			s.saveLocked()
+		}
+		s.mu.Unlock()
+		completed = &Result{Partial: true}
+		return *completed, context.Canceled
+	}
 	if s.pendingRefreshLocked() != (RefreshScope{}) {
 		if s.indexPausedLocked() && res.Error == "" {
 			res.Error = "资料库索引多次超时，已暂停自动同步。请手动同步以重试索引。"
@@ -154,13 +141,28 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 		s.cfg.PendingSave = false
 		s.cancelPendingSyncLocked()
 	}
+	if err == nil && !res.Partial {
+		res.Phase = "complete"
+	} else if res.Waiting > 0 && err == nil {
+		res.Phase = "waiting"
+	}
 	s.cfg.Last = &res
 	// Do not recreate a private root that disappeared during the round.
 	if checkRoots() == nil {
 		s.saveLocked()
 	}
 	s.mu.Unlock()
-	s.publish("sync_done", res)
+	if err == nil && ctx.Err() == nil && !res.Partial && res.Error == "" && len(res.Errors) == 0 && res.ConflictDir == "" && checkRoots() == nil {
+		s.mu.Lock()
+		clean := generation == s.saveGeneration && !s.cfg.PendingSave
+		s.mu.Unlock()
+		if clean {
+			if e := s.sweepAttachments(time.Now()); e != nil {
+				slog.Warn("attachment collection deferred", "error", e)
+			}
+		}
+	}
+	completed = &res
 	return res, err
 }
 

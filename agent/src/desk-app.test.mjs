@@ -162,3 +162,35 @@ test("a targeted page read returns the PNG and its proof without navigating",asy
  assert.deepEqual(JSON.parse(result[0].text),{source_token:"read-page",page:2});
  assert.equal(result[1].type,"image");assert.equal(result[1].mimeType,"image/png");
 });
+
+test("expired leases discard bindings and a 401 only polls the original receipt",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"coursive-stale-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const writes=[];let polls=0;
+ const srv=createServer(async(req,res)=>{
+  let body="";for await(const b of req)body+=b;
+  const input=JSON.parse(body);
+  let result={};
+  if(req.url.endsWith("/attach")) result={key:"session",expires_at:Date.now()/1000+60,target_canvas_supported:true};
+  if(req.url.endsWith("/open_canvas"))result={state:"accepted",binding:{canvas_id:"original",key:"bound"}};
+  if(req.url.endsWith("/canvas_map")){
+   assert.equal(req.headers.authorization,"Bearer bound");
+   res.setHeader("X-Coursive-Lease-Status","expired");
+  }
+  if(req.url.endsWith("/propose")){
+   writes.push([input,req.headers.authorization]);res.statusCode=401;
+  }
+  if(req.url.endsWith("/get_action_status")){
+   polls++;assert.match(input.request_id,/^receipt-/);res.statusCode=404;
+  }
+  res.end(JSON.stringify(result));
+ });
+ await new Promise(r=>srv.listen(0,"127.0.0.1",r));t.after(()=>new Promise(r=>srv.close(r)));
+ await writeFile(join(dir,"app-desk.json"),JSON.stringify({url:"http://127.0.0.1:"+srv.address().port,pair:"fixture"}));
+ const call=appDeskClient(dir);
+ await call("open_canvas",{canvas_id:"original"});
+ await call("canvas_map",{});
+ await assert.rejects(call("propose",{}),/过期/);
+ await assert.rejects(call("propose",{canvas_id:"original"}),{status:401});
+ assert.equal(writes.length,1);assert.equal(writes[0][1],"Bearer session");
+ assert.ok(writes[0][0].request_id);assert.equal(writes[0][0].canvas_id,"original");assert.equal(polls,1);
+});

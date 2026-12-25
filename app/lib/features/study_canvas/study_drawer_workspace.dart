@@ -1,12 +1,325 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
 
-extension _DrawerWorkspace on _CanvasDrawerState {
-  Map<String, dynamic> _cardFocus(
-    StudyCard card, {
-    int? selectedPage,
-    bool followSelection = false,
-  }) {
-    final detail = owner._detail, body = card.contentText;
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import 'study_document.dart';
+import 'drawer_shortcuts.dart';
+import 'study_attachment.dart';
+import 'study_ink_cluster.dart';
+import 'study_snapshot_capture.dart' show captureInk;
+
+mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
+  @override
+  InkCluster? previewInk;
+  @override
+  void resizeInk(InkCluster? value) => setState(() => previewInk = value);
+
+  List<StudyCard> get _candidates {
+    final d = owner.document;
+    if (d == null ||
+        owner.reader.focusedMaterial != null ||
+        owner.edits.detail.objectId != null ||
+        owner.edits.selection.isNotEmpty ||
+        chips.any((c) => c['object_id'] != null)) {
+      return [];
+    }
+    return nearbyMaterial(d, owner.viewport.visibleWorld, InkJournal.of(d).recent(d)?.last);
+  }
+
+  Future<void> _addInk(InkCluster ink) async {
+    final d = owner.document;
+    if (d == null) return;
+    try {
+      final shot = await captureInk(d, ink);
+      if (!mounted || owner.document != d || previewInk != ink) return;
+      final id = studyId();
+      attach([
+        {
+          'id': id,
+          'kind': 'region',
+          'label': l10n.drawerRecentInk,
+          'anchor': StudyAnchor(id: id, objectId: '', kind: 'ink', region: ink.bounds).json(),
+        },
+      ], shot);
+      if (snapshots.containsKey(id)) resizeInk(null);
+    } catch (e) {
+      if (mounted) owner.toast('$e');
+    }
+  }
+
+  @override
+  Future<void> fairCopySelection(InkCluster ink) async {
+    final d = owner.document;
+    if (d == null || busy) return;
+    final edit = d.edit;
+    final shot = await captureInk(d, ink);
+    if (!mounted || d != owner.document || !context.mounted) return;
+    if (chips.any((c) => c['kind'] == 'region') ||
+        snapshots.isNotEmpty ||
+        core.files.isNotEmpty ||
+        !visuals) {
+      open();
+      owner.toast(l10n.inkCopyExisting);
+      return;
+    }
+    final chosen = ambientFocus;
+    final allowed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.inkFairCopy),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.memory(shot.bytes, height: 160, fit: BoxFit.contain),
+              Text(l10n.inkCopyConsent),
+              for (final c in [...chips, ?chosen]) Text('${c['label']}'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.inkFairCopy)),
+        ],
+      ),
+    );
+    if (!mounted || allowed != true || busy || d != owner.document || d.edit != edit) return;
+    open();
+    final id = studyId();
+    attach([
+      {
+        'id': id,
+        'kind': 'region',
+        'label': l10n.inkFairCopy,
+        'anchor': StudyAnchor(id: id, objectId: '', kind: 'ink', region: ink.bounds).json(),
+      },
+    ], shot);
+    if (!snapshots.containsKey(id)) return;
+    allowImage(id, true);
+    await send(preset: l10n.inkFairCopy, intent: 'transcribe');
+  }
+
+  (StudyCard, List<StudyStroke>)? _copiedInk;
+
+  void placeFairCopy(StudyDocument d, StudySnapshot shot, String text) {
+    if (d != owner.document ||
+        text.trim().isEmpty ||
+        text.length > 60000 ||
+        !d.canAddObjects() ||
+        !d.editable(d.activeLayer)) {
+      owner.toast(l10n.studySelectionChanged);
+      return;
+    }
+    final source = StudyAnchor.fromJson(shot.selection['sources'].first as Map);
+    final r = source.region;
+    final card = StudyCard(
+      id: studyId(),
+      type: 'text',
+      format: 'markdown',
+      layer: d.activeLayer,
+      rect: owner.drawer.placeNear(r, const Size(480, 320)),
+      title: l10n.inkFairCopy,
+      text: text.trim(),
+      sources: [source],
+    );
+    final originals = source.strokeIds.map(d.strokeById).whereType<StudyStroke>().toList();
+    final canReplace = shot.query?['local_ink_edit']==d.edit && r!=null &&
+        originals.every((s)=>r.contains(s.bounds.topLeft) && r.contains(s.bounds.bottomRight));
+    d.checkpoint();
+    d.cards.add(card);
+    d.changed();
+    if (canReplace && originals.length == source.strokeIds.length && originals.isNotEmpty) {
+      setState(() => _copiedInk = (card, originals));
+    }
+  }
+
+  Future<void> _replaceOriginal() async {
+    final d = owner.document, pair = _copiedInk;
+    if (d == null || pair == null || d.cardById(pair.$1.id) != pair.$1) return;
+    final edit = d.edit;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.inkConfirmReplace),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.inkConfirm)),
+        ],
+      ),
+    );
+    if (!mounted || yes != true || owner.document != d || d.edit != edit || _copiedInk != pair) return;
+    if (pair.$2.any((s) => d.strokeById(s.id) != s || !d.editable(s.layer) || !isLiveInk(d, s))) {
+      owner.toast(l10n.studySelectionChanged);
+      return;
+    }
+    final ids = pair.$2.map((s) => s.id).toSet();
+    d.checkpoint();
+    d.strokes.removeWhere((s) => ids.contains(s.id));
+    d.changed();
+    setState(() => _copiedInk = null);
+    await owner.mount.flush();
+  }
+
+  Future<void> collectAnswer(StudyDocument doc, StudyCard? target, Map turn,
+      List<Map> archived, Object? ambient, Map<String, StudySnapshot?> images) async {
+    if (turn['result']?['recovery_action'] != null) return;
+    final appended = !owner.repository.persistence.remotePending && owner.edits.textCard == null &&
+        owner.edits.selectionTransform.transformSession == null &&
+        collectDrawerAnswer(doc, canvas, target, turn,
+          [...archived, if (ambient is Map) ambient], [
+            for (final chip in archived)
+              if (chip['attachment_id'] != null)
+                if (images[chip['id']] case final StudySnapshot shot)
+                  ...(shot.selection['sources'] as List? ?? const []).whereType<Map>(),
+          ]);
+    if (!appended) {
+      owner.toast(l10n.drawerShortcutUnavailable);
+      return;
+    }
+    final saved = await owner.mount.flush();
+    if (mounted) owner.toast(saved ? l10n.drawerShortcutSaved : l10n.studySaveFailed);
+  }
+
+  // Keep retries in this drawer only. Never put templates in saved turns.
+  final shortcutRetries = <String, ({String intent, DrawerShortcut? shortcut})>{};
+  void rememberShortcut(String id, String? intent, DrawerShortcut? shortcut) {
+    if (intent != 'widget' && intent != 'custom') return;
+    shortcutRetries.removeWhere((key, _) => !turns.any((t) => t['id'] == key));
+    shortcutRetries[id] = (intent: intent!, shortcut: shortcut);
+  }
+
+  List<DrawerShortcut> _shortcuts = [];
+  Future<void> loadShortcuts() async {
+    try {
+      final rows = await readShortcuts(canvas);
+      if (mounted && rows.isNotEmpty) setState(() => _shortcuts = rows);
+    } catch (_) {
+      // The drawer remains usable if preference storage is unavailable.
+    }
+  }
+
+  Future<void> _manageShortcuts(StudyDocument doc) async {
+    final rows = await showDialog<List<DrawerShortcut>>(
+      context: context,
+      builder: (_) => DrawerShortcutManager(rows: _shortcuts, doc: doc),
+    );
+    if (!mounted || rows == null || owner.document != doc) return;
+    try {
+      final saved = await writeShortcuts(canvas, rows);
+      if (!mounted) return;
+      if (saved) {
+        setState(() => _shortcuts = rows);
+        return;
+      }
+    } catch (_) {
+      // Keep the prior set when a local write fails.
+    }
+    if (mounted) owner.toast(l10n.drawerShortcutError);
+  }
+
+  @override
+  Widget suggestions() {
+    final d = owner.document;
+    if (d == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: Listenable.merge([d, owner.viewport.cameraRevision]),
+      builder: (context, _) {
+        final recent = InkJournal.of(d).recent(d);
+        final candidates = _candidates;
+        final chip = chips.lastOrNull ?? ambientFocus;
+        final type = d.cardById(chip?['object_id'] as String? ?? '')?.type;
+        final ink = chips.any((c) => c['kind'] == 'region');
+        final video = type == 'lecture' || type == 'video' || chip?['kind'] == 'lesson';
+        final quote = chip?['kind'] == 'passage' || const {'text', 'pdf', 'pdfdoc'}.contains(type);
+        final scope = ink ? 'ink' : video ? 'video' : quote ? 'quote' : '';
+        final actions = ink
+            ? {
+                'hint': l10n.drawerHintIntent,
+                'check': l10n.drawerCheckIntent,
+                'solve': l10n.drawerSolveIntent,
+                if (snapshots.length == 1) 'transcribe': l10n.inkFairCopy,
+              }
+            : video
+            ? {
+                'explain': l10n.drawerExplainIntent,
+                'example': l10n.drawerExampleIntent,
+                'quiz': l10n.drawerQuizIntent,
+              }
+            : chip != null
+            ? {
+
+                'translate': l10n.drawerTranslateIntent,
+                'parse': l10n.drawerParseIntent,
+                'logic': l10n.drawerLogicIntent,
+              }
+            : <String, String>{};
+        Widget button(String label, VoidCallback tap) => ActionChip(
+          visualDensity: VisualDensity.compact,
+          label: Text(label),
+          onPressed: busy ? null : tap,
+        );
+        final preview = previewInk;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 6,
+            children: [
+              if (preview != null) ...[
+                button(l10n.drawerConfirmInk, () => _addInk(preview)),
+                button(l10n.drawerLasso, () {
+                  resizeInk(null);
+                  owner.edits.lassoRectangle = false;
+                  owner.tools.chooseTool(StudyTool.region);
+                  dismiss();
+                }),
+                button(l10n.commonCancel, () => resizeInk(null)),
+              ] else ...[
+                if (_copiedInk != null && d.cardById(_copiedInk!.$1.id) == _copiedInk!.$1)
+                  button(l10n.inkReplace, _replaceOriginal),
+                if (recent != null && !ink) button('+ ${l10n.drawerRecentInk}', () => resizeInk(recent)),
+                if (candidates.length > 1)
+                  for (final card in candidates)
+                    button(_cardFocus(card)['label'] as String, () => attach([_cardFocus(card)], null)),
+                if (studyMode=='propose' && chip!=null && !ink)
+                  button(l10n.drawerDemo,()=>send(preset:l10n.drawerDemo,intent:'widget')),
+                for (final action in actions.entries)
+                  button(action.value, () {
+                    if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
+                      owner.toast(l10n.drawerApproveInk);
+                      return;
+                    }
+                    send(preset: action.value, intent: action.key);
+                  }),
+                for (final row in _shortcuts)
+                  if ((row['scope'] == 'all' || row['scope'] == scope) && (row['outputMode']!='widget'||studyMode=='propose'))
+                    button(row['label'], () {
+                      if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
+                        owner.toast(l10n.drawerApproveInk);
+                        return;
+                      }
+                      send(preset: row['label'], intent: 'custom', shortcut: row);
+                    }),
+                IconButton(
+                  tooltip: l10n.drawerManageShortcuts,
+                  icon: const Icon(Icons.add),
+                  onPressed: busy ? null : () => _manageShortcuts(d),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Map<String, dynamic> _cardFocus(StudyCard card, {int? selectedPage, bool followSelection = false}) {
+    final detail = owner.edits.detail, body = card.contentText;
     final passage =
         followSelection &&
         detail.objectId == card.id &&
@@ -14,24 +327,14 @@ extension _DrawerWorkspace on _CanvasDrawerState {
         detail.start >= 0 &&
         detail.end <= body.length;
     final page = selectedPage ?? (card.type == 'pdfdoc' ? card.page : 0);
-    final title = owner._cardHeader(card);
-    final quote = passage
-        ? body
-              .substring(detail.start, detail.end)
-              .characters
-              .take(1800)
-              .toString()
-        : '';
-    final id = _drawerHash(
-      '${card.id}/$page/${passage ? detail.start : 0}/${passage ? detail.end : 0}',
-    );
+    final title = owner.scene.cardHeader(card);
+    final quote = passage ? body.substring(detail.start, detail.end).characters.take(1800).toString() : '';
+    final id = drawerHash('${card.id}/$page/${passage ? detail.start : 0}/${passage ? detail.end : 0}');
     return {
       'id': id,
       'object_id': card.id,
       'kind': passage ? 'passage' : 'card',
-      'label': (page > 0 ? '$title · P$page' : title).characters
-          .take(100)
-          .toString(),
+      'label': (page > 0 ? '$title · P$page' : title).characters.take(100).toString(),
       if (quote.isNotEmpty) 'quote': quote,
       if (page > 0 || passage)
         'anchor': StudyAnchor(
@@ -46,22 +349,22 @@ extension _DrawerWorkspace on _CanvasDrawerState {
     };
   }
 
+  @override
   Map<String, dynamic>? get ambientFocus {
     final d = owner.document;
     final id =
-        owner._focusedMaterial?.id ??
-        owner._detail.objectId ??
-        owner._selection.singleOrNull;
-    final card = d?.cards
-        .where((c) => c.id == id && c.onCanvas && d.visible(c.layer))
-        .firstOrNull;
+        owner.reader.focusedMaterial?.id ??
+        owner.edits.detail.objectId ??
+        owner.edits.selection.singleOrNull ??
+        _candidates.singleOrNull?.id;
+    final card = d?.cards.where((c) => c.id == id && c.onCanvas && d.visible(c.layer)).firstOrNull;
     final focus = card == null ? null : _cardFocus(card, followSelection: true);
-    if (ignoredFocus != null && ignoredFocus != focus?['id'])
+    if (ignoredFocus != null && ignoredFocus != focus?['id']) {
       ignoredFocus = null;
-    if (focus == null ||
-        ignoredFocus == focus['id'] ||
-        chips.any((c) => c['object_id'] == id))
+    }
+    if (focus == null || ignoredFocus == focus['id'] || chips.any((c) => c['object_id'] == id)) {
       return null;
+    }
     return focus;
   }
 
@@ -93,16 +396,16 @@ extension _DrawerWorkspace on _CanvasDrawerState {
         ],
       ),
     );
-    if (mounted && page != null)
+    if (mounted && page != null) {
       _finishMention(_cardFocus(card, selectedPage: page));
+    }
   }
 
-  Widget _resourceMenu() {
+  @override
+  Widget resourceMenu() {
     final style = Theme.of(context).textTheme.labelSmall;
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: math.min(196, MediaQuery.sizeOf(context).height * .24),
-      ),
+      constraints: BoxConstraints(maxHeight: math.min(196, MediaQuery.sizeOf(context).height * .24)),
       child: Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(Corners.md),
@@ -117,21 +420,13 @@ extension _DrawerWorkspace on _CanvasDrawerState {
                 visualDensity: VisualDensity.compact,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.dashboard_outlined, size: 16),
-                title: Text(
-                  owner._cardHeader(c),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                title: Text(owner.scene.cardHeader(c), maxLines: 1, overflow: TextOverflow.ellipsis),
                 trailing: c.type == 'pdfdoc'
-                    ? TextButton(
-                        onPressed: () => _choosePage(c),
-                        child: Text('P${c.page}'),
-                      )
+                    ? TextButton(onPressed: () => _choosePage(c), child: Text('P${c.page}'))
                     : null,
                 onTap: () => _finishMention(_cardFocus(c)),
               ),
-            if (matches.isNotEmpty || lessonMatches.isNotEmpty)
-              Text(l10n.workspaceMaterials, style: style),
+            if (matches.isNotEmpty || lessonMatches.isNotEmpty) Text(l10n.workspaceMaterials, style: style),
             for (final path in matches)
               ListTile(
                 dense: true,
@@ -145,16 +440,10 @@ extension _DrawerWorkspace on _CanvasDrawerState {
               ListTile(
                 dense: true,
                 leading: Icon(
-                  row['kind'] == 'lesson'
-                      ? Icons.ondemand_video
-                      : Icons.picture_as_pdf_outlined,
+                  row['kind'] == 'lesson' ? Icons.ondemand_video : Icons.picture_as_pdf_outlined,
                   size: 16,
                 ),
-                title: Text(
-                  '${row['title']}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                title: Text('${row['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: () => _finishMention({
                   'id': studyId(),
                   'kind': row['kind'],
@@ -163,98 +452,6 @@ extension _DrawerWorkspace on _CanvasDrawerState {
                   'label': row['title'],
                 }),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<Map> _activities(Map turn) =>
-      ((turn['activities'] ?? (turn['result'] as Map?)?['activities'])
-                  as List? ??
-              const [])
-          .whereType<Map>()
-          .toList();
-
-  Widget _activityList(Map turn, bool pending) {
-    final rows = _activities(turn), id = turn['id'] as String;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ActionChip(
-          avatar: const Icon(Icons.manage_search, size: 16),
-          onPressed: () => toggleActivity(id),
-          label: Text(
-            pending
-                ? '${rows.last['summary']}…'
-                : l10n.workspaceSteps(
-                    rows.where((r) => r['status'] == 'done').length,
-                  ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        if (activityExpanded.contains(id))
-          for (final row in rows)
-            Row(
-              children: [
-                Icon(switch (row['status']) {
-                  'done' => Icons.check,
-                  'failed' => Icons.error_outline,
-                  _ => Icons.more_horiz,
-                }, size: 14),
-                const SizedBox(width: Space.xs),
-                Expanded(
-                  child: Text(
-                    '${row['summary']}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-      ],
-    );
-  }
-
-  Widget _receipt(Map receipt) {
-    final task = receipt['task'] as String;
-    final draft = owner._deskDrafts.where((d) => d['id'] == task).firstOrNull;
-    final state = draft?['decision']?['state'] ?? receipt['state'];
-    final card = owner.document?.cards
-        .where((c) => c.id == receipt['card_id'])
-        .firstOrNull;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(Space.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              state == 'accepted'
-                  ? '${l10n.workspaceUpdated} · ${l10n.workspaceAdded(receipt['added'] as int? ?? 0)}'
-                  : state == 'undone'
-                  ? l10n.commonUndone
-                  : '${receipt['title']}',
-            ),
-            Wrap(
-              children: [
-                if (state == 'pending')
-                  TextButton(
-                    onPressed: () => owner._decideDesk(task, 'accepted'),
-                    child: Text(l10n.workspaceApply),
-                  ),
-                if (state == 'accepted' && card != null)
-                  TextButton(
-                    onPressed: () => owner._revealCard(card),
-                    child: Text(l10n.workspaceLocate),
-                  ),
-                if (state == 'accepted')
-                  TextButton(
-                    onPressed: () => owner._decideDesk(task, 'undone'),
-                    child: Text(l10n.workspaceUndo),
-                  ),
-              ],
-            ),
           ],
         ),
       ),

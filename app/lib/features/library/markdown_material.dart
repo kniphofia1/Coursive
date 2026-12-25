@@ -96,6 +96,7 @@ class _MarkdownMaterialPageState extends State<MarkdownMaterialPage> {
                 onRef: (ref) =>
                     openRef(context, ref, lectureId: note?.lectureId ?? ''),
                 onSaved: (value) => setState(() => _saved = value),
+                onReloaded: (value) => setState(() => _saved = value),
                 onRead: note == null
                     ? null
                     : () => setState(() => _editing = false),
@@ -140,6 +141,7 @@ class MarkdownNoteForm extends StatefulWidget {
     this.onRef,
     this.onClose,
     required this.onSaved,
+    this.onReloaded,
   });
   final Note? note;
   final String courseId;
@@ -148,17 +150,24 @@ class MarkdownNoteForm extends StatefulWidget {
   final ValueChanged<CoursiveRef>? onRef;
   final VoidCallback? onRead, onClose;
   final ValueChanged<Note> onSaved;
+  // Keep the reader's snapshot current without triggering post-save effects.
+  final ValueChanged<Note>? onReloaded;
   @override
-  State<MarkdownNoteForm> createState() => _MarkdownNoteFormState();
+  State<MarkdownNoteForm> createState() => MarkdownNoteFormState();
 }
 
-class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
+enum _NoteExit { save, discard }
+
+class MarkdownNoteFormState extends State<MarkdownNoteForm> {
+  bool _confirmingExit = false;
   late final _title = TextEditingController(text: widget.note?.title ?? '');
   bool _preview = false;
   late final _body = TextEditingController(text: widget.note?.body ?? '');
   bool _saving = false;
+  Future<bool>? _pendingSave;
   bool _dirty = false;
   late Note? _saved = widget.note;
+  Note? _pendingReader;
   int _reloadVersion = 0;
   bool _refreshAfterSave = false;
   StreamSubscription? _updates;
@@ -168,9 +177,15 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
     super.initState();
     _updates = context.read<AppState>().events.listen((e) {
       if (e['type'] != 'notes_changed') return;
+      final data = e['data'];
+      if (data is Map) {
+        final id = data['id'];
+        if (id is String && id.isNotEmpty && _saved != null && id != _saved!.id) return;
+        if (id == null && data['canvas_id'] != null) return;
+      }
       if (_saving) {
         _refreshAfterSave = true;
-      } else if (!_dirty && _saved != null) {
+      } else if (_saved != null && (!_dirty || widget.onReloaded != null)) {
         unawaited(_reload());
       }
     });
@@ -178,17 +193,29 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
 
   Future<void> _reload() async {
     final version = ++_reloadVersion;
+    final id = _saved!.id;
     try {
       final r = await context.read<AppState>().api.get(
-        '/api/notes/${_saved!.id}',
+        '/api/notes/${Uri.encodeComponent(id)}',
       );
-      if (!mounted || _dirty || version != _reloadVersion) return;
+      if (!mounted || version != _reloadVersion) return;
       final note = Note((r as Map).cast<String, dynamic>());
+      if (note.id != id) return;
+      // A refreshed reader may move forward while a draft is open. Its new
+      // body is never the optimistic save base for that older draft.
+      if (_dirty) {
+        _pendingReader = note;
+        return;
+      }
+      _pendingReader = null;
       _saved = note;
       if (_title.text != note.title) _title.text = note.title;
       if (_body.text != note.body) _body.text = note.body;
       setState(() {});
-    } catch (_) {}
+      widget.onReloaded?.call(note);
+    } catch (_) {
+      // The next change event retries the read. Keep the draft and its save base intact.
+    }
   }
 
   bool get _hasEdits =>
@@ -228,8 +255,57 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
     _mark();
   }
 
-  Future<void> _save({bool asCopy = false}) async {
-    if (_saving) return;
+  /// The host can replace the editor without popping its route (for example,
+  /// switching from the player to the canvas). Guard those exits too.
+  Future<bool> confirmLeave() async {
+    final pending = _pendingSave;
+    if (pending != null) showToast(context, l10n.commonSaving);
+    if (_confirmingExit) return false;
+    if (pending == null && !_dirty) return true;
+    _confirmingExit = true;
+    try {
+      // Share the write with the Save button. One exit may wait on it, and
+      // typing or a failed save must keep the editor open.
+      if (pending != null) return await pending && mounted && !_dirty;
+      final choice = await showDialog<_NoteExit>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(l10n.noteUnsavedChanges),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(l10n.studyKeepEditing),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, _NoteExit.discard),
+              child: Text(l10n.deskDiscard),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, _NoteExit.save),
+              child: Text(l10n.commonSave),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return false;
+      if (choice == _NoteExit.discard) return true;
+      return await _save();
+    } finally {
+      _confirmingExit = false;
+    }
+  }
+
+  Future<void> _closeEditor(VoidCallback close) async {
+    if (!await confirmLeave() || !mounted) return;
+    if (_pendingReader case final note?) widget.onReloaded?.call(note);
+    if (mounted) close();
+  }
+
+  Future<bool> _save() =>
+      _pendingSave ??= _writeNote().whenComplete(() => _pendingSave = null);
+
+  Future<bool> _writeNote({bool asCopy = false}) async {
+    if (_saving) return false;
     final title = _title.text;
     final body = _body.text;
     final base = asCopy ? null : _saved;
@@ -249,51 +325,67 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
             ? widget.note!.source
             : 'user',
       });
-      if (!mounted) return;
+      if (!mounted) return false;
       final n = Note((r as Map).cast<String, dynamic>());
+      _pendingReader = null;
       _saved = n;
       if (_title.text == title && title != n.title) _title.text = n.title;
       if (_body.text == body && body != n.body) _body.text = n.body;
       setState(() => _dirty = _hasEdits);
       widget.onSaved(n);
-      if (mounted) showSnack(context, l10n.noteSaved);
+      if (mounted) showToast(context, l10n.noteSaved, kind: ToastKind.success);
+      // Typing is allowed during the request. Only leave when it saved
+      // everything still visible in the editor.
+      return !_dirty;
     } catch (e) {
       if (e is ApiError && e.status == 409 && mounted) {
         final keep = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
-            title: const Text('笔记已在另一端更新'),
-            content: const Text('本机文字仍保留在编辑器中，可以另存一份，避免覆盖另一端。'),
+            title: Text(l10n.noteCopyConflict),
+            content: Text(l10n.noteCopyHint),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(c, false),
-                child: const Text('继续编辑'),
+                child: Text(l10n.studyKeepEditing),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(c, true),
-                child: const Text('另存为新笔记'),
+                child: Text(l10n.noteSaveCopy),
               ),
             ],
           ),
         );
         retryAsCopy = keep == true;
       } else if (mounted) {
-        showSnack(context, l10n.commonSaveFailed(e));
+        showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
       }
     } finally {
       if (mounted) {
         setState(() => _saving = false);
-        if (_refreshAfterSave && !_dirty && _saved != null) {
+        if (_refreshAfterSave && _saved != null) {
           unawaited(_reload());
         }
         _refreshAfterSave = false;
       }
     }
-    if (retryAsCopy && mounted) await _save(asCopy: true);
+    if (retryAsCopy && mounted) return _writeNote(asCopy: true);
+    return false;
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_dirty && !_saving,
+    onPopInvokedWithResult: (didPop, _) async {
+      if (didPop || (!_dirty && !_saving) || !await confirmLeave()) return;
+      if (context.mounted && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.of(context).pop();
+      }
+    },
+    child: _editor(context),
+  );
+
+  Widget _editor(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     return Column(
@@ -301,7 +393,8 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
       children: [
         Row(
           children: [
-            if (widget.onClose != null) BackButton(onPressed: widget.onClose),
+            if (widget.onClose case final close?)
+              BackButton(onPressed: () => _closeEditor(close)),
             Expanded(
               child: TextField(
                 controller: _title,
@@ -391,9 +484,9 @@ class _MarkdownNoteFormState extends State<MarkdownNoteForm> {
                 icon: const Icon(Icons.more_time_rounded, size: 18),
                 label: Text(l10n.noteInsertTime),
               ),
-            if (widget.onRead != null)
+            if (widget.onRead case final read?)
               TextButton(
-                onPressed: _dirty || _saving ? null : widget.onRead,
+                onPressed: () => _closeEditor(read),
                 child: Text(l10n.commonBack),
               ),
             const Spacer(),

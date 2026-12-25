@@ -27,6 +27,17 @@ sealed class CoursiveRef {
       );
     }
     final seg = uri.pathSegments;
+    if (const {'card','term','quiz'}.contains(host)) {
+      if (uri.userInfo.isNotEmpty || uri.hasPort || seg.length!=(host=='term'?2:1) ||
+          seg.any((s)=>s.isEmpty||s.length>100||s.contains(RegExp(r'[/\\\x00-\x1f]'))||s=='.'||s=='..')) {
+        return null;
+      }
+      if(host=='quiz'){
+        final item=int.tryParse(query['q']??'0');
+        if(item==null||item<0||item>=10000||(uri.queryParametersAll['q']?.length??0)>1) return null;
+      }
+      return LibraryRef(uri);
+    }
     if (host == 'slide' && seg.length >= 2) {
       final idx = int.tryParse(seg[1]);
       return idx == null
@@ -53,13 +64,15 @@ sealed class CoursiveRef {
     if ((host == 'canvas' || host == 'notebook') &&
         seg.length == 2 &&
         seg.every(
-          (id) => id.isNotEmpty && id.length <= 512 && !id.contains('/'),
+          (id) => id.isNotEmpty && id.length <= 1024 && !id.contains(RegExp(r'[\x00-\x1f]')),
         )) {
       return CanvasRef(
         seg[0],
         seg[1],
         notebook: host == 'notebook',
         ink: query['ink'] == '1',
+        page: int.tryParse(query['page'] ?? ''),
+        seconds: seconds,
       );
     }
     if (host == 'material' && seg.length == 1 && query['file']?.isNotEmpty == true &&
@@ -72,9 +85,17 @@ sealed class CoursiveRef {
         if (query['end'] != null) 'end': query['end']!,
       });
     }
+    if ((host=='space'||host=='material'||host=='canvas') && seg.length==1 && seg.first.isNotEmpty) {
+      return LibraryRef(uri);
+    }
     if (host == 'file' && seg.isNotEmpty) return FileRef(seg.join('/'));
     return null;
   }
+}
+
+class LibraryRef extends CoursiveRef {
+  const LibraryRef(this.uri);
+  final Uri uri;
 }
 
 class TimeRef extends CoursiveRef {
@@ -132,19 +153,22 @@ class NoteRef extends CoursiveRef {
 
 class CanvasRef extends CoursiveRef {
   const CanvasRef(
-    this.lectureId,
+    this.canvasId,
     this.cardId, {
     this.notebook = false,
     this.ink = false,
+    this.page,
+    this.seconds,
   });
-  final String lectureId, cardId;
+  final String canvasId, cardId;
   final bool notebook, ink;
+  final int? page, seconds;
   String get targetId => ink ? 'ink/$cardId' : cardId;
   Uri get external => Uri(
     scheme: 'coursive-app',
     host: notebook ? 'notebook' : 'canvas',
-    pathSegments: [lectureId, cardId],
-    queryParameters: ink ? {'ink': '1'} : null,
+    pathSegments: [canvasId, cardId],
+    queryParameters: ink ? {'ink': '1'} : page != null ? {'page': '$page'} : seconds != null ? {'t': '$seconds'} : null,
   );
 }
 

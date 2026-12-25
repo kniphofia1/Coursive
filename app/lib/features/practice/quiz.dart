@@ -13,7 +13,8 @@ import 'quiz_models.dart';
 /// A practice set: in chat after the assistant writes one, under a lecture and
 /// in the library. With [live] it loads the latest scores and follows changes.
 class QuizCard extends StatefulWidget {
-  const QuizCard({super.key, required this.quiz, this.live = false, this.dense = false});
+  const QuizCard({super.key, required this.quiz, this.live = false, this.dense = false, this.focusItem});
+  final int? focusItem;
   final Quiz quiz;
   final bool live;
 
@@ -27,7 +28,8 @@ class QuizCard extends StatefulWidget {
 class _QuizCardState extends State<QuizCard> {
   late Quiz _quiz = widget.quiz;
   bool _gone = false;
-  bool _expanded = false;
+  late bool _expanded = widget.focusItem != null;
+  late int _initialItem = widget.focusItem ?? 0;
   StreamSubscription? _sub;
 
   @override
@@ -44,6 +46,10 @@ class _QuizCardState extends State<QuizCard> {
   void didUpdateWidget(QuizCard old) {
     super.didUpdateWidget(old);
     if (!widget.live) _quiz = widget.quiz;
+    if (widget.focusItem != null && widget.focusItem != old.focusItem) {
+      _initialItem = widget.focusItem!;
+      _expanded = true;
+    }
   }
 
   @override
@@ -58,7 +64,9 @@ class _QuizCardState extends State<QuizCard> {
       if (mounted) setState(() => _quiz = Quiz((r as Map).cast<String, dynamic>()));
     } on ApiError catch (e) {
       if (mounted && e.status == 404) setState(() => _gone = true);
-    } catch (_) {}
+    } catch (_) {
+      // The cached attempt stays visible until the next quiz event.
+    }
   }
 
   @override
@@ -70,7 +78,7 @@ class _QuizCardState extends State<QuizCard> {
     if (_expanded && !_gone) {
       return SizedBox(
         height: MediaQuery.sizeOf(context).height * .7,
-        child: InlinePractice(quizId: q.id, onClose: () {
+        child: InlinePractice(quizId: q.id, initialItem: _initialItem, onClose: () {
           setState(() => _expanded = false);
           unawaited(_refresh());
         }),
@@ -153,7 +161,9 @@ class _QuizListState extends State<QuizList> {
     try {
       final r = jsonList(await context.read<AppState>().api.get('/api/quizzes', {if (widget.lectureId.isNotEmpty) 'lecture_id': widget.lectureId}));
       if (mounted) setState(() => _quizzes = [for (final q in r) Quiz((q as Map).cast<String, dynamic>())]);
-    } catch (_) {}
+    } catch (_) {
+      // This optional lecture section stays hidden until the next quiz event.
+    }
   }
 
   @override

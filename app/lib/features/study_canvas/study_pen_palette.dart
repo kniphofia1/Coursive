@@ -1,4 +1,15 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_tool_widgets.dart';
+import '../../l10n/l10n.dart';
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import 'study_document.dart';
 
 const _quickColors = [
   0xff26354a,
@@ -13,8 +24,8 @@ const _quickColors = [
   0xffffffff,
 ];
 
-extension _StudyPenPalette on StudyCanvasState {
-  int get _penRotation => switch (_penPlacement.edge) {
+mixin StudyPenPalette on DrawingToolsBase {
+  int get _penRotation => switch (penPlacement.edge) {
     StudyDockEdge.left => 1,
     StudyDockEdge.right => 3,
     StudyDockEdge.top => 2,
@@ -40,7 +51,7 @@ extension _StudyPenPalette on StudyCanvasState {
         button: true,
         selected: selected,
         label: label,
-        child: _CanvasInkTool(
+        child: CanvasInkTool(
           inkKey: key,
           onTap: pick,
           onLongPress: settings,
@@ -49,10 +60,7 @@ extension _StudyPenPalette on StudyCanvasState {
             child: AnimatedSlide(
               duration: const Duration(milliseconds: 150),
               offset: selected ? Offset.zero : const Offset(0, .035),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1),
-                child: child,
-              ),
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 1), child: child),
             ),
           ),
         ),
@@ -63,43 +71,39 @@ extension _StudyPenPalette on StudyCanvasState {
   // The first pen contact can switch from selection to drawing between
   // workspace builds. Only the current preset, color and width can light up.
   Widget _penChoice(bool matches, Widget Function(bool) button) =>
-      matches ? _toolbarChoice(() => _ink, button) : button(false);
+      matches ? canvasScope.bars.toolbarChoice(() => canvasScope.viewport.inking, button) : button(false);
 
   Widget _presetButton(int i, bool vertical) => _penChoice(
-    i == _presetIndex,
+    i == presetIndex,
     (selected) => _palettePen(
       vertical: vertical,
-      label: '${_presets[i].name}：点选，再点设置',
+      label: l10n.penSelectHint(presets[i].displayName),
       key: i == 0 ? const ValueKey('study-tool-pen') : ValueKey('study-pen-$i'),
-      anchor: _penItemKeys.putIfAbsent(i, GlobalKey.new),
+      anchor: penItemKeys.putIfAbsent(i, GlobalKey.new),
       selected: selected,
       pick: () {
-        if (i == _presetIndex && _ink && !_wholeCardSelected)
-          _penSettings();
-        else
-          _pickPen(i);
+        if (i == presetIndex && canvasScope.viewport.inking && !canvasScope.edits.wholeCardSelected) {
+          penSettings();
+        } else {
+          pickPen(i);
+        }
       },
       settings: () {
-        _pickPen(i);
-        _penSettings();
+        pickPen(i);
+        penSettings();
       },
-      child: CustomPaint(
-        painter: _PalettePenPainter(
-          _presets[i].color,
-          _presets[i].brush.family,
-        ),
-      ),
+      child: CustomPaint(painter: _PalettePenPainter(presets[i].color, presets[i].brush.family)),
     ),
   );
 
   Widget _colorButton(int color) => _penChoice(
-    _color == color,
+    penColor == color,
     (selected) => Tooltip(
       message: '切换笔色 #${(color & 0xffffff).toRadixString(16)}',
-      child: _CanvasInkTool(
+      child: CanvasInkTool(
         inkKey: ValueKey('study-pen-color-$color'),
-        onTap: () => _quickPen(color: color),
-        onLongPress: () => _advancedPenSettings(tab: 1),
+        onTap: () => quickPen(color: color),
+        onLongPress: () => advancedPenSettings(tab: 1),
         child: Container(
           width: 16,
           height: 16,
@@ -107,18 +111,14 @@ extension _StudyPenPalette on StudyCanvasState {
             color: Color(color),
             borderRadius: BorderRadius.circular(4),
             border: Border.all(
-              color: color == 0xffffffff
-                  ? StudyChrome.of(context).line
-                  : Colors.transparent,
+              color: color == 0xffffffff ? StudyChrome.of(context).line : Colors.transparent,
             ),
           ),
           child: selected
               ? Icon(
                   Icons.check,
                   size: 13,
-                  color: Color(color).computeLuminance() > .55
-                      ? Colors.black
-                      : Colors.white,
+                  color: Color(color).computeLuminance() > .55 ? Colors.black : Colors.white,
                 )
               : null,
         ),
@@ -126,90 +126,91 @@ extension _StudyPenPalette on StudyCanvasState {
     ),
   );
 
-  StudyEdgeDock _penDock() => StudyEdgeDock(
+  @override
+  StudyEdgeDock penDock() => StudyEdgeDock(
     key: const ValueKey('dock-pens'),
     id: 'pens',
     dragIcon: Icons.draw_outlined,
     label: '笔盒',
     scale: 1.15,
-    surfaceKey: _dockKey,
-    placement: _penPlacement,
-    thickness: _penPlacement.vertical ? 36 : 42,
+    surfaceKey: canvasScope.bars.dockKey,
+    placement: penPlacement,
+    thickness: penPlacement.vertical ? 36 : 42,
     centerHandle: true,
-    onChanged: (p) => _moveDock('pens', p),
-    trailing: _action(
-      _dockSmall ? '展开笔盒' : '收起笔盒',
-      _dockSmall ? Icons.draw_outlined : Icons.keyboard_arrow_down,
+    onChanged: (p) => canvasScope.edits.moveDock('pens', p),
+    trailing: canvasScope.bars.buildAction(
+      canvasScope.bars.dockSmall ? '展开笔盒' : '收起笔盒',
+      canvasScope.bars.dockSmall ? Icons.draw_outlined : Icons.keyboard_arrow_down,
       () {
-        _update(() => _dockSmall = !_dockSmall);
-        unawaited(_saveLayout());
+        update(() => canvasScope.bars.dockSmall = !canvasScope.bars.dockSmall);
+        unawaited(canvasScope.drawer.saveLayout());
       },
       compact: true,
     ),
     children: (vertical) => [
-      if (!_dockSmall) ...[
-        _action(
+      if (!canvasScope.bars.dockSmall) ...[
+        canvasScope.bars.buildAction(
           '画笔与橡皮设置',
           Icons.palette_outlined,
-          () => _advancedPenSettings(eraser: _tool == StudyTool.eraser),
+          () => advancedPenSettings(eraser: activeTool == StudyTool.eraser),
           compact: true,
         ),
-        for (var i = 0; i < _presets.length; i++) _presetButton(i, vertical),
+        for (var i = 0; i < presets.length; i++) _presetButton(i, vertical),
         _palettePen(
           vertical: vertical,
           label: '橡皮：再点设置',
           key: const ValueKey('study-tool-eraser'),
-          anchor: _eraserKey,
-          selected: _tool == StudyTool.eraser,
-          pick: () => _chooseTool(StudyTool.eraser),
-          settings: () => _penSettings(eraser: true),
+          anchor: eraserKey,
+          selected: activeTool == StudyTool.eraser,
+          pick: () => chooseTool(StudyTool.eraser),
+          settings: () => penSettings(eraser: true),
           child: CustomPaint(painter: _PalettePenPainter(0xffef8c95, 'eraser')),
         ),
         _palettePen(
           vertical: vertical,
           key: const ValueKey('study-tool-region'),
           label: '套索',
-          selected: _tool == StudyTool.region,
-          pick: () => _chooseTool(StudyTool.region),
+          selected: activeTool == StudyTool.region,
+          pick: () => chooseTool(StudyTool.region),
           child: CustomPaint(painter: _PalettePenPainter(0xff8f949c, 'lasso')),
         ),
-        _divider(vertical, compact: true),
-        if (_tool == StudyTool.region) ...[
-          _action(
+        canvasScope.bars.divider(vertical, compact: true),
+        if (activeTool == StudyTool.region) ...[
+          canvasScope.bars.buildAction(
             '自由套索',
             Icons.gesture,
-            () => _update(() {
-              _lassoRectangle = false;
-              _captureLasso = false;
+            () => update(() {
+              canvasScope.edits.lassoRectangle = false;
+              canvasScope.edits.captureLasso = false;
             }),
-            selected: !_lassoRectangle && !_captureLasso,
+            selected: !canvasScope.edits.lassoRectangle && !canvasScope.edits.captureLasso,
             compact: true,
           ),
-          _action(
+          canvasScope.bars.buildAction(
             '矩形框选',
             Icons.crop_free,
-            () => _update(() {
-              _lassoRectangle = true;
-              _captureLasso = false;
+            () => update(() {
+              canvasScope.edits.lassoRectangle = true;
+              canvasScope.edits.captureLasso = false;
             }),
-            selected: _lassoRectangle && !_captureLasso,
+            selected: canvasScope.edits.lassoRectangle && !canvasScope.edits.captureLasso,
             compact: true,
           ),
           if (!widget.standalone)
-            _action(
+            canvasScope.bars.buildAction(
               l10n.studyCaptureLasso,
               Icons.screenshot,
-              () => _update(() {
-                _lassoRectangle = true;
-                _captureLasso = true;
+              () => update(() {
+                canvasScope.edits.lassoRectangle = true;
+                canvasScope.edits.captureLasso = true;
               }),
-              selected: _captureLasso,
+              selected: canvasScope.edits.captureLasso,
               compact: true,
             ),
-          _action(
+          canvasScope.bars.buildAction(
             l10n.studySelectionFilters,
             Icons.filter_alt_outlined,
-            _editSelectionFilters,
+            canvasScope.edits.editSelectionFilters,
             compact: true,
           ),
         ] else ...[
@@ -223,9 +224,9 @@ extension _StudyPenPalette on StudyCanvasState {
               children: [for (final color in _quickColors) _colorButton(color)],
             ),
           ),
-          for (var i = 0; i < _widthSlots.length; i++)
+          for (var i = 0; i < widthSlots.length; i++)
             _penChoice(
-              (_penWidth - _widthSlots[i]).abs() < .05,
+              (penWidth - widthSlots[i]).abs() < .05,
               (selected) => _widthButton(i, vertical, selected),
             ),
         ],
@@ -233,12 +234,11 @@ extension _StudyPenPalette on StudyCanvasState {
     ],
   );
 
-  String _widthLabel(double value) => value == value.roundToDouble()
-      ? value.toInt().toString()
-      : value.toStringAsFixed(1);
+  String _widthLabel(double value) =>
+      value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
 
   Widget _widthButton(int slot, bool vertical, bool selected) {
-    final width = _widthSlots[slot];
+    final width = widthSlots[slot];
     return SizedBox(
       width: 36,
       height: vertical ? 30 : 34,
@@ -246,8 +246,8 @@ extension _StudyPenPalette on StudyCanvasState {
         builder: (anchor) => IconButton(
           tooltip: '笔宽 ${_widthLabel(width)}',
           isSelected: selected,
-          style: _canvasToolFeedback(context)
-              .copyWith(backgroundBuilder: _artworkFeedback)
+          style: canvasToolFeedback(context)
+              .copyWith(backgroundBuilder: artworkFeedback)
               .merge(
                 IconButton.styleFrom(
                   minimumSize: const Size(24, 24),
@@ -267,9 +267,7 @@ extension _StudyPenPalette on StudyCanvasState {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: selected
-                          ? StudyChrome.of(context).accent
-                          : StudyChrome.of(context).line,
+                      color: selected ? StudyChrome.of(context).accent : StudyChrome.of(context).line,
                       width: 1.5,
                     ),
                   ),
@@ -277,20 +275,13 @@ extension _StudyPenPalette on StudyCanvasState {
                     child: Container(
                       width: (width * 1.3 + 3).clamp(4.0, 13.0),
                       height: (width * 1.3 + 3).clamp(4.0, 13.0),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: StudyChrome.of(context).ink,
-                      ),
+                      decoration: BoxDecoration(shape: BoxShape.circle, color: StudyChrome.of(context).ink),
                     ),
                   ),
                 ),
                 Text(
                   _widthLabel(width),
-                  style: TextStyle(
-                    fontSize: 9,
-                    height: 1.1,
-                    color: StudyChrome.of(context).inkSoft,
-                  ),
+                  style: TextStyle(fontSize: 9, height: 1.1, color: StudyChrome.of(context).inkSoft),
                 ),
               ],
             ),
@@ -302,13 +293,10 @@ extension _StudyPenPalette on StudyCanvasState {
 
   Future<void> _editWidthSlot(BuildContext anchor, int slot) async {
     final box = anchor.findRenderObject() as RenderBox;
-    final rect = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    final slots = _widthSlots;
-    final maxWidth = _brush.family == 'highlighter' ? 80.0 : 20.0;
-    _quickPen(width: slots[slot]);
+    final rect = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+    final slots = widthSlots;
+    final maxWidth = brush.family == 'highlighter' ? 80.0 : 20.0;
+    quickPen(width: slots[slot]);
     await showDialog<void>(
       context: context,
       barrierColor: Colors.transparent,
@@ -318,16 +306,11 @@ extension _StudyPenPalette on StudyCanvasState {
           final size = MediaQuery.sizeOf(popup);
           final pad = MediaQuery.paddingOf(popup);
           final width = math.min(230.0, size.width - pad.horizontal - 16);
-          final left = (rect.center.dx - width / 2).clamp(
-            pad.left + 8,
-            size.width - pad.right - width - 8,
+          final left = (rect.center.dx - width / 2).clamp(pad.left + 8, size.width - pad.right - width - 8);
+          final top = (rect.top >= pad.top + 64 ? rect.top - 56 : rect.bottom + 8).clamp(
+            pad.top,
+            math.max(pad.top, size.height - pad.bottom - 48),
           );
-          final top =
-              (rect.top >= pad.top + 64 ? rect.top - 56 : rect.bottom + 8)
-                  .clamp(
-                    pad.top,
-                    math.max(pad.top, size.height - pad.bottom - 48),
-                  );
           return Stack(
             children: [
               Positioned(
@@ -344,9 +327,7 @@ extension _StudyPenPalette on StudyCanvasState {
                         height: 32,
                         width: double.infinity,
                         child: Material(
-                          color: Theme.of(popup)
-                              .colorScheme
-                              .surfaceContainerHigh,
+                          color: Theme.of(popup).colorScheme.surfaceContainerHigh,
                           elevation: 2,
                           borderRadius: BorderRadius.circular(16),
                         ),
@@ -363,9 +344,7 @@ extension _StudyPenPalette on StudyCanvasState {
                                   elevation: 0,
                                   pressedElevation: 0,
                                 ),
-                                overlayShape: const RoundSliderOverlayShape(
-                                  overlayRadius: 12,
-                                ),
+                                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
                               ),
                               child: Slider(
                                 key: const ValueKey('study-width-slider'),
@@ -374,14 +353,10 @@ extension _StudyPenPalette on StudyCanvasState {
                                 value: slots[slot],
                                 semanticFormatterCallback: _widthLabel,
                                 onChanged: (value) {
-                                  _update(
-                                    () => _penWidth = slots[slot] =
-                                        (value * 10).round() / 10,
-                                  );
+                                  update(() => penWidth = slots[slot] = (value * 10).round() / 10);
                                   refresh(() {});
                                 },
-                                onChangeEnd: (_) =>
-                                    unawaited(_saveBrushSettings()),
+                                onChangeEnd: (_) => unawaited(saveBrushSettings()),
                               ),
                             ),
                           ),
@@ -404,26 +379,18 @@ extension _StudyPenPalette on StudyCanvasState {
         },
       ),
     );
-    if (mounted) await _saveBrushSettings();
+    if (mounted) await saveBrushSettings();
   }
 
-  Future<void> _penSettings({bool eraser = false}) async {
+  @override
+  Future<void> penSettings({bool eraser = false}) async {
     final box =
-        (eraser ? _eraserKey : _penItemKeys[_presetIndex])?.currentContext
-                ?.findRenderObject()
-            as RenderBox?;
-    final dock = _dockKey.currentContext?.findRenderObject() as RenderBox?;
+        (eraser ? eraserKey : penItemKeys[presetIndex])?.currentContext?.findRenderObject() as RenderBox?;
+    final dock = canvasScope.bars.dockKey.currentContext?.findRenderObject() as RenderBox?;
     final target = box ?? dock;
     final rect = target == null
-        ? Rect.fromCenter(
-            center: _viewport.center(Offset.zero),
-            width: 40,
-            height: 40,
-          )
-        : MatrixUtils.transformRect(
-            target.getTransformTo(null),
-            Offset.zero & target.size,
-          );
+        ? Rect.fromCenter(center: canvasScope.viewport.size.center(Offset.zero), width: 40, height: 40)
+        : MatrixUtils.transformRect(target.getTransformTo(null), Offset.zero & target.size);
     var advanced = false;
     await showDialog<void>(
       context: context,
@@ -432,9 +399,9 @@ extension _StudyPenPalette on StudyCanvasState {
       builder: (popup) => StatefulBuilder(
         builder: (popup, refresh) {
           void change(VoidCallback action) {
-            _update(action);
+            update(action);
             refresh(() {});
-            unawaited(_saveBrushSettings());
+            unawaited(saveBrushSettings());
           }
 
           final chrome = StudyChrome.of(popup);
@@ -443,71 +410,56 @@ extension _StudyPenPalette on StudyCanvasState {
               height = math.min(
                 eraser
                     ? 360.0
-                    : _brush.family == 'pencil'
+                    : brush.family == 'pencil'
                     ? 530.0
                     : 490.0,
                 size.height - 48,
               );
           final x =
-              (_penPlacement.edge == StudyDockEdge.left
+              (penPlacement.edge == StudyDockEdge.left
                       ? rect.right + 12
-                      : _penPlacement.edge == StudyDockEdge.right
+                      : penPlacement.edge == StudyDockEdge.right
                       ? rect.left - width - 12
                       : rect.center.dx - width / 2)
                   .clamp(12.0, math.max(12.0, size.width - width - 12));
-          final y =
-              (_penPlacement.edge == StudyDockEdge.top
-                      ? rect.bottom + 12
-                      : rect.top - height - 12)
-                  .clamp(
-                    MediaQuery.paddingOf(popup).top + 12,
-                    math.max(
-                      MediaQuery.paddingOf(popup).top + 12,
-                      size.height - height - 12,
-                    ),
-                  );
-          Widget slider(
-            String label,
-            double value,
-            double min,
-            double max,
-            ValueChanged<double> update,
-          ) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+          final y = (penPlacement.edge == StudyDockEdge.top ? rect.bottom + 12 : rect.top - height - 12)
+              .clamp(
+                MediaQuery.paddingOf(popup).top + 12,
+                math.max(MediaQuery.paddingOf(popup).top + 12, size.height - height - 12),
+              );
+          Widget slider(String label, double value, double min, double max, ValueChanged<double> update) =>
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: const TextStyle(fontSize: 13)),
-                  const Spacer(),
-                  Text(
-                    value.toStringAsFixed(label == '笔刷粗细' ? 1 : 2),
-                    style: const TextStyle(fontSize: 12),
+                  Row(
+                    children: [
+                      Text(label, style: const TextStyle(fontSize: 13)),
+                      const Spacer(),
+                      Text(
+                        value.toStringAsFixed(label == '笔刷粗细' ? 1 : 2),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                  SliderTheme(
+                    data: SliderTheme.of(popup).copyWith(
+                      trackHeight: 2,
+                      trackShape: const RoundedRectSliderTrackShape(),
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                      activeTrackColor: chrome.accent,
+                      inactiveTrackColor: chrome.surfaceStrong,
+                      thumbColor: chrome.accent,
+                    ),
+                    child: Slider(
+                      value: value.clamp(min, max),
+                      min: min,
+                      max: max,
+                      onChanged: (v) => change(() => update(v)),
+                    ),
                   ),
                 ],
-              ),
-              SliderTheme(
-                data: SliderTheme.of(popup).copyWith(
-                  trackHeight: 2,
-                  trackShape: const RoundedRectSliderTrackShape(),
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 6,
-                  ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 12,
-                  ),
-                  activeTrackColor: chrome.accent,
-                  inactiveTrackColor: chrome.surfaceStrong,
-                  thumbColor: chrome.accent,
-                ),
-                child: Slider(
-                  value: value.clamp(min, max),
-                  min: min,
-                  max: max,
-                  onChanged: (v) => change(() => update(v)),
-                ),
-              ),
-            ],
-          );
+              );
           return Stack(
             children: [
               Positioned(
@@ -531,30 +483,26 @@ extension _StudyPenPalette on StudyCanvasState {
                           children: [
                             Expanded(
                               child: Text(
-                                eraser ? '橡皮' : _presets[_presetIndex].name,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                eraser ? '橡皮' : presets[presetIndex].displayName,
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                               ),
                             ),
                             if (!eraser)
                               IconButton(
                                 tooltip: '收藏为新预设',
-                                onPressed: _presets.length >= 20
+                                onPressed: presets.length >= 20
                                     ? null
                                     : () => change(() {
-                                        _presets.add(
+                                        presets.add(
                                           StudyPenPreset(
-                                            '${_brushNames[_brush.family]} ${_presets.length + 1}',
-                                            _color,
-                                            _penWidth,
-                                            _brush,
-                                            shapeAssist: _presets[_presetIndex]
-                                                .shapeAssist,
+                                            '${brushNames[brush.family]} ${presets.length + 1}',
+                                            penColor,
+                                            penWidth,
+                                            brush,
+                                            shapeAssist: presets[presetIndex].shapeAssist,
                                           ),
                                         );
-                                        _presetIndex = _presets.length - 1;
+                                        presetIndex = presets.length - 1;
                                       }),
                                 icon: const Icon(Icons.star_border, size: 21),
                               ),
@@ -577,108 +525,65 @@ extension _StudyPenPalette on StudyCanvasState {
                               }.entries)
                                 ChoiceChip(
                                   label: Text(mode.value),
-                                  selected: _eraserMode == mode.key,
+                                  selected: eraserMode == mode.key,
                                   onSelected: (_) => change(() {
-                                    _eraserMode = mode.key;
-                                    _tool = StudyTool.eraser;
+                                    eraserMode = mode.key;
+                                    activeTool = StudyTool.eraser;
                                   }),
                                 ),
                             ],
                           ),
                           const SizedBox(height: 18),
-                          slider(
-                            '橡皮半径',
-                            _eraserSize,
-                            3,
-                            100,
-                            (v) => _eraserSize = v,
-                          ),
+                          slider('橡皮半径', eraserSize, 3, 100, (v) => eraserSize = v),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              '压感橡皮',
-                              style: TextStyle(fontSize: 13),
-                            ),
-                            value: _pressureEraser,
-                            onChanged: (v) => change(() => _pressureEraser = v),
+                            title: const Text('压感橡皮', style: TextStyle(fontSize: 13)),
+                            value: canvasScope.input.pressureEraser,
+                            onChanged: (v) => change(() => canvasScope.input.pressureEraser = v),
                           ),
                         ] else ...[
-                          Text(
-                            '实时笔迹预览',
-                            style: TextStyle(fontSize: 12, color: chrome.ink),
-                          ),
+                          Text('实时笔迹预览', style: TextStyle(fontSize: 12, color: chrome.ink)),
                           SizedBox(
                             height: 42,
                             width: double.infinity,
                             child: CustomPaint(
-                              painter: _BrushPreview(
-                                _color,
-                                _penWidth,
-                                _brush,
-                                chrome,
-                              ),
+                              painter: CanvasBrushPreview(penColor, penWidth, brush, chrome),
                             ),
                           ),
                           const SizedBox(height: 16),
                           SwitchListTile(
                             key: const ValueKey('study-shape-assist'),
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              '一笔成形',
-                              style: TextStyle(fontSize: 13),
-                            ),
-                            subtitle: const Text(
-                              '画完停住约 0.7 秒；支持箭头和多边形',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                            value: _presets[_presetIndex].shapeAssist,
-                            onChanged: (v) => change(
-                              () => _presets[_presetIndex].shapeAssist = v,
-                            ),
+                            title: const Text('一笔成形', style: TextStyle(fontSize: 13)),
+                            subtitle: const Text('画完停住约 0.7 秒；支持箭头和多边形', style: TextStyle(fontSize: 11)),
+                            value: presets[presetIndex].shapeAssist,
+                            onChanged: (v) => change(() => presets[presetIndex].shapeAssist = v),
                           ),
                           TextButton.icon(
                             onPressed: () {
                               Navigator.pop(popup);
-                              unawaited(_stylusSettings());
+                              unawaited(canvasScope.input.stylusSettings());
                             },
-                            icon: const Icon(
-                              Icons.settings_input_component,
-                              size: 16,
-                            ),
+                            icon: const Icon(Icons.settings_input_component, size: 16),
                             label: const Text('手写笔与预测'),
                           ),
                           slider(
                             '笔刷粗细',
-                            _penWidth,
+                            penWidth,
                             .2,
-                            _brush.family == 'highlighter' ? 80 : 20,
-                            (v) => _penWidth = v,
+                            brush.family == 'highlighter' ? 80 : 20,
+                            (v) => penWidth = v,
                           ),
-                          if (_brush.family != 'ballpoint' &&
-                              _brush.family != 'highlighter')
-                            slider(
-                              '压感',
-                              _brush.pressure,
-                              0,
-                              1,
-                              (v) => _brush = _brush.copyWith(pressure: v),
-                            ),
-                          if (_brush.family == 'highlighter' ||
-                              _brush.family == 'pencil')
-                            slider(
-                              '不透明度',
-                              _brush.opacity,
-                              .05,
-                              1,
-                              (v) => _brush = _brush.copyWith(opacity: v),
-                            ),
-                          slider(
-                            '平滑程度',
-                            _brush.smoothing,
-                            0,
-                            1,
-                            (v) => _brush = _brush.copyWith(smoothing: v),
-                          ),
+                          if (brush.family != 'ballpoint' && brush.family != 'highlighter')
+                            slider('压感', brush.pressure, 0, 1, (v) => brush = brush.copyWith(pressure: v)),
+                          if (brush.family == 'highlighter' || brush.family == 'pencil')
+                            slider('不透明度', brush.opacity, .05, 1, (v) => brush = brush.copyWith(opacity: v)),
+                          if (brush.family != 'highlighter' && brush.family != 'ballpoint') ...[
+                            slider(l10n.penStart, brush.taperStart, 0, 1, (v) => brush = brush.copyWith(taperStart: v)),
+                            slider(l10n.penEnd, brush.taperEnd, 0, 1, (v) => brush = brush.copyWith(taperEnd: v)),
+                            slider(l10n.penVelocity, brush.velocityPressure, 0, 1, (v) => brush = brush.copyWith(velocityPressure: v)),
+                          ],
+                          slider('平滑程度', brush.smoothing, 0, 1, (v) => brush = brush.copyWith(smoothing: v)),
                         ],
                         TextButton(
                           onPressed: () {
@@ -697,7 +602,7 @@ extension _StudyPenPalette on StudyCanvasState {
         },
       ),
     );
-    if (advanced && mounted) await _advancedPenSettings(eraser: eraser);
+    if (advanced && mounted) await advancedPenSettings(eraser: eraser);
   }
 }
 
@@ -729,45 +634,27 @@ class _PalettePenPainter extends CustomPainter {
       ..shader = ui.Gradient.linear(
         const Offset(6, 0),
         const Offset(26, 0),
-        [
-          const Color(0xffb9bcc3),
-          Colors.white,
-          const Color(0xffd8dbe0),
-          const Color(0xffa0a5af),
-        ],
+        [const Color(0xffb9bcc3), Colors.white, const Color(0xffd8dbe0), const Color(0xffa0a5af)],
         [0, .35, .75, 1],
       );
     final ink = Paint()..color = Color(color);
-    final barrel = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(7, 39, 18, 58),
-      const Radius.circular(5),
-    );
+    final barrel = RRect.fromRectAndRadius(const Rect.fromLTWH(7, 39, 18, 58), const Radius.circular(5));
     if (family != 'pencil' && family != 'fountain') {
       c.drawRRect(barrel, shade);
     }
     if (family == 'eraser') {
       c.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(7, tipY, 18, 49 - tipY),
-          const Radius.circular(7),
-        ),
+        RRect.fromRectAndRadius(Rect.fromLTWH(7, tipY, 18, 49 - tipY), const Radius.circular(7)),
         Paint()
-          ..shader = ui.Gradient.linear(
-            const Offset(7, 0),
-            const Offset(25, 0),
-            [const Color(0xfff4b3b7), const Color(0xffdf7e89)],
-          ),
+          ..shader = ui.Gradient.linear(const Offset(7, 0), const Offset(25, 0), [
+            const Color(0xfff4b3b7),
+            const Color(0xffdf7e89),
+          ]),
       );
-      c.drawRect(
-        const Rect.fromLTWH(7, 46, 18, 5),
-        Paint()..color = const Color(0xffb4b6be),
-      );
+      c.drawRect(const Rect.fromLTWH(7, 46, 18, 5), Paint()..color = const Color(0xffb4b6be));
     } else if (family == 'highlighter') {
       c.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(8, 24, 16, 20),
-          const Radius.circular(5),
-        ),
+        RRect.fromRectAndRadius(const Rect.fromLTWH(8, 24, 16, 20), const Radius.circular(5)),
         ink..color = Color(color).withValues(alpha: .7),
       );
       c.drawPath(
@@ -782,14 +669,8 @@ class _PalettePenPainter extends CustomPainter {
       c.drawRect(const Rect.fromLTWH(7, 65, 18, 10), ink);
     } else if (family == 'pencil') {
       // A faceted wooden pencil stays distinct even at the narrow dock size.
-      c.drawRect(
-        const Rect.fromLTWH(5, 37, 22, 60),
-        Paint()..color = const Color(0xffe5aa31),
-      );
-      c.drawRect(
-        const Rect.fromLTWH(11, 37, 10, 60),
-        Paint()..color = const Color(0xffffcf65),
-      );
+      c.drawRect(const Rect.fromLTWH(5, 37, 22, 60), Paint()..color = const Color(0xffe5aa31));
+      c.drawRect(const Rect.fromLTWH(11, 37, 10, 60), Paint()..color = const Color(0xffffcf65));
       c.drawPath(
         Path()
           ..moveTo(16, tipY)
@@ -812,21 +693,14 @@ class _PalettePenPainter extends CustomPainter {
     } else if (family == 'fountain') {
       c.drawRRect(barrel, ink);
       c.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(10, 50, 3, 40),
-          const Radius.circular(1.5),
-        ),
+        RRect.fromRectAndRadius(const Rect.fromLTWH(10, 50, 3, 40), const Radius.circular(1.5)),
         Paint()..color = Colors.white38,
       );
       final gold = Paint()
         ..shader = ui.Gradient.linear(
           const Offset(5, 0),
           const Offset(27, 0),
-          [
-            const Color(0xffb68230),
-            const Color(0xffffe7a0),
-            const Color(0xffc19543),
-          ],
+          [const Color(0xffb68230), const Color(0xffffe7a0), const Color(0xffc19543)],
           [0, .5, 1],
         );
       c.drawPath(
@@ -846,11 +720,7 @@ class _PalettePenPainter extends CustomPainter {
           ..color = const Color(0xff343942)
           ..strokeWidth = 1.8,
       );
-      c.drawCircle(
-        const Offset(16, 29),
-        2.7,
-        Paint()..color = const Color(0xff343942),
-      );
+      c.drawCircle(const Offset(16, 29), 2.7, Paint()..color = const Color(0xff343942));
       c.drawRect(const Rect.fromLTWH(7, 47, 18, 5), gold);
       c.drawRect(const Rect.fromLTWH(7, 84, 18, 3), gold);
     } else if (family == 'lasso') {
@@ -862,7 +732,7 @@ class _PalettePenPainter extends CustomPainter {
           ..close(),
         Paint()..color = const Color(0xff454a53),
       );
-      for (var y = 20.0; y < 40; y += 5)
+      for (var y = 20.0; y < 40; y += 5) {
         c.drawLine(
           Offset(10, y + 4),
           Offset(22, y),
@@ -870,6 +740,7 @@ class _PalettePenPainter extends CustomPainter {
             ..color = Colors.white70
             ..strokeWidth = 2,
         );
+      }
       c.drawOval(
         const Rect.fromLTWH(12, 54, 10, 15),
         Paint()
@@ -893,6 +764,5 @@ class _PalettePenPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PalettePenPainter old) =>
-      old.color != color || old.family != family;
+  bool shouldRepaint(_PalettePenPainter old) => old.color != color || old.family != family;
 }

@@ -1,4 +1,36 @@
-part of 'study_canvas.dart';
+import 'anchor_graph.dart';
+import 'anchor_hotspot.dart';
+import 'canvas_config.dart';
+import 'study_ui_fabric_bridge.dart';
+import '../../widgets/ui_fabric/fabric_parser.dart';
+import 'canvas_ports.dart';
+import '../../core/reference_navigation.dart';
+import '../../core/study_reference.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
+import '../../widgets/coursive_markdown.dart';
+import '../../widgets/reading_selection_menu.dart';
+import '../../widgets/states.dart';
+import '../../widgets/timestamp_links.dart';
+import '../plugins/selection_context.dart';
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'dart:ui';
+
+import 'document_lecture_links.dart';
+import 'markdown_passage_locator.dart';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:path/path.dart' as file_path;
+import 'package:val_latex_flutter/val_latex_flutter.dart' hide Segment;
+
+import 'study_document.dart';
+import 'study_pdf_selection.dart';
+import 'text_fingerprint.dart';
 
 /// Native selection offsets address rendered text. Only a verified, literal
 /// source match is an exact UTF-16 range the daemon may slice.
@@ -19,17 +51,13 @@ class _MarkdownPassage {
   bool matches(StudyAnchor anchor) {
     if (anchor.end > anchor.start) {
       if (range == null || !revision.accepts(anchor.fingerprint)) return false;
-      return anchor.quote == sourceQuote &&
-          anchor.start == range!.start &&
-          anchor.end == range!.end;
+      return anchor.quote == sourceQuote && anchor.start == range!.start && anchor.end == range!.end;
     }
-    return anchor.quote == quote &&
-        anchor.id == locator &&
-        anchor.fingerprint == fingerprint;
+    return anchor.quote == quote && anchor.id == locator && anchor.fingerprint == fingerprint;
   }
 }
 
-typedef _MarkdownMark = ({StudyAnchor anchor, bool highlight});
+
 
 typedef _MarkdownFragment = ({
   RenderBox renderObject,
@@ -39,13 +67,13 @@ typedef _MarkdownFragment = ({
   String? mathSource,
 });
 
-extension _StudyMarkdownEditing on StudyCanvasState {
-  List<_MarkdownMark> _marksFor(StudyCard card, int block) {
+mixin StudyMarkdownEditing on MaterialReaderBase {
+  List<CanvasMarkdownMark> _marksFor(StudyCard card, int block) {
     final d = document!;
-    if (!identical(_markdownMarksDocument, d) || _markdownMarksEdit != d.edit) {
-      _markdownMarksDocument = d;
-      _markdownMarksEdit = d.edit;
-      _markdownMarks = {};
+    if (!identical(markdownMarksDocument, d) || markdownMarksEdit != d.edit) {
+      markdownMarksDocument = d;
+      markdownMarksEdit = d.edit;
+      markdownMarks = {};
       for (final linked in d.cards) {
         if (!linked.derivedAsideCard || !d.visible(linked.layer)) {
           continue;
@@ -54,17 +82,27 @@ extension _StudyMarkdownEditing on StudyCanvasState {
           if (anchor.quote.isEmpty) continue;
           final block = markdownBlockIndex(anchor.id);
           if (block == null && anchor.end <= anchor.start) continue;
-          (_markdownMarks[anchor.objectId] ??= {})
-              .putIfAbsent(block, () => [])
-              .add((anchor: anchor, highlight: linked.passageNote));
+          (markdownMarks[anchor.objectId] ??= {}).putIfAbsent(block, () => []).add((
+            anchor: anchor,
+            highlight: linked.passageNote,
+            term: null,
+          ));
         }
       }
     }
-    final marks = _markdownMarks[card.id];
-    return [...?marks?[block], ...?marks?[null]];
+    final marks = markdownMarks[card.id];
+    return [
+      ...?marks?[block], ...?marks?[null],
+      if (block < 0)
+        for (final edge in canvasScope.evidence.anchorGraph.outgoing(card.id))
+          if (!edge.legacy && edge.source.kind == 'text')
+            if (canvasScope.evidence.anchorAt(edge.source, edge.id) case final anchor?)
+              (anchor: anchor, highlight: false, term: edge.target.card),
+    ];
   }
 
-  Widget _markdownPassage(
+  @override
+  Widget markdownPassage(
     StudyCard card,
     String body, {
     int block = -1,
@@ -72,34 +110,46 @@ extension _StudyMarkdownEditing on StudyCanvasState {
     Widget? rendered,
   }) {
     final header = sectionOffset == null && block < 0 && body == card.text
-        ? coursiveMarkdownBodyStart(body)
+        ? math.max(coursiveMarkdownBodyStart(body), pinnedFabricPrefix(card))
         : 0;
     if (header > 0) body = body.substring(header);
+    final fabricIndex = FabricIndex();
+    for (var i=0; i<block; i++) {
+      fabricIndex.add(card.blocks[i].text);
+    }
     final rawOffset = sectionOffset ?? (header == 0 ? null : header);
-    final links = _lectureLinks;
-    final content = MarkdownTimeScope(clock: _lecturePosition, bind: (stamp) {
-      if (card.sources.any(HandoutLectureLinks.receipt)) unawaited(_readTimeSources(card, stamp.ref));
-      final id = links.resolve(card, stamp.ref, block < 0 ? (rawOffset ?? 0) + stamp.offset : null).lectureId ?? '';
-      return (id: id, until: links.endExclusive(card, stamp.ref, id),
-        open: () => _openHandoutTime(card, stamp, (rawOffset ?? 0) + stamp.offset, block));
-    }, child: rendered ?? CoursiveMarkdown(
-      body,
-      allowRemoteImages: !card.assistantMarkdown,
-      lectureId: links.resolve(card).lectureId ?? '',
-      onRef: _openMarkdownReference,
-      linkDecorationStyle: TextDecorationStyle.dashed,
-      baseDir: card.originalPath.isEmpty
-          ? ''
-          : file_path.posix.dirname(card.originalPath),
-      style: TextStyle(
-        fontSize: 16,
-        height: 1.55,
-        color: StudyChrome.of(context).ink,
-      ),
-    ));
-    final marks = _snapshotting
-        ? const <_MarkdownMark>[]
-        : _marksFor(card, block);
+    final links = canvasScope.media.lectureLinks;
+    final content = MarkdownTimeScope(
+      clock: canvasScope.media.lecturePosition,
+      bind: (stamp) {
+        if (card.sources.any(DocumentLectureLinks.receipt)) {
+          unawaited(canvasScope.media.readTimeSources(card, stamp.ref));
+        }
+        final id =
+            links.resolve(card, stamp.ref, block < 0 ? (rawOffset ?? 0) + stamp.offset : null).lectureId ??
+            '';
+        return (
+          id: id,
+          until: links.endExclusive(card, stamp.ref, id),
+          open: () => canvasScope.media.openDocumentTime(card, stamp, (rawOffset ?? 0) + stamp.offset, block),
+        );
+      },
+      child:
+          rendered ??
+          CoursiveMarkdown(
+            body,
+            fabric: cardFabric(canvasScope, card, blockIndex: block, offset: header),
+            fabricPrefix: fabricIndex.preceding,
+            fabricRepeats: block <= 0 ? const {} : fabricIndex.add(body),
+            allowRemoteImages: !card.assistantMarkdown,
+            lectureId: links.resolve(card).lectureId ?? '',
+            onRef: openMarkdownReference,
+            linkDecorationStyle: TextDecorationStyle.dashed,
+            baseDir: card.originalPath.isEmpty ? '' : file_path.posix.dirname(card.originalPath),
+            style: TextStyle(fontSize: 16, height: 1.55, color: StudyChrome.of(context).ink),
+          ),
+    );
+    final marks = canvasScope.transfer.snapshotting ? const <CanvasMarkdownMark>[] : _marksFor(card, block);
     Widget passage(bool selectable, Widget bodyWidget) {
       if (!selectable && marks.isEmpty) return bodyWidget;
       return _SelectableMarkdownPassage(
@@ -112,6 +162,7 @@ extension _StudyMarkdownEditing on StudyCanvasState {
         sourceText: block < 0 ? card.text : card.contentText,
         selectable: selectable,
         marks: marks,
+        owner: canvasScope.evidence,
         findNote: (p) => document!.cards
             .where(
               (c) =>
@@ -120,7 +171,7 @@ extension _StudyMarkdownEditing on StudyCanvasState {
                   c.sources.any((a) => a.objectId == card.id && p.matches(a)),
             )
             .firstOrNull,
-        edit: card.markdownReader ? (p) => _text(card, p.range) : null,
+        edit: card.markdownReader ? (p) => canvasScope.edits.text(card, p.range) : null,
         annotate: (p, note) {
           _annotatePassage(card, p, note);
         },
@@ -131,63 +182,69 @@ extension _StudyMarkdownEditing on StudyCanvasState {
               document!.visible(c.layer) &&
               c.sources.any((a) => a.objectId == card.id && p.matches(a)),
         ),
-        reveal: _showPassageCard,
+        reveal: showPassageCard,
         takeReveal: (evidence) {
           if (sectionOffset != null) {
-            if (!identical(_readerEvidence.value, evidence)) return false;
-            _readerEvidence.value = null;
+            if (!identical(readerEvidence.value, evidence)) return false;
+            readerEvidence.value = null;
           } else {
-            if (!identical(_locatedEvidence, evidence) || _evidenceLanding.isCompleted) return false;
-            _locatedEvidence = null;
+            if (!identical(canvasScope.evidence.locatedEvidence, evidence) ||
+                canvasScope.evidence.evidenceLanding.isCompleted) {
+              return false;
+            }
+            canvasScope.evidence.locatedEvidence = null;
           }
           return true;
         },
-        evidence: sectionOffset == null ? _evidenceFocus : _readerEvidence,
-        onPassageMissing: () => _toast(l10n.studyEvidenceStale),
+        evidence: sectionOffset == null ? canvasScope.evidence.evidenceFocus : readerEvidence,
+        onPassageMissing: () => toast(l10n.studyEvidenceStale, kind: ToastKind.warning),
         aside: (p) {
           final anchor = _passageAnchor(card, p);
-          _startConversation(
+          canvasScope.drawer.startConversation(
             beside: card,
             passageAnchor: anchor,
             passageQuote: p.quote,
-            sourceQuery: _passageQuery(anchor),
+            sourceQuery: passageQuery(anchor),
           );
         },
         child: bodyWidget,
       );
     }
 
-    if (_tool != StudyTool.select || _snapshotting)
+    if (canvasScope.tools.activeTool != StudyTool.select || canvasScope.transfer.snapshotting) {
       return passage(false, content);
+    }
     return ValueListenableBuilder<bool>(
-      valueListenable: _pinching,
+      valueListenable: canvasScope.input.pinching,
       child: content,
       builder: (_, pinching, bodyWidget) => passage(!pinching, bodyWidget!),
     );
   }
 
-  void _openMarkdownReference(CoursiveRef ref) {
-    final lectureId = widget._player?.lectureId ?? '';
-    if (_focusedMaterial == null && _followCanvasReference(ref, lectureId)) {
+  @override
+  void openMarkdownReference(CoursiveRef ref) {
+    final lectureId = widget.player?.lectureId ?? '';
+    if (focusedMaterial == null && canvasScope.evidence.followCanvasReference(ref, lectureId)) {
       return;
     }
     openRef(
       context,
       ref,
       lectureId: lectureId,
-      onSeek: (time) => _playReadingReference(
+      onSeek: (time) => playReadingReference(
         time.lectureId.isEmpty ? lectureId : time.lectureId,
         time.startMs ?? time.seconds * 1000,
       ),
       onPlay: (id, ms) {
-        if (!_showCanvasRecording(id, ms)) unawaited(_playReadingReference(id, ms));
+        if (!canvasScope.evidence.showCanvasRecording(id, ms)) unawaited(playReadingReference(id, ms));
       },
     );
   }
 
   // Keep exact anchors in the unchanged prefix and suffix of a source edit.
   // An annotation whose passage was replaced keeps its original quotation.
-  void _rebaseMarkdownNotes(StudyCard card, String next) {
+  @override
+  void rebaseMarkdownNotes(StudyCard card, String next) {
     final old = card.text;
     if (!card.markdownReader || old == next) return;
     final edit = MarkdownPassageEdit(old, next);
@@ -195,11 +252,7 @@ extension _StudyMarkdownEditing on StudyCanvasState {
       for (var i = 0; i < note.sources.length; i++) {
         final anchor = note.sources[i];
         if (anchor.objectId != card.id) continue;
-        final range = edit.move(
-          (start: anchor.start, end: anchor.end),
-          anchor.quote,
-          anchor.fingerprint,
-        );
+        final range = edit.move((start: anchor.start, end: anchor.end), anchor.quote, anchor.fingerprint);
         if (range == null) continue;
         note.sources = List.of(note.sources)
           ..[i] = StudyAnchor.fromJson({
@@ -212,42 +265,34 @@ extension _StudyMarkdownEditing on StudyCanvasState {
     }
   }
 
-  StudyAnchor _passageAnchor(StudyCard source, _MarkdownPassage passage) =>
-      StudyAnchor(
-        id: passage.locator,
-        objectId: source.id,
-        workspaceId: widget.notebookId ?? widget.ctl.lectureId,
-        kind: source.type,
-        start: passage.range?.start ?? 0,
-        end: passage.range?.end ?? 0,
-        fingerprint: passage.fingerprint,
-        quote: passage.sourceQuote,
-      );
+  StudyAnchor _passageAnchor(StudyCard source, _MarkdownPassage passage) => StudyAnchor(
+    id: passage.locator,
+    objectId: source.id,
+    workspaceId: widget.canvasId,
+    kind: source.type,
+    start: passage.range?.start ?? 0,
+    end: passage.range?.end ?? 0,
+    fingerprint: passage.fingerprint,
+    quote: passage.sourceQuote,
+  );
 
-  Map<String, dynamic> _passageQuery(StudyAnchor a) => {
+  @override
+  Map<String, dynamic> passageQuery(StudyAnchor a) => {
     'objects': [a.objectId],
     'include_video': false,
     'selection': {
-      if (a.end > a.start) ...{
-        'object_id': a.objectId,
-        'start': a.start,
-        'end': a.end,
-      },
+      if (a.end > a.start) ...{'object_id': a.objectId, 'start': a.start, 'end': a.end},
     },
   };
 
-  void _annotatePassage(
-    StudyCard source,
-    _MarkdownPassage passage,
-    StudyCard? existing,
-  ) {
+  void _annotatePassage(StudyCard source, _MarkdownPassage passage, StudyCard? existing) {
     final d = document!;
     if (!d.editable(existing?.layer ?? source.layer)) {
-      _toast(l10n.studyLocked);
+      toast(l10n.studyLocked, kind: ToastKind.warning);
       return;
     }
-    if (existing == null && d.cards.length >= 2000) {
-      _toast(l10n.studyCardLimit);
+    if (existing == null && !d.canAddObjects()) {
+      toast(l10n.studyCardLimit, kind: ToastKind.warning);
       return;
     }
     final note =
@@ -256,7 +301,7 @@ extension _StudyMarkdownEditing on StudyCanvasState {
           id: studyId(),
           type: 'text',
           layer: source.layer,
-          rect: _placeNear(source.visualBounds, const Size(320, 180)),
+          rect: canvasScope.drawer.placeNear(source.visualBounds, const Size(320, 180)),
           title: passage.quote.characters.take(60).toString(),
           generation: 'markdown-annotation',
           sources: [_passageAnchor(source, passage)],
@@ -266,17 +311,18 @@ extension _StudyMarkdownEditing on StudyCanvasState {
       d.cards.add(note);
       d.changed();
     }
-    if (note.collapsed && _focusedMaterial == null) {
+    if (note.collapsed && focusedMaterial == null) {
       d.checkpoint();
-      _setCardCollapsed(note, false);
+      canvasScope.scene.setCardCollapsed(note, false);
       d.changed();
     }
-    _passageEditCheckpoint = null;
-    _editingPassage = note.id;
-    _showPassageCard(note);
+    canvasScope.edits.passageEditCheckpoint = null;
+    canvasScope.edits.editingPassage = note.id;
+    showPassageCard(note);
   }
 
-  Widget _passageEditor(StudyCard card, {required bool canvas}) {
+  @override
+  Widget passageEditor(StudyCard card, {required bool canvas}) {
     final field = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 40),
       child: Padding(
@@ -288,22 +334,14 @@ extension _StudyMarkdownEditing on StudyCanvasState {
           minLines: 1,
           maxLines: null,
           maxLength: 2000,
-          buildCounter:
-              (
-                _, {
-                required currentLength,
-                required isFocused,
-                maxLength,
-              }) => null,
-          decoration: InputDecoration.collapsed(
-            hintText: l10n.studyAnnotationHint,
-          ),
+          buildCounter: (_, {required currentLength, required isFocused, maxLength}) => null,
+          decoration: InputDecoration.collapsed(hintText: l10n.studyAnnotationHint),
           onChanged: (value) {
             final d = document!;
             if (!d.editable(card.layer) || !d.cards.contains(card)) return;
-            if (_passageEditCheckpoint != card.id) {
+            if (canvasScope.edits.passageEditCheckpoint != card.id) {
               d.checkpoint();
-              _passageEditCheckpoint = card.id;
+              canvasScope.edits.passageEditCheckpoint = card.id;
             }
             card.text = value;
             d.changed();
@@ -314,7 +352,7 @@ extension _StudyMarkdownEditing on StudyCanvasState {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(child: _readingScroll(card, field, canvas: canvas)),
+        Expanded(child: readingScroll(card, field, canvas: canvas)),
         Padding(
           padding: const EdgeInsets.only(top: 2, right: Space.xs),
           child: IconButton(
@@ -322,9 +360,9 @@ extension _StudyMarkdownEditing on StudyCanvasState {
             constraints: const BoxConstraints.tightFor(width: 36, height: 36),
             padding: EdgeInsets.zero,
             icon: const Icon(Icons.check, size: 18),
-            onPressed: () => _update(() {
-              _editingPassage = null;
-              _passageEditCheckpoint = null;
+            onPressed: () => update(() {
+              canvasScope.edits.editingPassage = null;
+              canvasScope.edits.passageEditCheckpoint = null;
             }),
           ),
         ),
@@ -333,18 +371,19 @@ extension _StudyMarkdownEditing on StudyCanvasState {
   }
 }
 
-class _AnnotationMeasure extends SingleChildRenderObjectWidget {
-  const _AnnotationMeasure({required this.onHeight, required super.child});
+class CanvasAnnotationMeasure extends SingleChildRenderObjectWidget {
+  const CanvasAnnotationMeasure({super.key, required this.onHeight, required super.child});
   final ValueChanged<double> onHeight;
 
   @override
-  _AnnotationMeasureBox createRenderObject(BuildContext context) => _AnnotationMeasureBox(onHeight);
+  AnnotationMeasureBox createRenderObject(BuildContext context) => AnnotationMeasureBox(onHeight);
   @override
-  void updateRenderObject(BuildContext context, _AnnotationMeasureBox box) => box.onHeight = onHeight;
+  void updateRenderObject(BuildContext context, AnnotationMeasureBox renderObject) =>
+      renderObject.onHeight = onHeight;
 }
 
-class _AnnotationMeasureBox extends RenderProxyBox {
-  _AnnotationMeasureBox(this.onHeight);
+class AnnotationMeasureBox extends RenderProxyBox {
+  AnnotationMeasureBox(this.onHeight);
   ValueChanged<double> onHeight;
   double? reported;
   @override
@@ -370,6 +409,7 @@ class _SelectableMarkdownPassage extends StatefulWidget {
     required this.body,
     required this.selectable,
     required this.marks,
+    required this.owner,
     required this.child,
     required this.findNote,
     required this.linkedAsides,
@@ -381,6 +421,7 @@ class _SelectableMarkdownPassage extends StatefulWidget {
     required this.edit,
     required this.aside,
   });
+  final EvidenceBase owner;
   final StudyCard card;
   final String body;
   final int block;
@@ -388,7 +429,7 @@ class _SelectableMarkdownPassage extends StatefulWidget {
   final bool isReaderSection;
   final String? sourceText;
   final bool selectable;
-  final List<_MarkdownMark> marks;
+  final List<CanvasMarkdownMark> marks;
   final Widget child;
   final Iterable<StudyCard> Function(_MarkdownPassage) linkedAsides;
   final ValueChanged<StudyCard> reveal;
@@ -399,12 +440,10 @@ class _SelectableMarkdownPassage extends StatefulWidget {
   final void Function(_MarkdownPassage, StudyCard?) annotate;
   final ValueChanged<_MarkdownPassage>? aside, edit;
   @override
-  State<_SelectableMarkdownPassage> createState() =>
-      _SelectableMarkdownPassageState();
+  State<_SelectableMarkdownPassage> createState() => _SelectableMarkdownPassageState();
 }
 
-class _SelectableMarkdownPassageState
-    extends State<_SelectableMarkdownPassage> {
+class _SelectableMarkdownPassageState extends State<_SelectableMarkdownPassage> {
   final _range = SelectionListenerNotifier();
   final _area = GlobalKey<SelectionAreaState>();
   final _desktopMenu = ContextMenuController();
@@ -481,19 +520,13 @@ class _SelectableMarkdownPassageState
         final paragraph = fragment.paragraph;
         if (paragraph != null) {
           for (final box in paragraph.getBoxesForSelection(
-            TextSelection(
-              baseOffset: fragment.start + from,
-              extentOffset: fragment.start + to,
-            ),
+            TextSelection(baseOffset: fragment.start + from, extentOffset: fragment.start + to),
             boxHeightStyle: boxHeightStyle,
           )) {
             yield (renderObject: paragraph, box: box.toRect());
           }
         } else {
-          yield (
-            renderObject: fragment.renderObject,
-            box: Offset.zero & fragment.renderObject.size,
-          );
+          yield (renderObject: fragment.renderObject, box: Offset.zero & fragment.renderObject.size);
         }
       }
       if (offset >= range.end) break;
@@ -502,7 +535,25 @@ class _SelectableMarkdownPassageState
 
   // Translate saved anchors through the current text layout, so line breaks
   // and resizing only change the marks' geometry.
-  Iterable<({Rect box, bool highlight})> _markBoxes() sync* {
+  List<_MarkRegion> _painted = const [];
+
+  AnchorLink? _hit(Offset global) {
+    final root = _passagePaint.currentContext?.findRenderObject();
+    if (root is! RenderBox || !root.hasSize) return null;
+    final local = root.globalToLocal(global);
+    for (final part in _painted) {
+      if (!part.box.contains(local)) continue;
+      for (final edge in widget.owner.anchorGraph.outgoing(widget.card.id)) {
+        if (edge.id == part.anchor.id || edge.legacy && edge.source.kind == 'text' &&
+            edge.source.start == part.anchor.start && edge.source.quote == part.anchor.quote) {
+          return edge;
+        }
+      }
+    }
+    return null;
+  }
+
+  Iterable<_MarkRegion> _markBoxes() sync* {
     if (widget.marks.isEmpty) return;
     final root = _passagePaint.currentContext?.findRenderObject();
     if (root == null) return;
@@ -511,21 +562,13 @@ class _SelectableMarkdownPassageState
     for (final mark in widget.marks) {
       final range = _renderedRange(mark.anchor, locator);
       if (range == null) continue;
-      final boxes =
-          _rangeBoxes(
-            range,
-            fragments,
-            boxHeightStyle: mark.highlight
-                ? ui.BoxHeightStyle.tight
-                : ui.BoxHeightStyle.max,
-          ).map(
-            (part) => MatrixUtils.transformRect(
-              part.renderObject.getTransformTo(root),
-              part.box,
-            ),
-          );
+      final boxes = _rangeBoxes(
+        range,
+        fragments,
+        boxHeightStyle: mark.highlight ? ui.BoxHeightStyle.tight : ui.BoxHeightStyle.max,
+      ).map((part) => MatrixUtils.transformRect(part.renderObject.getTransformTo(root), part.box));
       for (final box in mark.highlight ? boxes : _joinUnderlineRuns(boxes)) {
-        yield (box: box, highlight: mark.highlight);
+        yield (box: box, highlight: mark.highlight, anchor: mark.anchor, term: mark.term);
       }
     }
   }
@@ -540,9 +583,7 @@ class _SelectableMarkdownPassageState
     Rect? line;
     for (final box in ordered) {
       if (line != null) {
-        if (line.top == box.top &&
-            line.bottom == box.bottom &&
-            box.left <= line.right + .01) {
+        if (line.top == box.top && line.bottom == box.bottom && box.left <= line.right + .01) {
           line = line.expandToInclude(box);
           continue;
         }
@@ -560,8 +601,7 @@ class _SelectableMarkdownPassageState
     _passageBoxes.value = const [];
     final evidence = widget.evidence.value;
     if (evidence?['anchor'] is! Map ||
-        (evidence!.containsKey('section_offset') &&
-            evidence['section_offset'] != widget.sectionOffset)) {
+        (evidence!.containsKey('section_offset') && evidence['section_offset'] != widget.sectionOffset)) {
       return;
     }
     final anchor = StudyAnchor.fromJson(evidence['anchor'] as Map);
@@ -572,9 +612,7 @@ class _SelectableMarkdownPassageState
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          !widget.selectable ||
-          !identical(widget.evidence.value, evidence)) {
+      if (!mounted || !widget.selectable || !identical(widget.evidence.value, evidence)) {
         return;
       }
       final paintContext = _passagePaint.currentContext;
@@ -596,12 +634,7 @@ class _SelectableMarkdownPassageState
       for (final (:renderObject, :box) in _rangeBoxes(range, fragments)) {
         targetObject ??= renderObject;
         targetLine ??= box;
-        boxes.add(
-          MatrixUtils.transformRect(
-            renderObject.getTransformTo(root),
-            box,
-          ).inflate(2),
-        );
+        boxes.add(MatrixUtils.transformRect(renderObject.getTransformTo(root), box).inflate(2));
       }
       if (targetObject == null || targetLine == null) return;
       final reveal = widget.takeReveal(evidence);
@@ -611,7 +644,9 @@ class _SelectableMarkdownPassageState
       _area.currentState?.selectableRegion.clearSelection();
       final scroll = Scrollable.maybeOf(paintContext);
       final viewport = RenderAbstractViewport.maybeOf(root);
-      if (scroll != null &&
+      if (evidence['returning'] == true) {
+        // Back restores the saved scroll position before the underline flashes.
+      } else if (scroll != null &&
           axisDirectionToAxis(scroll.widget.axisDirection) == Axis.vertical &&
           scroll.position.hasContentDimensions &&
           viewport != null) {
@@ -621,15 +656,9 @@ class _SelectableMarkdownPassageState
         }
         final position = scroll.position;
         final passage = boxes.reduce((a, b) => a.expandToInclude(b));
-        final target = passage.height > position.viewportDimension
-            ? boxes.first
-            : passage;
-        final offset = viewport
-            .getOffsetToReveal(root, .5, rect: target)
-            .offset;
-        position.jumpTo(
-          offset.clamp(position.minScrollExtent, position.maxScrollExtent),
-        );
+        final target = passage.height > position.viewportDimension ? boxes.first : passage;
+        final offset = viewport.getOffsetToReveal(root, .5, rect: target).offset;
+        position.jumpTo(offset.clamp(position.minScrollExtent, position.maxScrollExtent));
       } else {
         targetObject.showOnScreen(rect: targetLine);
       }
@@ -639,36 +668,27 @@ class _SelectableMarkdownPassageState
     });
   }
 
-  MarkdownPassageLocator _locator(List<_MarkdownFragment> fragments) =>
-      MarkdownPassageLocator(
-        revision: _revision ??= PassageRevision(
-          widget.sourceText ?? widget.body,
-        ),
-        body: widget.body,
-        base: _sourceBase,
-        runs: fragments.map((f) => f.text).toList(),
-        mathSources: fragments.map((f) => f.mathSource).toList(),
-        isReaderSection: widget.isReaderSection,
-      );
+  MarkdownPassageLocator _locator(List<_MarkdownFragment> fragments) => MarkdownPassageLocator(
+    revision: _revision ??= PassageRevision(widget.sourceText ?? widget.body),
+    body: widget.body,
+    base: _sourceBase,
+    runs: fragments.map((f) => f.text).toList(),
+    mathSources: fragments.map((f) => f.mathSource).toList(),
+    isReaderSection: widget.isReaderSection,
+  );
 
-  TextRange? _renderedRange(
-    StudyAnchor anchor,
-    MarkdownPassageLocator locator,
-  ) {
+  TextRange? _renderedRange(StudyAnchor anchor, MarkdownPassageLocator locator) {
     final renderedOffsets = markdownRenderedOffsets(anchor.id);
     // Before full-document fingerprints, handout locators hashed their block.
     final legacy =
         widget.block >= 0 &&
         markdownBlockIndex(anchor.id) == widget.block &&
-        anchor.fingerprint == outlineNoteHash(widget.body);
+        anchor.fingerprint == textFingerprint(widget.body);
     final range = locator.toRendered(
       saved: (start: anchor.start, end: anchor.end),
       quote: anchor.quote,
       fingerprint: legacy ? locator.revision.hash : anchor.fingerprint,
-      rendered:
-          markdownBlockIndex(anchor.id) == widget.block
-          ? renderedOffsets
-          : null,
+      rendered: markdownBlockIndex(anchor.id) == widget.block ? renderedOffsets : null,
       readerSectionOffset: markdownReaderSectionOffset(anchor.id),
       currentSectionOffset: widget.sectionOffset,
     );
@@ -679,9 +699,7 @@ class _SelectableMarkdownPassageState
       widget.sectionOffset ??
       (widget.block < 0
           ? 0
-          : widget.card.blocks
-                .take(widget.block)
-                .fold<int>(0, (n, b) => n + b.plainText.length + 1));
+          : widget.card.blocks.take(widget.block).fold<int>(0, (n, b) => n + b.plainText.length + 1));
 
   @override
   void didUpdateWidget(_SelectableMarkdownPassage old) {
@@ -714,8 +732,7 @@ class _SelectableMarkdownPassageState
   _MarkdownPassage? _current() {
     final r = _range.registered ? _range.selection.range : null;
     if (r == null || _quote.trim().isEmpty || _quote.length > 2000) return null;
-    final start = math.min(r.startOffset, r.endOffset),
-        end = math.max(r.startOffset, r.endOffset);
+    final start = math.min(r.startOffset, r.endOffset), end = math.max(r.startOffset, r.endOffset);
     final baseLocator = 'md-${widget.block + 1}-$start-$end';
     final sectionLocator = widget.sectionOffset == null
         ? baseLocator
@@ -723,8 +740,7 @@ class _SelectableMarkdownPassageState
     final previous = _lastPassage;
     if (previous != null &&
         previous.quote == _quote &&
-        (previous.locator == baseLocator ||
-            previous.locator == sectionLocator) &&
+        (previous.locator == baseLocator || previous.locator == sectionLocator) &&
         widget.block < 0) {
       return previous;
     }
@@ -732,32 +748,29 @@ class _SelectableMarkdownPassageState
     if (root == null) return null;
     final map = _locator(_fragments(root));
     final exact = map.toSource((start: start, end: end), _quote);
-    final locator = widget.isReaderSection && exact == null
-        ? sectionLocator
-        : baseLocator;
+    final locator = widget.isReaderSection && exact == null ? sectionLocator : baseLocator;
     final raw = map.revision.text;
     return _lastPassage = _MarkdownPassage(
       _quote,
       locator,
-      widget.isReaderSection
-          ? 'source-${map.revision.hash}'
-          : map.revision.hash,
+      widget.isReaderSection ? 'source-${map.revision.hash}' : map.revision.hash,
       exact == null ? null : TextRange(start: exact.start, end: exact.end),
       exact == null ? _quote : raw.substring(exact.start, exact.end),
       map.revision,
     );
   }
 
-  Widget _menu(
-    SelectableRegionState region,
-    TextSelectionToolbarAnchors anchors,
-  ) {
+  Widget _menu(SelectableRegionState region, TextSelectionToolbarAnchors anchors) {
     final p = _current();
     final note = p == null ? null : widget.findNote(p);
-    final selection = p?.range == null ? null : SelectionContext.parse({
-      'kind': 'markdown', 'card_id': widget.card.id, 'quote': p!.sourceQuote,
-      'utf16_range': [p.range!.start, p.range!.end],
-    });
+    final selection = p?.range == null
+        ? null
+        : SelectionContext.parse({
+            'kind': 'markdown',
+            'card_id': widget.card.id,
+            'quote': p!.sourceQuote,
+            'utf16_range': [p.range!.start, p.range!.end],
+          });
     void dismiss() {
       _desktopMenu.remove();
       region.hideToolbar();
@@ -765,50 +778,50 @@ class _SelectableMarkdownPassageState
 
     return TapRegion(
       onTapOutside: (_) => _desktopMenu.remove(),
-      child: _passageSelectionToolbar(
-        context, selection, anchors, [
-          if (p != null)
+      child: passageSelectionToolbar(context, selection, anchors, [
+        if (p != null)
+          ContextMenuButtonItem(
+            label: note == null
+                ? l10n.studyAddAnnotation
+                : '${l10n.studyEditAnnotation} · ${note.text.characters.take(20)}',
+            onPressed: () {
+              dismiss();
+              widget.annotate(p, note);
+            },
+          ),
+        if (p != null && widget.aside != null)
+          ContextMenuButtonItem(
+            label: l10n.studyHandoutAside,
+            onPressed: () {
+              dismiss();
+              widget.aside!(p);
+            },
+          ),
+        if (p != null)
+          for (final (index, card) in widget.linkedAsides(p).indexed)
             ContextMenuButtonItem(
-              label: note == null
-                  ? l10n.studyAddAnnotation
-                  : '${l10n.studyEditAnnotation} · ${note.text.characters.take(20)}',
+              label: l10n.studyOpenPassageAside(index + 1),
               onPressed: () {
                 dismiss();
-                widget.annotate(p, note);
+                widget.reveal(card);
               },
             ),
-          if (p != null && widget.aside != null)
-            ContextMenuButtonItem(
-              label: l10n.studyHandoutAside,
-              onPressed: () {
-                dismiss();
-                widget.aside!(p);
-              },
-            ),
-          if (p != null)
-            for (final (index, card) in widget.linkedAsides(p).indexed)
-              ContextMenuButtonItem(
-                label: l10n.studyOpenPassageAside(index + 1),
-                onPressed: () {
-                  dismiss();
-                  widget.reveal(card);
-                },
-              ),
-          if (p != null && widget.edit != null)
-            ContextMenuButtonItem(
-              label: l10n.studyEditMarkdown,
-              onPressed: () {
-                dismiss();
-                widget.edit!(p);
-              },
-            ),
-          for (final item in readingSelectionActions(region))
-            item.copyWith(onPressed: () {
+        if (p != null && widget.edit != null)
+          ContextMenuButtonItem(
+            label: l10n.studyEditMarkdown,
+            onPressed: () {
+              dismiss();
+              widget.edit!(p);
+            },
+          ),
+        for (final item in readingSelectionActions(region))
+          item.copyWith(
+            onPressed: () {
               _desktopMenu.remove();
               item.onPressed?.call();
-            }),
-        ],
-      ),
+            },
+          ),
+      ]),
     );
   }
 
@@ -816,7 +829,7 @@ class _SelectableMarkdownPassageState
   Widget build(BuildContext context) {
     final accent = StudyChrome.of(context).accent;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return IgnorePointer(
+    final passage = IgnorePointer(
       ignoring: !widget.selectable,
       child: Listener(
         onPointerDown: (_) => _desktopMenu.remove(),
@@ -832,10 +845,7 @@ class _SelectableMarkdownPassageState
             final region = _area.currentState!.selectableRegion;
             if (!_range.registered || _range.selection.range == null) return;
             final anchors = region.contextMenuAnchors;
-            _desktopMenu.show(
-              context: context,
-              contextMenuBuilder: (_) => _menu(region, anchors),
-            );
+            _desktopMenu.show(context: context, contextMenuBuilder: (_) => _menu(region, anchors));
           });
         },
         child: SelectionArea(
@@ -844,8 +854,7 @@ class _SelectableMarkdownPassageState
             _quote = value?.plainText ?? '';
             if (_quote.isEmpty) _desktopMenu.remove();
           },
-          contextMenuBuilder: (_, region) =>
-              _menu(region, region.contextMenuAnchors),
+          contextMenuBuilder: (_, region) => _menu(region, region.contextMenuAnchors),
           child: SelectionListener(
             selectionNotifier: _range,
             child: CustomPaint(
@@ -855,11 +864,10 @@ class _SelectableMarkdownPassageState
                 color: accent.withValues(alpha: .24),
                 marks: widget.marks,
                 body: widget.body,
-                locateMarks: _markBoxes,
+                locateMarks: () => _painted = _markBoxes().toList(growable: false),
+                mastered: widget.owner.masteredTerms,
                 lineColor: accent.withValues(alpha: .78),
-                highlightColor: dark
-                    ? const Color(0x45CA9238)
-                    : const Color(0x59FFD76A),
+                highlightColor: dark ? const Color(0x45CA9238) : const Color(0x59FFD76A),
               ),
               child: widget.child,
             ),
@@ -867,8 +875,12 @@ class _SelectableMarkdownPassageState
         ),
       ),
     );
+    if (!widget.selectable || widget.marks.isEmpty) return passage;
+    return AnchorHotspot(owner: widget.owner, hit: _hit, child: passage);
   }
 }
+
+typedef _MarkRegion = ({Rect box, bool highlight, StudyAnchor anchor, String? term});
 
 class _MarkdownPassagePainter extends CustomPainter {
   _MarkdownPassagePainter({
@@ -877,57 +889,53 @@ class _MarkdownPassagePainter extends CustomPainter {
     required this.marks,
     required this.body,
     required this.locateMarks,
+    required this.mastered,
     required this.lineColor,
     required this.highlightColor,
-  }) : super(repaint: boxes);
+  }) : super(repaint: marks.isEmpty ? boxes : Listenable.merge([boxes, mastered]));
+
+  final ValueListenable<Set<String>?> mastered;
 
   final ValueListenable<List<Rect>> boxes;
   final Color color, lineColor, highlightColor;
-  final List<_MarkdownMark> marks;
+  final List<CanvasMarkdownMark> marks;
   final String body;
-  final Iterable<({Rect box, bool highlight})> Function() locateMarks;
+  final List<_MarkRegion> Function() locateMarks;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (marks.isNotEmpty) _paintMarks(canvas, size);
     final ink = Paint()..color = color;
     for (final rect in boxes.value) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(Corners.xs)),
-        ink,
-      );
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(Corners.xs)), ink);
     }
   }
 
   void _paintMarks(Canvas canvas, Size size) {
     final highlights = Path();
-    final underline = Path();
-    for (final (:box, :highlight) in locateMarks()) {
+    final underline = Path(), dimmed = Path();
+    for (final (:box, :highlight, anchor: _, :term) in locateMarks()) {
       if (highlight) {
-        highlights.addRRect(
-          RRect.fromRectAndRadius(
-            box.inflate(1),
-            const Radius.circular(Corners.xs),
-          ),
-        );
+        highlights.addRRect(RRect.fromRectAndRadius(box.inflate(1), const Radius.circular(Corners.xs)));
       } else {
         final y = math.min(box.bottom + 1, size.height - 1);
         for (var x = box.left; x < box.right; x += 7) {
-          underline
+          (term != null && mastered.value?.contains(term) == true ? dimmed : underline)
             ..moveTo(x, y)
             ..lineTo(math.min(x + 4, box.right), y);
         }
       }
     }
     canvas.drawPath(highlights, Paint()..color = highlightColor);
-    canvas.drawPath(
-      underline,
-      Paint()
-        ..color = lineColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.25
-        ..strokeCap = StrokeCap.round,
-    );
+    final stroke = Paint()
+      ..color = lineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.round;
+    canvas.drawPath(underline, stroke);
+    if (mastered.value != null) {
+      canvas.drawPath(dimmed, stroke..color = lineColor.withValues(alpha: .38));
+    }
   }
 
   @override

@@ -10,7 +10,7 @@ class _Parser extends pdf.PDFApi {
   _Parser() : super((sheet()..cards.add(pdf.pdf())).json());
   Map? origin;
   int approvals = 0;
-  bool denied = false, cloud = false, wrongPage = false;
+  bool denied = false, cloud = false, wrongPage = false, approvedAll = false;
   @override
   Future<dynamic> post(String path, [Object? body, Duration? timeout]) async {
     if (path.endsWith('/document-parse')) {
@@ -18,7 +18,13 @@ class _Parser extends pdf.PDFApi {
       return {'id': 'task'};
     }
     expect(path, endsWith('/document-parse/task'));
-    expect(body, {'challenge': 'approval-$approvals'});
+    final map = body as Map;
+    expect(map['challenge'], 'approval-$approvals');
+    if (map['all_pages'] == true) {
+      approvedAll = true;
+    } else {
+      expect(map, {'challenge': 'approval-$approvals'});
+    }
     approvals++;
     return {'approved': true};
   }
@@ -26,7 +32,7 @@ class _Parser extends pdf.PDFApi {
   @override
   Future<dynamic> studyMediaTask(String id, String task) async {
     expect(task, 'task');
-    if (cloud && approvals < 2) {
+    if (cloud && !approvedAll && approvals < 2) {
       return {
         'state': 'running',
         'review': {
@@ -134,6 +140,49 @@ void main() {
       d.undo();
       expect(d.cards.single.type, 'pdfdoc');
       expect(d.connections, isEmpty);
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
+    'header button opens dialog with page presets and formatted cloud review',
+    (t) async {
+      final api = _Parser()..cloud = true;
+      await fixture.open(t, api);
+      await t.tap(find.byTooltip(l10n.studyConvertMarkdown).first);
+      await t.pumpAndSettle();
+      expect(find.text(l10n.studyParseSummarySingle(2)), findsOneWidget);
+      await t.tap(find.text(l10n.studyParsePresetAll(3)));
+      await t.pumpAndSettle();
+      expect(find.text(l10n.studyParseSummaryRange(1, 3, 3)), findsOneWidget);
+      await t.tap(find.text(l10n.studyParseStart));
+      await t.pumpAndSettle();
+      expect(find.text('MinerU · ${l10n.mineruModeLite}'), findsOneWidget);
+      expect(find.text(l10n.studyParseSizeLabel), findsNothing);
+      await t.tap(find.text(l10n.studyParseApprove));
+      await t.pumpAndSettle();
+      expect(find.text(l10n.studyParseSizeLabel), findsOneWidget);
+      await t.tap(find.text(l10n.commonCancel));
+      await t.pumpAndSettle();
+      expect(api.denied, isTrue);
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
+    'approve all pages sends all_pages once and completes multi-page conversion',
+    (t) async {
+      final api = _Parser()..cloud = true;
+      final key = await fixture.open(t, api);
+      await t.tap(find.byTooltip(l10n.studyConvertMarkdown).first);
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.studyParsePresetAll(3)));
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.studyParseStart));
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.studyParseApproveAll(3)));
+      await t.pumpAndSettle();
+      expect(api.approvedAll, isTrue);
+      expect(api.approvals, 1);
+      expect(key.currentState!.document!.cards, hasLength(2));
       await fixture.close(t);
     },
   );

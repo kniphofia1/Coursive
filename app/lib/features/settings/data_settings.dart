@@ -18,6 +18,7 @@ import '../../widgets/pickers.dart';
 import '../../widgets/states.dart';
 import 'settings_common.dart';
 import 'library_sync_page.dart';
+import 'library_upgrade.dart';
 import '../../l10n/l10n.dart';
 
 // The 数据与同步 pane: sync between devices, backups, and what takes space.
@@ -63,8 +64,9 @@ class _DataSettingsState extends State<DataSettings> {
     _sub = (widget.events ?? context.read<AppState>().events).listen((e) {
       final t = '${e['type']}';
       if (t == 'sync_done' || t == 'sync_changed') _load();
-      if (t == 'sync_progress' && mounted && _sync['running'] != true)
+      if (t == 'sync_progress' && mounted && _sync['running'] != true) {
         setState(() => _sync = {..._sync, 'running': true});
+      }
     });
   }
 
@@ -97,6 +99,10 @@ class _DataSettingsState extends State<DataSettings> {
     // Android saves through the system's document screen after the export.
     final android = !kIsWeb && Platform.isAndroid;
     final staging = MobilePlatform.embedded ? await Directory.systemTemp.createTemp('coursive-export-') : null;
+    if (!mounted) {
+      await staging?.delete(recursive:true);
+      return;
+    }
     final path = staging != null ? '${staging.path}/$name' : android
         ? '${(await AndroidBridge.info())['cacheDir']}/$name'
         : await pickSavePath(
@@ -128,7 +134,7 @@ class _DataSettingsState extends State<DataSettings> {
       if (!mounted) return;
       if (staging != null) {
         final saved = await MobilePlatform.share(path);
-        if (mounted) showSnack(context, saved ? l10n.backupSaved(fmtBytes(_done)) : l10n.backupNotSaved);
+        if (mounted) showToast(context, saved ? l10n.backupSaved(fmtBytes(_done)) : l10n.backupNotSaved, kind: saved ? ToastKind.success : ToastKind.info);
         return;
       }
       if (android) {
@@ -138,21 +144,23 @@ class _DataSettingsState extends State<DataSettings> {
           mime: 'application/zip',
         );
         await File(path).delete().catchError((_) => File(path));
-        if (mounted)
-          showSnack(
+        if (mounted) {
+          showToast(
             context,
             saved ? l10n.backupSaved(fmtBytes(_done)) : l10n.backupNotSaved,
+            kind: saved ? ToastKind.success : ToastKind.info,
           );
+        }
         return;
       }
-      showSnack(
+      showToast(
         context,
         l10n.backupSaved(fmtBytes(_done)),
         action: l10n.commonShowInFolder,
-        onAction: () => revealPath(path),
+        onAction: () => revealPath(path), kind: ToastKind.success,
       );
     } catch (err) {
-      if (mounted) showSnack(context, l10n.backupExportFailed(err));
+      if (mounted) showToast(context, l10n.backupExportFailed(err), kind: ToastKind.error);
     } finally {
       if (staging != null) await staging.delete(recursive: true);
       if (mounted) setState(() => _task = null);
@@ -192,10 +200,10 @@ class _DataSettingsState extends State<DataSettings> {
         preview = file == null ? null : await upload(file);
       }
     } on PlatformException catch (e) {
-      if (mounted) showSnack(context, l10n.commonFilePickerFailed(e.message ?? e.code));
+      if (mounted) showToast(context, l10n.commonFilePickerFailed(e.message ?? e.code), kind: ToastKind.error);
       return;
     } catch (e) {
-      if (mounted) showSnack(context, l10n.backupRestoreFailed(e));
+      if (mounted) showToast(context, l10n.backupRestoreFailed(e), kind: ToastKind.error);
       return;
     } finally {
       if (mounted) setState(() => _task = null);
@@ -223,7 +231,7 @@ class _DataSettingsState extends State<DataSettings> {
       );
       if (!mounted) return;
       final conflict = '${r['conflict'] ?? ''}';
-      showSnack(
+      showToast(
         context,
         r['written'] == 0
             ? l10n.backupNothingToRestore
@@ -231,6 +239,7 @@ class _DataSettingsState extends State<DataSettings> {
                 r['written'],
                 fmtBytes(r['bytes'] as num? ?? 0),
               ),
+        kind: r['written'] == 0 ? ToastKind.info : ToastKind.success,
         action: conflict.isEmpty || !canOpenFolders
             ? null
             : l10n.backupViewReplaced,
@@ -240,7 +249,7 @@ class _DataSettingsState extends State<DataSettings> {
       );
       unawaited(_load());
     } catch (e) {
-      if (mounted) showSnack(context, l10n.backupRestoreFailed(e));
+      if (mounted) showToast(context, l10n.backupRestoreFailed(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _task = null);
     }
@@ -273,13 +282,14 @@ class _DataSettingsState extends State<DataSettings> {
     setState(() => _task = done);
     try {
       final r = _map(await _call('POST', '/api/storage/clean', {what: true}));
-      if (mounted)
-        showSnack(
+      if (mounted) {
+        showToast(
           context,
-          l10n.storageFreed(fmtBytes(r['freed'] as num? ?? 0)),
+          l10n.storageFreed(fmtBytes(r['freed'] as num? ?? 0)), kind: ToastKind.success,
         );
+      }
     } catch (e) {
-      if (mounted) showSnack(context, l10n.storageCleanFailed(e));
+      if (mounted) showToast(context, l10n.storageCleanFailed(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _task = null);
       unawaited(_load());
@@ -307,6 +317,7 @@ class _DataSettingsState extends State<DataSettings> {
           icon: Icons.devices_rounded,
           padding: const EdgeInsets.symmetric(vertical: Space.sm),
           children: [
+            if(widget.api==null)const LibraryUpgradeActions(),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: Space.xl,
@@ -508,29 +519,33 @@ class _RestoreDialogState extends State<_RestoreDialog> {
               if (n('skipped') > 0)
                 row(Icons.block_rounded, l10n.restoreSkipped, n('skipped')),
               const SizedBox(height: Space.lg),
-              SegmentedButton<String>(
-                segments: [
-                  ButtonSegment(
-                    value: 'merge',
-                    label: Text(l10n.restoreMerge),
-                    icon: Icon(Icons.merge_rounded),
-                  ),
-                  ButtonSegment(
-                    value: 'overwrite',
-                    label: Text(l10n.restoreOverwrite),
-                    icon: Icon(Icons.restore_rounded),
-                  ),
-                ],
-                selected: {_mode},
-                onSelectionChanged: (s) => setState(() => _mode = s.first),
-              ),
-              const SizedBox(height: Space.sm),
-              Text(
-                _mode == 'merge'
-                    ? l10n.restoreMergeHint
-                    : l10n.restoreOverwriteHint,
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
+              if (p['foreign'] == true)
+                Text(l10n.syncForeign)
+              else ...[
+                SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'merge',
+                      label: Text(l10n.restoreMerge),
+                      icon: Icon(Icons.merge_rounded),
+                    ),
+                    ButtonSegment(
+                      value: 'overwrite',
+                      label: Text(l10n.restoreOverwrite),
+                      icon: Icon(Icons.restore_rounded),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (s) => setState(() => _mode = s.first),
+                ),
+                const SizedBox(height: Space.sm),
+                Text(
+                  _mode == 'merge'
+                      ? l10n.restoreMergeHint
+                      : l10n.restoreOverwriteHint,
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
             ],
           ),
         ),
@@ -543,7 +558,7 @@ class _RestoreDialogState extends State<_RestoreDialog> {
         FilledButton(
           onPressed: n('files') == 0
               ? null
-              : () => Navigator.pop(context, _mode),
+              : () => Navigator.pop(context, p['foreign'] == true ? 'adopt' : _mode),
           child: Text(l10n.commonRestore),
         ),
       ],

@@ -31,6 +31,17 @@ class FolderObjectIndexTest {
         }
     }
 
+    @Test fun oneEnumerationPerRoundIncludesNewPeerObjects() {
+        val tree = Tree()
+        repeat(count) { tree.files[name(it)] = "id-$it" }
+        val seen = tree.index.snapshot()
+        repeat(count * 2) { assertEquals(it < count, name(it) in seen) }
+        assertEquals(2, tree.queries)
+        tree.files[name(count)] = "new-peer"
+        assertTrue(name(count) in tree.index.snapshot())
+        assertEquals(4, tree.queries)
+    }
+
     @Test fun existingObjectsNeedOneRootAndOneObjectsQuery() {
         val tree = Tree()
         repeat(count) { tree.files[name(it)] = "id-$it" }

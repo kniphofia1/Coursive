@@ -14,10 +14,9 @@ import '../../theme/tokens.dart';
 import 'declarative_renderer.dart';
 import 'plugin_actions.dart';
 import 'speech.dart';
+import '../../widgets/states.dart';
 
-/// The slot targets this host renders and how contributions combine there. It
-/// matches `SLOT_TARGETS` in agent/src/plugins.mjs, which refuses any other
-/// target at install (docs/specs/0032-ui-extension-protocol.md).
+/// Installable slot targets and composition modes from the v3 manifest schema.
 const uiSlotCatalog = {
   'course.detail.sections': UiSlotMode.list,
   'canvas.toolbar.tools': UiSlotMode.list,
@@ -136,25 +135,17 @@ class PluginContributionBinder {
 /// The live binder additionally requires the host's granted permissions.
 /// Raw manifest validation alone cannot establish runtime consent.
 UiSlotContribution? grantedSlotContribution(PluginEntry e) {
-  if (const {
-    'canvas.card.renderer',
-    'canvas.card.actions',
-    'selection.actions',
-  }.contains(e.target)) {
-    final grants = jsonList(e.plugin['permissions'])
-        .whereType<Map>()
-        .map((p) => p['id']);
-    if (!grants.contains('library.read') ||
-        jsonList(e.plugin['needs_permissions']).isNotEmpty) {
-      return null;
-    }
-  }
+  if (jsonList(e.plugin['needs_permissions']).isNotEmpty) return null;
   return slotContribution(e);
 }
 
 /// A slot entry the host can render: a declarative document on a catalog
 /// target, in the target's mode. Anything else is left out.
 UiSlotContribution? slotContribution(PluginEntry e) {
+  if (const {'selection.actions', 'canvas.card.actions', 'canvas.card.renderer'}.contains(e.target)) {
+    final permissions = e.plugin['permissions'];
+    if (permissions is! List || !permissions.any((p) => p is Map && p['id'] == 'library.read')) return null;
+  }
   final mode = uiSlotCatalog[e.target];
   final document = e.raw['document'];
   if (mode == null || mode.name != e.mode || document is! Map) return null;
@@ -428,8 +419,7 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
 
   void _say(String text) {
     if (!mounted || text.isEmpty) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(text)));
+    showToast(context, text);
   }
 
   @override

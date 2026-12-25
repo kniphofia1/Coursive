@@ -94,6 +94,11 @@ export async function open(path, flag = "r") {
 			check();
 			return writeFile(path, data, options);
 		},
+		async appendFile(data, options) {
+			check();
+			if (!flag.includes("a")) throw new Error("File is not open for append");
+			return appendFile(path, data, options);
+		},
 		async stat() {
 			check();
 			return stat(path);

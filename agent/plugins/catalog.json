@@ -1,5 +1,5 @@
 {
-	"name": "official",
-	"owner": { "name": "Coursive" },
-	"plugins": [{ "source": "socratic", "featured": true }]
+  "name": "official",
+  "owner": { "name": "Coursive" },
+  "plugins": []
 }

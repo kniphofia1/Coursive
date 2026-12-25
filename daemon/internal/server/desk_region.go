@@ -15,7 +15,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -92,7 +92,7 @@ func drawDeskText(dst *image.RGBA, area image.Rectangle, body string, size float
 		flush()
 	}
 }
-func (s *Server) deskCardImage(ctx context.Context, g deskGrant, c library.StudyObject) (image.Image, error) {
+func (s *Server) deskCardImage(ctx context.Context, g deskGrant, c board.StudyObject) (image.Image, error) {
 	rel := c.Path
 	if c.Type == "pdfdoc" && c.Source != "" {
 		load := s.Lib.StudyPDFPage
@@ -108,7 +108,7 @@ func (s *Server) deskCardImage(ctx context.Context, g deskGrant, c library.Study
 	if rel == "" {
 		return nil, nil
 	}
-	f, e := s.Lib.StudySource(ctx, g.ID, rel)
+	f, e := s.Lib.Boards.StudySource(ctx, g.ID, rel)
 	if e != nil {
 		return nil, e
 	}
@@ -118,7 +118,7 @@ func (s *Server) deskCardImage(ctx context.Context, g deskGrant, c library.Study
 		return nil, e
 	}
 	if cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 32<<20 {
-		return nil, library.ErrStudyLimit
+		return nil, board.ErrStudyLimit
 	}
 	if _, e = f.Seek(0, 0); e != nil {
 		return nil, e
@@ -167,8 +167,8 @@ func validDeskRect(rect []float64) bool {
 	return true
 }
 
-func (s *Server) clippedDeskRegion(ctx context.Context, g deskGrant, camera library.StudyCamera, rect []float64) ([]float64, error) {
-	view, ok, err := s.St.DeskViewport(ctx, canvasForDesk(g.Kind, g.ID))
+func (s *Server) clippedDeskRegion(ctx context.Context, g deskGrant, camera board.StudyCamera, rect []float64) ([]float64, error) {
+	view, ok, err := s.St.DeskViewport(ctx, s.canvasForDesk(g.Kind, g.ID))
 	if err != nil {
 		return nil, err
 	}
@@ -198,9 +198,9 @@ func (s *Server) readDeskRegion(w http.ResponseWriter, r *http.Request, ctx cont
 		return nil, e
 	}
 	if (q.Card != "") == (len(q.Region) > 0) {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
-	doc, e := s.Lib.StudyCanvas(ctx, g.ID)
+	doc, e := s.Lib.Boards.StudyCanvas(ctx, g.ID)
 	if e != nil {
 		return nil, e
 	}
@@ -214,7 +214,7 @@ func (s *Server) readDeskRegion(w http.ResponseWriter, r *http.Request, ctx cont
 		rect = []float64{c.X, c.Y, c.W, c.H}
 	}
 	if !validDeskRect(rect) || rect[2] > 100000 || rect[3] > 100000 {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	if q.Card == "" {
 		rect, e = s.clippedDeskRegion(ctx, g, doc.Camera, rect)
@@ -253,7 +253,7 @@ func (s *Server) readDeskRegion(w http.ResponseWriter, r *http.Request, ctx cont
 		cw, ch := max(1, int(c.W*factor)), max(1, int(c.H*factor))
 		pixels += cw * ch
 		if pixels > 64<<20 {
-			return nil, library.ErrStudyLimit
+			return nil, board.ErrStudyLimit
 		}
 		card := image.NewRGBA(image.Rect(0, 0, cw, ch))
 		draw.Draw(card, card.Bounds(), image.White, image.Point{}, draw.Src)
@@ -315,7 +315,7 @@ func (s *Server) readDeskRegion(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 		pixels += area.Dx() * area.Dy()
 		if pixels > 64<<20 {
-			return nil, library.ErrStudyLimit
+			return nil, board.ErrStudyLimit
 		}
 		var ras *vector.Rasterizer
 		for i, p := range stroke.Points {

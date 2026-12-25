@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestWriteJSONPreservesSiblingTemporaryFile(t *testing.T) {
@@ -13,7 +15,7 @@ func TestWriteJSONPreservesSiblingTemporaryFile(t *testing.T) {
 	if err := os.WriteFile(sibling, []byte("another writer"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeJSON(dest, map[string]int{"revision": 2}); err != nil {
+	if err := vault.WriteJSON(dest, map[string]int{"revision": 2}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(sibling)

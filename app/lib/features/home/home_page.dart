@@ -107,11 +107,11 @@ class _HomePageState extends State<HomePage> {
     final prefs = context.read<UiPrefs>();
     final before = prefs.homeTiles;
     prefs.update((p) => p.homeTiles = null);
-    showSnack(
+    showToast(
       context,
       l10n.homeLayoutReset,
       action: l10n.commonUndo,
-      onAction: () => prefs.update((p) => p.homeTiles = before),
+      onAction: () => prefs.update((p) => p.homeTiles = before), kind: ToastKind.success,
     );
   }
 

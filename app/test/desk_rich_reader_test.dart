@@ -5,7 +5,6 @@ import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/widgets/coursive_markdown.dart';
 import 'package:coursive/theme/tokens.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/painting.dart' show debugNetworkImageHttpClientProvider;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/desk_capture.dart';
@@ -95,8 +94,9 @@ void main() {
       expect(rect.right, lessThanOrEqualTo(area.right + .01));
       expect(doc.zoom, lessThanOrEqualTo(1.25));
       if (id == 'plain') expect(doc.zoom, 1.25);
-      if (id == 'handout' && !pinned)
+      if (id == 'handout' && !pinned) {
         await captureDeskWidget(t, boundary, 'COURSIVE_FOCUS_CAPTURE');
+      }
       await fixture.close(t);
     }
   });
@@ -214,9 +214,9 @@ void main() {
       );
       final anchor = (card['sources'] as List).single;
       final task = doc['desk_decisions'].single['id'];
-      final id = anchor['workspace_id'] as String;
+      final id = anchor['canvasId'] as String;
       final api = fixture.FixtureApi(doc);
-      api.responses['${api.notebookCanvasPath(id)}/document'] = doc;
+      api.responses['${api.canvasPath(id)}/document'] = doc;
       api.responses['/api/desk/notebook/$id/drafts/$task/sources/${anchor['id']}'] =
           data['source'];
       await fixture.open(t, api, notebookId: id);

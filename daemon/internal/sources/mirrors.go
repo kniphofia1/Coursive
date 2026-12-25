@@ -434,6 +434,7 @@ func (m *Market) routesNoTest(ctx context.Context) []Mirror {
 // along the routes as they now stand.
 func (m *Market) Forget() {
 	m.ixMu.Lock()
+	m.generation++
 	m.ixAt = time.Time{}
 	m.ixMu.Unlock()
 }

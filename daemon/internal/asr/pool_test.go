@@ -133,10 +133,17 @@ func TestPoolResumesFinishedChunks(t *testing.T) {
 	f := &fake{fail: errors.New("boom"), after: 2}
 	p := newPool("", []*channel{{id: "a", name: "A", slots: 1, eng: f}})
 	p.SetConfig(PoolConfig{Concurrency: 1})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Cancellation belongs after the failed third attempt. A wall-clock
+	// deadline can instead interrupt ffmpeg before the engine sees it.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, _, err := p.Transcribe(ctx, audio, nil); err == nil {
-		t.Fatal("expected failure")
+	stopOnCooldown := func(string, float64) {
+		if _, channels, _ := p.Status(); channels[0].State == "cooling" {
+			cancel()
+		}
+	}
+	if _, _, err := p.Transcribe(ctx, audio, stopOnCooldown); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation during cooldown, got %v", err)
 	}
 	if n := f.calls.Load(); n != 3 {
 		t.Fatalf("first run made %d calls, want 3", n)

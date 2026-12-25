@@ -32,6 +32,6 @@ Rebuilding the record loses data the typed reader does not interpret. An extensi
 
 ## Links
 
-- [Courseware metadata mutations](../../daemon/internal/library/courseware_metadata.go)
+- [Courseware metadata mutations](../../daemon/internal/courses/courseware_metadata.go)
 - [Batch and reindex regression](../../daemon/internal/library/course_files_test.go)
 - [Course material tools](../specs/0036-course-material-tools.md)

@@ -30,5 +30,5 @@ Searching by current schedule fields can choose a different result on replay. Re
 ## Links
 
 - [Assistant schedule contract](../specs/0037-assistant-course-workspace.md)
-- [Schedule creation receipts](../../daemon/internal/library/schedule_operations.go)
+- [Schedule creation receipts](../../daemon/internal/courses/schedule_operations.go)
 - [Schedule HTTP regressions](../../daemon/internal/server/schedule_operations_test.go)

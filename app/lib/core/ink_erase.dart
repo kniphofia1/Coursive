@@ -61,8 +61,9 @@ class InkEraser {
     Rect? bounds,
   }) {
     if (points.isEmpty ||
-        !touchesBounds(bounds ?? inkBounds(points.map(position).toList())))
+        !touchesBounds(bounds ?? inkBounds(points.map(position).toList()))) {
       return [points];
+    }
     Offset px(Offset p) => Offset(p.dx * paper.width, p.dy * paper.height);
     var hit = false;
     final result = <List<T>>[];
@@ -93,8 +94,9 @@ class InkEraser {
           if (sample(
             j == steps ? points[i] : interpolate(points[i - 1], points[i], t),
             Offset.lerp(previous, end, t)!,
-          ))
+          )) {
             return [];
+          }
         }
       } else {
         fragment.add(points[i]);

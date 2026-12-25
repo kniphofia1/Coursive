@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestDeskDraft20CardsSurvivesEditsAndRepeatedActions(t *testing.T) {
@@ -18,25 +20,25 @@ func TestDeskDraft20CardsSurvivesEditsAndRepeatedActions(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	ctx := WithNotebook(t.Context(), n.ID)
+	ctx := canvas.StandaloneContext(t.Context(), n.ID)
 	d, e := l.StudyCanvas(ctx, n.ID)
 	if e != nil {
 		t.Fatal(e)
 	}
 	for i := 0; i < 20; i++ {
-		d.Objects = append(d.Objects, StudyObject{ID: fmt.Sprintf("card-%d", i), Type: "text", Layer: "main", W: 320, H: 160, X: float64(i) * 100, Y: 300, Text: "学生原文"})
+		d.Objects = append(d.Objects, canvas.StudyObject{ID: fmt.Sprintf("card-%d", i), Type: "text", Layer: "main", W: 320, H: 160, X: float64(i) * 100, Y: 300, Text: "学生原文"})
 	}
 	d, e = l.NotebookCanvas(ctx, n.ID, &d)
 	if e != nil {
 		t.Fatal(e)
 	}
-	proposal := DeskDraft{Base: d.BaseHash, Title: "整理二十张卡"}
+	proposal := canvas.DeskDraft{Base: d.BaseHash, Title: "整理二十张卡"}
 	for _, c := range d.Objects {
 		x, y := c.X+20, c.Y+500
-		proposal.Operations = append(proposal.Operations, DeskOperation{Op: "move", ID: c.ID, X: &x, Y: &y})
+		proposal.Operations = append(proposal.Operations, canvas.DeskOperation{Op: "move", ID: c.ID, X: &x, Y: &y})
 	}
 	x, y := 14., 54.
-	proposal.Operations = append(proposal.Operations, DeskOperation{Op: "add", ID: "outline", X: &x, Y: &y, Layer: "main", Title: "复习提纲"}, DeskOperation{Op: "connect", ID: "edge", From: "outline", To: "card-6"})
+	proposal.Operations = append(proposal.Operations, canvas.DeskOperation{Op: "add", ID: "outline", X: &x, Y: &y, Layer: "main", Title: "复习提纲"}, canvas.DeskOperation{Op: "connect", ID: "edge", From: "outline", To: "card-6"})
 	task := "10000000000000000000000000000001"
 	discard := "10000000000000000000000000000002"
 	for _, target := range []string{discard, task, task} {
@@ -62,7 +64,7 @@ func TestDeskDraft20CardsSurvivesEditsAndRepeatedActions(t *testing.T) {
 	}
 	d.Objects[0].Y = 1000
 	d.Objects[1].Text = "学生刚写的批注"
-	d.Strokes = append(d.Strokes, StudyStroke{ID: "hand", Layer: "main", Anchor: "outline", Tool: "pen", Width: 2, Points: [][3]float64{{1, 3, .55}, {2, 8, .75}}})
+	d.Strokes = append(d.Strokes, canvas.StudyStroke{ID: "hand", Layer: "main", Anchor: "outline", Tool: "pen", Width: 2, Points: [][3]float64{{1, 3, .55}, {2, 8, .75}}})
 	ink, _ := json.Marshal(d.Strokes)
 	d, e = l.NotebookCanvas(ctx, n.ID, &d)
 	if e != nil {
@@ -83,22 +85,22 @@ func TestDeskDraft20CardsSurvivesEditsAndRepeatedActions(t *testing.T) {
 	if !reflect.DeepEqual(ink, after) {
 		t.Fatal("ink changed")
 	}
-	if _, e = l.DecideDeskDraft(ctx, n.ID, task, "accepted"); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.DecideDeskDraft(ctx, n.ID, task, "accepted"); !errors.Is(e, canvas.ErrStudyConflict) {
 		t.Fatal("accepted an undone task", e)
 	}
 }
 
 func TestUndoAddedNoteAfterReaderRoundTrip(t *testing.T) {
 	x, y := 100.0, 200.0
-	op := DeskOperation{Op: "add", ID: "demo-note", Layer: "main", X: &x, Y: &y, Title: "随堂题", Text: "单核能否并发？"}
+	op := canvas.DeskOperation{Op: "add", ID: "demo-note", Layer: "main", X: &x, Y: &y, Title: "随堂题", Text: "单核能否并发？"}
 	for _, edited := range []bool{false, true} {
-		card := deskNote(op)
+		card := canvas.DeskNote(op)
 		card.PageAspect = .75
 		if edited {
 			card.Text += "我的回答"
 		}
-		doc := StudyDocument{Objects: []StudyObject{card}, Layers: []StudyLayer{{ID: "main", Visible: true}}}
-		kept, err := undoDeskChanges(&doc, DeskDraft{Operations: []DeskOperation{op}})
+		doc := canvas.StudyDocument{Objects: []canvas.StudyObject{card}, Layers: []canvas.StudyLayer{{ID: "main", Visible: true}}}
+		kept, err := canvas.UndoDeskChanges(&doc, canvas.DeskDraft{Operations: []canvas.DeskOperation{op}})
 		if err != nil || (len(kept) != 0) != edited || (len(doc.Objects) != 0) != edited {
 			t.Fatalf("edited=%t remaining=%d retained=%v err=%v", edited, len(doc.Objects), kept, err)
 		}
@@ -111,18 +113,18 @@ func TestDeskHistoryListsDecisionsFromTheLatest(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	ctx := WithNotebook(t.Context(), n.ID)
+	ctx := canvas.StandaloneContext(t.Context(), n.ID)
 	d, e := l.StudyCanvas(ctx, n.ID)
 	if e != nil {
 		t.Fatal(e)
 	}
-	d.Objects = append(d.Objects, StudyObject{ID: "card", Type: "text", Layer: "main", W: 320, H: 160, Text: "原文"})
+	d.Objects = append(d.Objects, canvas.StudyObject{ID: "card", Type: "text", Layer: "main", W: 320, H: 160, Text: "原文"})
 	if d, e = l.NotebookCanvas(ctx, n.ID, &d); e != nil {
 		t.Fatal(e)
 	}
 	stage := func(task string, x float64) {
 		y := 0.
-		if _, e := l.StageDeskDraft(ctx, n.ID, task, DeskDraft{Base: d.BaseHash, Title: task[:2], Operations: []DeskOperation{{Op: "move", ID: "card", X: &x, Y: &y}}}); e != nil {
+		if _, e := l.StageDeskDraft(ctx, n.ID, task, canvas.DeskDraft{Base: d.BaseHash, Title: task[:2], Operations: []canvas.DeskOperation{{Op: "move", ID: "card", X: &x, Y: &y}}}); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -175,7 +177,7 @@ func TestVersionedDeskNotesRestartAndReaderFixture(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	ctx := WithNotebook(t.Context(), n.ID)
+	ctx := canvas.StandaloneContext(t.Context(), n.ID)
 	d, e := l.StudyCanvas(ctx, n.ID)
 	if e != nil {
 		t.Fatal(e)
@@ -183,15 +185,15 @@ func TestVersionedDeskNotesRestartAndReaderFixture(t *testing.T) {
 	x, y := 80., 80.
 	plainX := 840.
 	lesson := "# Unit one\n\n**Important**\n\n> Measured evidence\n\n## Review\n\n" + strings.Repeat("A paragraph for reading.\n\n", 28) + "End of the handout."
-	op := DeskOperation{Op: "add", ID: "handout", Layer: "main", X: &x, Y: &y, Title: "Handout", Text: lesson}
-	plain := DeskOperation{Op: "add", ID: "plain", Layer: "main", X: &plainX, Y: &y, Title: "Plain", Text: "**literal**", Format: "text"}
-	p := DeskDraft{Title: "Review", Base: d.BaseHash, Operations: []DeskOperation{op, plain}}
+	op := canvas.DeskOperation{Op: "add", ID: "handout", Layer: "main", X: &x, Y: &y, Title: "Handout", Text: lesson}
+	plain := canvas.DeskOperation{Op: "add", ID: "plain", Layer: "main", X: &plainX, Y: &y, Title: "Plain", Text: "**literal**", Format: "text"}
+	p := canvas.DeskDraft{Title: "Review", Base: d.BaseHash, Operations: []canvas.DeskOperation{op, plain}}
 	task := "0123456789abcdef0123456789abcdef"
 	saved, e := l.StageDeskDraft(ctx, n.ID, task, p)
 	if e != nil || saved.Operations[0].Format != "markdown" {
 		t.Fatal(saved, e)
 	}
-	restart := &Library{Root: l.Root, Store: l.Store}
+	restart := reopenNative(t, l)
 	if _, e = restart.StageDeskDraft(ctx, n.ID, task, p); e != nil {
 		t.Fatal("retry", e)
 	}
@@ -236,8 +238,8 @@ func TestVersionedDeskNotesRestartAndReaderFixture(t *testing.T) {
 		body string
 		w    float64
 	}{{"## Short", 480}, {strings.Repeat("😀", 800), 480}, {strings.Repeat("😀", 801), 560}, {"# First\n## Second", 560}, {"```\n# fake\n## headings\n```", 480}} {
-		sample := DeskDraft{Operations: []DeskOperation{{Op: "add", Text: test.body}}}
-		if e := normalizeDeskOperations(&sample, 1); e != nil || sample.Operations[0].Width != test.w {
+		sample := canvas.DeskDraft{Operations: []canvas.DeskOperation{{Op: "add", Text: test.body}}}
+		if e := canvas.NormalizeDeskOperations(&sample, 1); e != nil || sample.Operations[0].Width != test.w {
 			t.Fatal(test.w, e)
 		}
 	}
@@ -251,19 +253,19 @@ func TestLegacyDeskNotePendingAndAcceptedRemainUndoable(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			ctx := WithNotebook(t.Context(), n.ID)
+			ctx := canvas.StandaloneContext(t.Context(), n.ID)
 			d, e := l.StudyCanvas(ctx, n.ID)
 			if e != nil {
 				t.Fatal(e)
 			}
 			x, y := 0., 0.
 			task := "00112233445566778899aabbccddeeff"
-			legacy := DeskDraft{ID: task, Title: "Old", Base: d.BaseHash, Operations: []DeskOperation{{Op: "add", ID: "old", Title: "Old", Layer: "main", Text: "# literal", X: &x, Y: &y}}}
-			root, dir, e := l.studyRoot(ctx, n.ID)
+			legacy := canvas.DeskDraft{ID: task, Title: "Old", Base: d.BaseHash, Operations: []canvas.DeskOperation{{Op: "add", ID: "old", Title: "Old", Layer: "main", Text: "# literal", X: &x, Y: &y}}}
+			root, dir, e := l.StudyRoot(ctx, n.ID)
 			if e != nil {
 				t.Fatal(e)
 			}
-			if e = checkedStudyDir(root, dir+"/study-drafts", true); e != nil {
+			if e = canvas.CheckedStudyDir(root, dir+"/study-drafts", true); e != nil {
 				t.Fatal(e)
 			}
 			raw, _ := json.Marshal(legacy)
@@ -277,7 +279,7 @@ func TestLegacyDeskNotePendingAndAcceptedRemainUndoable(t *testing.T) {
 			if _, e = l.DecideDeskDraft(ctx, n.ID, task, "accepted"); e != nil {
 				t.Fatal(e)
 			}
-			l = &Library{Root: l.Root, Store: l.Store}
+			l = reopenNative(t, l)
 			d, e = l.StudyCanvas(ctx, n.ID)
 			if e != nil || d.Objects[0].Format != "" || d.Objects[0].W != 360 || d.Objects[0].H != 180 {
 				t.Fatal(d.Objects, e)
@@ -285,7 +287,7 @@ func TestLegacyDeskNotePendingAndAcceptedRemainUndoable(t *testing.T) {
 			if edited == "text" {
 				d.Objects[0].Text += " learner"
 			} else if edited == "ink" {
-				d.Strokes = []StudyStroke{{ID: "s", Layer: "main", Anchor: "old", Tool: "pen", Width: 1, Points: [][3]float64{{0, 0, .5}}}}
+				d.Strokes = []canvas.StudyStroke{{ID: "s", Layer: "main", Anchor: "old", Tool: "pen", Width: 1, Points: [][3]float64{{0, 0, .5}}}}
 			}
 			if _, e = l.NotebookCanvas(ctx, n.ID, &d); e != nil {
 				t.Fatal(e)
@@ -303,25 +305,25 @@ func TestRequestedDeskCardSize(t *testing.T) {
 	below, above := 239., 1801.
 	for _, tt := range []struct {
 		name         string
-		op           DeskOperation
+		op           canvas.DeskOperation
 		wantW, wantH float64
 		invalid      bool
 	}{
-		{"short", DeskOperation{Op: "add", Text: strings.Repeat("字", 300)}, 380, 260, false},
-		{"long", DeskOperation{Op: "add", Text: strings.Repeat("字", 301)}, 600, 850, false},
-		{"six lines", DeskOperation{Op: "add", Text: strings.Repeat("a\n", 5) + "b"}, 600, 850, false},
-		{"plain", DeskOperation{Op: "add", Format: "text", Text: strings.Repeat("字", 301)}, 380, 260, false},
-		{"partial", DeskOperation{Op: "add", RequestedWidth: &width}, width, 260, false},
-		{"explicit", DeskOperation{Op: "add", RequestedWidth: &width, RequestedHeight: &height}, width, height, false},
-		{"too narrow", DeskOperation{Op: "add", RequestedWidth: &below}, 0, 0, true},
-		{"too tall", DeskOperation{Op: "add", RequestedHeight: &above}, 0, 0, true},
-		{"other operation", DeskOperation{Op: "move", RequestedWidth: &width}, 0, 0, true},
+		{"short", canvas.DeskOperation{Op: "add", Text: strings.Repeat("字", 300)}, 380, 260, false},
+		{"long", canvas.DeskOperation{Op: "add", Text: strings.Repeat("字", 301)}, 600, 850, false},
+		{"six lines", canvas.DeskOperation{Op: "add", Text: strings.Repeat("a\n", 5) + "b"}, 600, 850, false},
+		{"plain", canvas.DeskOperation{Op: "add", Format: "text", Text: strings.Repeat("字", 301)}, 380, 260, false},
+		{"partial", canvas.DeskOperation{Op: "add", RequestedWidth: &width}, width, 260, false},
+		{"explicit", canvas.DeskOperation{Op: "add", RequestedWidth: &width, RequestedHeight: &height}, width, height, false},
+		{"too narrow", canvas.DeskOperation{Op: "add", RequestedWidth: &below}, 0, 0, true},
+		{"too tall", canvas.DeskOperation{Op: "add", RequestedHeight: &above}, 0, 0, true},
+		{"other operation", canvas.DeskOperation{Op: "move", RequestedWidth: &width}, 0, 0, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := DeskDraft{Operations: []DeskOperation{tt.op}}
-			err := normalizeDeskOperations(&d, 2)
+			d := canvas.DeskDraft{Operations: []canvas.DeskOperation{tt.op}}
+			err := canvas.NormalizeDeskOperations(&d, 2)
 			if tt.invalid {
-				if !errors.Is(err, ErrStudyInvalid) {
+				if !errors.Is(err, canvas.ErrStudyInvalid) {
 					t.Fatal(err)
 				}
 				return
@@ -331,7 +333,7 @@ func TestRequestedDeskCardSize(t *testing.T) {
 			}
 			zero := 0.
 			d.Operations[0].X, d.Operations[0].Y = &zero, &zero
-			card := deskNote(d.Operations[0])
+			card := canvas.DeskNote(d.Operations[0])
 			if card.W != tt.wantW || card.H != tt.wantH {
 				t.Fatalf("size %v × %v", card.W, card.H)
 			}

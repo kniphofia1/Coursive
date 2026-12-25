@@ -17,6 +17,9 @@ func folderWithIncomingFile(t *testing.T, name string) (*Service, string) {
 	exchange := t.TempDir()
 	a, root := folderFixture(t)
 	configureTest(t, a, exchange)
+	if strings.HasPrefix(name, testBoard) {
+		writeTestBoard(t, root)
+	}
 	writeFolderTest(t, root, name, "incoming")
 	runFolderTest(t, a)
 	b, _ := folderFixture(t)
@@ -29,7 +32,7 @@ func folderWithIncomingFile(t *testing.T, name string) (*Service, string) {
 func receiveNoteBackup(t *testing.T, b *Service) string {
 	t.Helper()
 	a, root := folderFixture(t)
-	writeFolderTest(t, root, "notes/backup.md", "restored")
+	writeFolderTest(t, root, testContent+"notes/backup.md", "restored")
 	var archive bytes.Buffer
 	if err := a.Export(t.Context(), &archive, false); err != nil {
 		t.Fatal(err)
@@ -45,7 +48,7 @@ func TestSyncIndexYieldsToConfirmedWork(t *testing.T) {
 	for _, op := range []string{"write", "restore"} {
 		t.Run(op, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				b, exchange := folderWithIncomingFile(t, "notes/new.md")
+				b, exchange := folderWithIncomingFile(t, testContent+"notes/new.md")
 				var preview string
 				if op == "restore" {
 					preview = receiveNoteBackup(t, b)
@@ -78,16 +81,16 @@ func TestSyncIndexYieldsToConfirmedWork(t *testing.T) {
 					if _, err := b.Restore(t.Context(), preview, "merge"); err != nil {
 						t.Fatal(err)
 					}
-					assertFolderBytes(t, b.Roots.Library, "notes/backup.md", "restored")
+					assertFolderBytes(t, b.Roots.Library, testContent+"notes/backup.md", "restored")
 				} else {
 					err := b.WaitForLibraryWrite(t.Context(), func() error {
-						writeFolderTest(t, b.Roots.Library, "notes/confirmed.md", "confirmed")
+						writeFolderTest(t, b.Roots.Library, testContent+"notes/confirmed.md", "confirmed")
 						return nil
 					})
 					if err != nil {
 						t.Fatal(err)
 					}
-					assertFolderBytes(t, b.Roots.Library, "notes/confirmed.md", "confirmed")
+					assertFolderBytes(t, b.Roots.Library, testContent+"notes/confirmed.md", "confirmed")
 				}
 				if time.Since(began) > 3*time.Second {
 					t.Fatalf("confirmed work had to wait for the full index: %s", time.Since(began))
@@ -102,12 +105,12 @@ func TestSyncIndexYieldsToConfirmedWork(t *testing.T) {
 
 func TestConfirmedWriteQueuedDuringInstallDefersIndex(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, _ := folderWithIncomingFile(t, "notes/new.md")
+		b, _ := folderWithIncomingFile(t, testContent+"notes/new.md")
 		done := make(chan error, 1)
 		b.ApplyFiles = func(apply func() error) error {
 			go func() {
 				done <- b.WaitForLibraryWrite(t.Context(), func() error {
-					return os.WriteFile(filepath.Join(b.Roots.Library, "notes", "new.md"), []byte("edited"), 0600)
+					return os.WriteFile(filepath.Join(b.Roots.Library, testContent+"notes", "new.md"), []byte("edited"), 0600)
 				})
 			}()
 			synctest.Wait()
@@ -123,20 +126,20 @@ func TestConfirmedWriteQueuedDuringInstallDefersIndex(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		assertFolderBytes(t, b.Roots.Library, "notes/new.md", "edited")
+		assertFolderBytes(t, b.Roots.Library, testContent+"notes/new.md", "edited")
 	})
 }
 
 func TestPendingAndIncomingFilesShareOneIndexBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, exchange := folderWithIncomingFile(t, "notes/new.md")
+		b, exchange := folderWithIncomingFile(t, testContent+"notes/new.md")
 		b.Changed = func(_ context.Context, scope RefreshScope) RefreshScope { return scope }
 		if first := runFolderTest(t, b); !first.Partial {
 			t.Fatal("expected an outstanding index")
 		}
 		peer, root := folderFixture(t)
 		configureTest(t, peer, exchange)
-		writeFolderTest(t, root, "notes/other.md", "other")
+		writeFolderTest(t, root, testContent+"notes/other.md", "other")
 		runFolderTest(t, peer)
 		b.Changed = func(ctx context.Context, scope RefreshScope) RefreshScope {
 			select {
@@ -155,7 +158,7 @@ func TestPendingAndIncomingFilesShareOneIndexBudget(t *testing.T) {
 
 func TestRepeatedIndexTimeoutsPauseAutomaticWorkUntilManualRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b, _ := folderWithIncomingFile(t, "notes/new.md")
+		b, _ := folderWithIncomingFile(t, testContent+"notes/new.md")
 		if err := b.MarkPending(); err != nil {
 			t.Fatal(err)
 		}
@@ -166,7 +169,7 @@ func TestRepeatedIndexTimeoutsPauseAutomaticWorkUntilManualRecovery(t *testing.T
 			return RefreshScope{}
 		}
 		for i := 0; i < 3; i++ {
-			r, err := b.SyncFolderOnResume(t.Context())
+			r, err := b.Resume(t.Context())
 			if err != nil || !r.Partial || r.At == 0 {
 				t.Fatalf("attempt %d: %+v, %v", i+1, r, err)
 			}
@@ -175,7 +178,7 @@ func TestRepeatedIndexTimeoutsPauseAutomaticWorkUntilManualRecovery(t *testing.T
 		if last := restarted.Status().Last; last == nil || !strings.Contains(last.Error, "手动同步") {
 			t.Fatalf("missing recovery instructions: %+v", last)
 		}
-		for _, run := range []func(context.Context) (Result, error){restarted.SyncFolderOnResume, restarted.Flush} {
+		for _, run := range []func(context.Context) (Result, error){restarted.Resume, restarted.Flush} {
 			if r, err := run(t.Context()); err != nil || r.At != 0 {
 				t.Fatalf("paused import ran automatically: %+v, %v", r, err)
 			}
@@ -184,7 +187,7 @@ func TestRepeatedIndexTimeoutsPauseAutomaticWorkUntilManualRecovery(t *testing.T
 		if retry := runFolderTest(t, restarted); retry.Partial || retry.Downloaded != 0 {
 			t.Fatalf("manual retry failed: %+v", retry)
 		}
-		if r, err := restarted.SyncFolderOnResume(t.Context()); err != nil || r.At == 0 || r.Partial {
+		if r, err := restarted.Resume(t.Context()); err != nil || r.At == 0 || r.Partial {
 			t.Fatalf("automatic sync did not resume: %+v, %v", r, err)
 		}
 	})
@@ -195,9 +198,9 @@ func TestPendingReadersRecoverBeforeExchangeAccess(t *testing.T) {
 		file string
 		want RefreshScope
 	}{
-		{"notes/new.md", RefreshScope{Library: true}},
-		{"notebooks/book/notebook.json", RefreshScope{Canvases: true}},
-		{"courses/course/lesson/canvas-meta.json", RefreshScope{Canvases: true}},
+		{testContent + "notes/new.md", RefreshScope{Library: true}},
+
+		{testBoard + "/study-assets/page.png", RefreshScope{Canvases: true}},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			b, _ := folderWithIncomingFile(t, tc.file)
@@ -208,7 +211,7 @@ func TestPendingReadersRecoverBeforeExchangeAccess(t *testing.T) {
 				}
 				panic("interrupted after installation")
 			}
-			if first, err := b.SyncFolderOnResume(t.Context()); err == nil || !first.Partial {
+			if first, err := b.Resume(t.Context()); err == nil || !first.Partial {
 				t.Fatalf("expected interrupted receipt: %+v, %v", first, err)
 			}
 			assertFolderBytes(t, b.Roots.Library, tc.file, "incoming")

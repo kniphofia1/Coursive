@@ -13,7 +13,10 @@ class QuizOption {
 
 class QuizQuestion {
   QuizQuestion(Map j)
-    : stem = '${j['stem'] ?? ''}',
+    : kind = j['kind'] as String? ?? 'single_choice',
+      referencePoints = (j['reference_points'] as List? ?? const [])
+          .cast<String>(),
+      stem = '${j['stem'] ?? ''}',
       options = [
         for (final o in (j['options'] as List? ?? const []))
           QuizOption(o as Map),
@@ -22,7 +25,8 @@ class QuizQuestion {
       hint = '${j['hint'] ?? ''}',
       topic = '${j['topic'] ?? ''}',
       ref = '${j['ref'] ?? ''}';
-  final String stem, hint, topic, ref;
+  final String kind, stem, hint, topic, ref;
+  final List<String> referencePoints;
   final List<QuizOption> options;
   final int answer;
 }

@@ -10,7 +10,7 @@ android="$ANDROID_HOME/platforms/android-35/android.jar"
 maven=https://repo.maven.apache.org/maven2
 curl -fsSL --retry 3 "$maven/junit/junit/4.13.2/junit-4.13.2.jar" -o "$out/junit.jar"
 curl -fsSL --retry 3 "$maven/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar" -o "$out/hamcrest.jar"
-components=(FolderDocumentPublication FolderObjectIndex BackupStaging)
+components=(FolderDocumentPublication FolderObjectIndex BackupStaging LegacyStaging)
 sources=() tests=() classes=()
 for component in "${components[@]}"; do
   sources+=("$native/$component.kt")

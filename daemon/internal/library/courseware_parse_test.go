@@ -10,10 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 const originalParseText = "Virtual addressing selects the page table entry"
+
 const parseSecondLine = "A page table entry maps the address to a frame"
 
 func writeCoursewareFixture(out, heading string) (int, string, error) {
@@ -23,7 +26,7 @@ func writeCoursewareFixture(out, heading string) (int, string, error) {
 	if err := os.WriteFile(filepath.Join(out, "full.md"), []byte(heading+"\n\n"+parseSecondLine), 0o600); err != nil {
 		return 0, "", err
 	}
-	pages := pageIndex{{Type: "text", Text: heading, Page: 2}, {Type: "text", Text: parseSecondLine, Page: 2}}
+	pages := canvas.PageIndex{{Type: "text", Text: heading, Page: 2}, {Type: "text", Text: parseSecondLine, Page: 2}}
 	raw, err := json.Marshal(pages)
 	if err != nil {
 		return 0, "", err
@@ -48,11 +51,11 @@ func publishCoursewareFixture(t *testing.T, l *Library, a store.Asset, pages int
 	if err != nil || !changed {
 		t.Fatalf("publish parse = %t, %v", changed, err)
 	}
-	current, err := l.coursewareAt(ctx, a.LectureID, a.Path)
+	current, err := l.CoursewareAt(ctx, a.LectureID, a.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return CoursewareInfo(current).Parse.MD
+	return canvas.CoursewareInfo(current).Parse.MD
 }
 
 func TestParsedCoursewareChecksOriginalAndSearchesOnlyActiveVersion(t *testing.T) {
@@ -76,15 +79,15 @@ func TestParsedCoursewareChecksOriginalAndSearchesOnlyActiveVersion(t *testing.T
 		}
 	}
 	generate("original A", originalParseText)
-	stored, err := l.coursewareAt(ctx, "one", a.Path)
+	stored, err := l.CoursewareAt(ctx, "one", a.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := CoursewareInfo(stored)
-	if previous.ParseInput != materialHash([]byte("original A")) || previous.Parse == nil {
+	previous := canvas.CoursewareInfo(stored)
+	if previous.ParseInput != vault.MaterialHash([]byte("original A")) || previous.Parse == nil {
 		t.Fatalf("published metadata = %+v", previous)
 	}
-	q := StudySourceRead{Source: StudyCourseSource{Path: a.Path}}
+	q := canvas.StudySourceRead{Source: canvas.StudyCourseSource{Path: a.Path}}
 	prior, err := l.ReadStudyCourseSource(ctx, "one", q)
 	if err != nil || !strings.Contains(prior.Text, originalParseText) {
 		t.Fatalf("published source = %+v, %v", prior, err)
@@ -104,10 +107,10 @@ func TestParsedCoursewareChecksOriginalAndSearchesOnlyActiveVersion(t *testing.T
 	if err := os.Chtimes(input, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ReadStudyCourseSource(ctx, "one", q); !errors.Is(err, ErrCoursewareStale) {
+	if _, err := l.ReadStudyCourseSource(ctx, "one", q); !errors.Is(err, canvas.ErrCoursewareStale) {
 		t.Fatalf("fresh citation to old text was accepted: %v", err)
 	}
-	if _, err := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: prior}); !errors.Is(err, ErrCoursewareStale) {
+	if _, err := l.ResolveStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: prior}); !errors.Is(err, canvas.ErrCoursewareStale) {
 		t.Fatalf("stale source resolved: %v", err)
 	}
 	if got, err := l.DisplayedPDFPage(ctx, "one", originalParseText+"\n"+parseSecondLine); err != nil || got != nil {
@@ -116,7 +119,7 @@ func TestParsedCoursewareChecksOriginalAndSearchesOnlyActiveVersion(t *testing.T
 	if hits, err := l.SearchCourseware(ctx, []string{"one"}, "virtual addressing", 10); err != nil || len(hits) != 0 {
 		t.Fatalf("stale search = %+v, %v", hits, err)
 	}
-	if pending, err := l.CoursewareNeedingParse(ctx, "one", false); err != nil || len(pending) != 1 {
+	if pending, err := l.CoursewareNeedingParse(ctx, "one"); err != nil || len(pending) != 1 {
 		t.Fatalf("stale parse was not eligible for retry: %+v, %v", pending, err)
 	}
 	generate("original B", "Cache locality is the subject of the revised material")
@@ -138,12 +141,12 @@ func TestLegacyCoursewareCannotEstablishCurrentEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := ParsedDir(a.Path)
+	dir := canvas.ParsedDir(a.Path)
 	if _, _, err := writeCoursewareFixture(l.Abs(dir), originalParseText); err != nil {
 		t.Fatal(err)
 	}
 	legacy := dir + "/full.md"
-	if err := l.SetParse(ctx, a, &ParseInfo{State: "done", MD: legacy, Pages: 3}); err != nil {
+	if err := l.SetParse(ctx, a, &canvas.ParseInfo{State: "done", MD: legacy, Pages: 3}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,7 +156,7 @@ func TestLegacyCoursewareCannotEstablishCurrentEvidence(t *testing.T) {
 	if hits, err := l.SearchCourseware(ctx, []string{"one"}, "virtual addressing", 10); err != nil || len(hits) != 0 {
 		t.Errorf("search presented historical text as current: %+v, %v", hits, err)
 	}
-	request := StudySourceRead{Source: StudyCourseSource{Path: a.Path}}
+	request := canvas.StudySourceRead{Source: canvas.StudyCourseSource{Path: a.Path}}
 	if source, err := l.ReadStudyCourseSource(ctx, "one", request); err != nil || source.Fingerprint != "" || source.Text != "" || source.Page != 0 {
 		t.Errorf("canvas accepted historical evidence: %+v, %v", source, err)
 	}
@@ -211,14 +214,14 @@ func TestAbortedCoursewareParseLeavesNoPublishedGeneration(t *testing.T) {
 					t.Fatalf("cancel = %v", err)
 				}
 			default:
-				if !errors.Is(err, ErrCoursewareStale) {
+				if !errors.Is(err, canvas.ErrCoursewareStale) {
 					t.Fatalf("replacement = %v", err)
 				}
 			}
 			if b, err := os.ReadFile(manifest); err != nil || !bytes.Equal(b, previous) {
 				t.Fatalf("aborted publish changed manifest: %v", err)
 			}
-			if contents, err := os.ReadDir(l.Abs(ParsedDir(a.Path))); !errors.Is(err, os.ErrNotExist) && (err != nil || len(contents) != 0) {
+			if contents, err := os.ReadDir(l.Abs(canvas.ParsedDir(a.Path))); !errors.Is(err, os.ErrNotExist) && (err != nil || len(contents) != 0) {
 				t.Fatalf("aborted published directory = %+v, %v", contents, err)
 			}
 			dir := filepath.Dir(l.Abs(a.Path))

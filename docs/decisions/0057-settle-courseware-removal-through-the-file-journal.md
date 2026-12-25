@@ -32,7 +32,7 @@ Removing files first leaves no pre-image for rollback. Removing metadata first p
 
 ## Links
 
-- [Courseware removal](../../daemon/internal/library/courseware_remove.go)
+- [Courseware removal](../../daemon/internal/courses/courseware_remove.go)
 - [Removal and recovery regressions](../../daemon/internal/library/courseware_remove_test.go)
 - [Journal-owned staging](0053-recover-journal-owned-courseware-staging.md)
 - [Exclusive file moves](0056-use-exclusive-renames-for-journaled-files.md)

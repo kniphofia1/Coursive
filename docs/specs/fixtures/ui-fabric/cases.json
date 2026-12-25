@@ -1,0 +1,1029 @@
+[
+  {
+    "name": "steps",
+    "markdown": "```ui:steps\ntitle: Proof\n---\n1. A | $x^2$\n2. B | done\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "title",
+            "Proof"
+          ],
+          [
+            "",
+            "A | $x^2$"
+          ],
+          [
+            "",
+            "B | done"
+          ]
+        ]
+      }
+    ],
+    "plain": "### Proof\n\n1. **A**: $x^2$\n2. **B**: done",
+    "portable": "### Proof\n\n1. **A**: $x^2$\n2. **B**: done",
+    "noDeepLinks": "### Proof\n\n1. **A**: $x^2$\n2. **B**: done"
+  },
+  {
+    "name": "formula",
+    "markdown": "```ui:formula\ntex: \\sqrt{a}\nexpr: sqrt(a)\nparam a: 4 (1..9, 1) area\n```",
+    "blocks": [
+      {
+        "kind": "formula",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "tex",
+            "\\sqrt{a}"
+          ],
+          [
+            "expr",
+            "sqrt(a)"
+          ],
+          [
+            "param a",
+            "4 (1..9, 1) area"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\n\\sqrt{a}\n$$\n\n- a: 4 (1..9, 1) area",
+    "portable": "$$\n\\sqrt{a}\n$$\n\n- a: 4 (1..9, 1) area",
+    "noDeepLinks": "$$\n\\sqrt{a}\n$$\n\n- a: 4 (1..9, 1) area"
+  },
+  {
+    "name": "plot",
+    "markdown": "```ui:plot\nexpr: x^2\nexpr: x\nx: -1..1\nmark: 0,0\nnote: unit\n```",
+    "blocks": [
+      {
+        "kind": "plot",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "expr",
+            "x^2"
+          ],
+          [
+            "expr",
+            "x"
+          ],
+          [
+            "x",
+            "-1..1"
+          ],
+          [
+            "mark",
+            "0,0"
+          ],
+          [
+            "note",
+            "unit"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\nx^2\n$$\n\n$$\nx\n$$\n\n- x: -1..1\n- mark: 0,0\n\nunit",
+    "portable": "$$\nx^2\n$$\n\n$$\nx\n$$\n\n- x: -1..1\n- mark: 0,0\n\nunit",
+    "noDeepLinks": "$$\nx^2\n$$\n\n$$\nx\n$$\n\n- x: -1..1\n- mark: 0,0\n\nunit"
+  },
+  {
+    "name": "check",
+    "markdown": "```ui:check\nq: 2+2?\na: 3\na: *4\nwhy: sum\n```",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "2+2?"
+          ],
+          [
+            "a",
+            "3"
+          ],
+          [
+            "a",
+            "*4"
+          ],
+          [
+            "why",
+            "sum"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. 2+2?\n   - 3\n   - 4\n\n> 4 — sum",
+    "portable": "1. 2+2?\n   - 3\n   - 4\n\n> 4 — sum",
+    "noDeepLinks": "1. 2+2?\n   - 3\n   - 4\n\n> 4 — sum"
+  },
+  {
+    "name": "blank",
+    "markdown": "```ui:check\nq: a__\nanswer: b\nwhy: abc\n```",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "a__"
+          ],
+          [
+            "answer",
+            "b"
+          ],
+          [
+            "why",
+            "abc"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. a__\n\n> b — abc",
+    "portable": "1. a__\n\n> b — abc",
+    "noDeepLinks": "1. a__\n\n> b — abc"
+  },
+  {
+    "name": "cards",
+    "markdown": "```ui:cards\n- cat | 猫\n- dog | 狗\n```",
+    "blocks": [
+      {
+        "kind": "cards",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "cat | 猫"
+          ],
+          [
+            "",
+            "dog | 狗"
+          ]
+        ]
+      }
+    ],
+    "plain": "| 概念 | 说明 |\n| --- | --- |\n| cat | 猫 |\n| dog | 狗 |",
+    "portable": "| 概念 | 说明 |\n| --- | --- |\n| cat | 猫 |\n| dog | 狗 |",
+    "noDeepLinks": "| 概念 | 说明 |\n| --- | --- |\n| cat | 猫 |\n| dog | 狗 |"
+  },
+  {
+    "name": "compare",
+    "markdown": "```ui:compare\ncols: Type | A | B\nCost | 0 | 1\nverdict: A\n```",
+    "blocks": [
+      {
+        "kind": "compare",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "cols",
+            "Type | A | B"
+          ],
+          [
+            "",
+            "Cost | 0 | 1"
+          ],
+          [
+            "verdict",
+            "A"
+          ]
+        ]
+      }
+    ],
+    "plain": "| Type | A | B |\n| --- | --- | --- |\n| Cost | 0 | 1 |\n\n> A",
+    "portable": "| Type | A | B |\n| --- | --- | --- |\n| Cost | 0 | 1 |\n\n> A",
+    "noDeepLinks": "| Type | A | B |\n| --- | --- | --- |\n| Cost | 0 | 1 |\n\n> A"
+  },
+  {
+    "name": "flow",
+    "markdown": "```ui:flow\ndir: LR\nA[In] -> B[Out]: go\n```",
+    "blocks": [
+      {
+        "kind": "flow",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "dir",
+            "LR"
+          ],
+          [
+            "",
+            "A[In] -> B[Out]: go"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. In → Out: go",
+    "portable": "1. In → Out: go",
+    "noDeepLinks": "1. In → Out: go"
+  },
+  {
+    "name": "actions",
+    "markdown": "```ui:actions\n- ask: More?\n- seek: 12:30 replay\n- open_source: e1\n```",
+    "blocks": [
+      {
+        "kind": "actions",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "ask",
+            "More?"
+          ],
+          [
+            "seek",
+            "12:30 replay"
+          ],
+          [
+            "open_source",
+            "e1"
+          ]
+        ]
+      }
+    ],
+    "plain": "",
+    "portable": "",
+    "noDeepLinks": ""
+  },
+  {
+    "name": "ref-quiz",
+    "markdown": "```ui:ref\nkind: quiz\nid: abc\ntitle: Review\n```",
+    "blocks": [
+      {
+        "kind": "ref",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "kind",
+            "quiz"
+          ],
+          [
+            "id",
+            "abc"
+          ],
+          [
+            "title",
+            "Review"
+          ]
+        ]
+      }
+    ],
+    "plain": "**Review**",
+    "portable": "**Review**",
+    "noDeepLinks": "**Review**"
+  },
+  {
+    "name": "ref-timeline",
+    "markdown": "```ui:ref\nkind: timeline\nid: abc\ntitle: Review\n```",
+    "blocks": [
+      {
+        "kind": "ref",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "kind",
+            "timeline"
+          ],
+          [
+            "id",
+            "abc"
+          ],
+          [
+            "title",
+            "Review"
+          ]
+        ]
+      }
+    ],
+    "plain": "**Review**",
+    "portable": "**Review**",
+    "noDeepLinks": "**Review**"
+  },
+  {
+    "name": "ref-plugin",
+    "markdown": "```ui:ref\nkind: plugin\nid: abc\ntitle: Review\n```",
+    "blocks": [
+      {
+        "kind": "ref",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "kind",
+            "plugin"
+          ],
+          [
+            "id",
+            "abc"
+          ],
+          [
+            "title",
+            "Review"
+          ]
+        ]
+      }
+    ],
+    "plain": "**Review**",
+    "portable": "**Review**",
+    "noDeepLinks": "**Review**"
+  },
+  {
+    "name": "spaces",
+    "markdown": "```ui:steps\n  title ：  证明  \n\n 1.  结论 \n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "title",
+            "证明"
+          ],
+          [
+            "",
+            "结论"
+          ]
+        ]
+      }
+    ],
+    "plain": "### 证明\n\n1. 结论",
+    "portable": "### 证明\n\n1. 结论",
+    "noDeepLinks": "### 证明\n\n1. 结论"
+  },
+  {
+    "name": "stream",
+    "markdown": "```ui:steps\n1. A\n2. par",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": false,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "A"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. A\n2. par",
+    "portable": "1. A\n2. par",
+    "noDeepLinks": "1. A\n2. par"
+  },
+  {
+    "name": "stream-check",
+    "markdown": "```ui:check\nq: ok?\na: *yes\n",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": false,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "ok?"
+          ],
+          [
+            "a",
+            "*yes"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. ok?\n   - yes\n\n> yes",
+    "portable": "1. ok?\n   - yes\n\n> yes",
+    "noDeepLinks": "1. ok?\n   - yes\n\n> yes"
+  },
+  {
+    "name": "skeleton",
+    "markdown": "```ui:plot\n",
+    "blocks": [
+      {
+        "kind": "plot",
+        "closed": false,
+        "fallback": false,
+        "fields": []
+      }
+    ],
+    "plain": "",
+    "portable": "",
+    "noDeepLinks": ""
+  },
+  {
+    "name": "header",
+    "markdown": "```ui:steps title=\"My title\"\n- X\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "title",
+            "My title"
+          ],
+          [
+            "",
+            "X"
+          ]
+        ]
+      }
+    ],
+    "plain": "### My title\n\n1. X",
+    "portable": "### My title\n\n1. X",
+    "noDeepLinks": "### My title\n\n1. X"
+  },
+  {
+    "name": "no-heading",
+    "markdown": "```ui:steps\nplain line\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "plain line"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. plain line",
+    "portable": "1. plain line",
+    "noDeepLinks": "1. plain line"
+  },
+  {
+    "name": "mixed",
+    "markdown": "```ui:steps\n1. [[e:e1]] [01:02]\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "[[e:e1]] [01:02]"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. [01:02]",
+    "portable": "1. [01:02](coursive-app://lecture/L?t=62)",
+    "noDeepLinks": "1. [01:02]"
+  },
+  {
+    "name": "internal",
+    "markdown": "```ui:steps\n- [go](coursive://seek?t=7)\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "[go](coursive://seek?t=7)"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. [go](coursive://seek?t=7)",
+    "portable": "1. [go](coursive-app://lecture/L?t=7)",
+    "noDeepLinks": "1. go"
+  },
+  {
+    "name": "scheme",
+    "markdown": "```ui:steps\n1. [unsafe](javascript:bad)\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "[unsafe](javascript:bad)"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. unsafe",
+    "portable": "1. unsafe",
+    "noDeepLinks": "1. unsafe"
+  },
+  {
+    "name": "unknown",
+    "markdown": "```ui:future\nraw\n```",
+    "blocks": [
+      {
+        "kind": "future",
+        "closed": true,
+        "fallback": true,
+        "fields": []
+      }
+    ],
+    "plain": "> raw",
+    "portable": "> raw",
+    "noDeepLinks": "> raw"
+  },
+  {
+    "name": "bytes",
+    "markdown": "```ui:steps\n界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": true,
+        "fields": []
+      }
+    ],
+    "plain": "> 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+    "portable": "> 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+    "noDeepLinks": "> 界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"
+  },
+  {
+    "name": "lines",
+    "markdown": "```ui:steps\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": true,
+        "fields": []
+      }
+    ],
+    "plain": "> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a",
+    "portable": "> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a",
+    "noDeepLinks": "> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a\n> a"
+  },
+  {
+    "name": "depth",
+    "markdown": "```ui:plot\nexpr: ((((((((((((((((((x))))))))))))))))))\n```",
+    "blocks": [
+      {
+        "kind": "plot",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "expr",
+            "((((((((((((((((((x))))))))))))))))))"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\n((((((((((((((((((x))))))))))))))))))\n$$",
+    "portable": "$$\n((((((((((((((((((x))))))))))))))))))\n$$",
+    "noDeepLinks": "$$\n((((((((((((((((((x))))))))))))))))))\n$$"
+  },
+  {
+    "name": "length",
+    "markdown": "```ui:plot\nexpr: x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x\n```",
+    "blocks": [
+      {
+        "kind": "plot",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "expr",
+            "x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\nx+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x\n$$",
+    "portable": "$$\nx+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x\n$$",
+    "noDeepLinks": "$$\nx+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x+x\n$$"
+  },
+  {
+    "name": "five",
+    "markdown": "```ui:steps\nx\n```\n```ui:steps\nx\n```\n```ui:steps\nx\n```\n```ui:steps\nx\n```\n```ui:steps\nx\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "x"
+          ]
+        ]
+      },
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": true,
+        "fields": []
+      }
+    ],
+    "plain": "1. x\n1. x\n1. x\n1. x\n> x",
+    "portable": "1. x\n1. x\n1. x\n1. x\n> x",
+    "noDeepLinks": "1. x\n1. x\n1. x\n1. x\n> x"
+  },
+  {
+    "name": "code-27",
+    "markdown": "```python\r\n[02:03]\r\n```\r\n",
+    "blocks": [],
+    "plain": "```python\r\n[02:03]\r\n```\r\n",
+    "portable": "```python\r\n[02:03]\r\n```\r\n",
+    "noDeepLinks": "```python\r\n[02:03]\r\n```\r\n"
+  },
+  {
+    "name": "code-28",
+    "markdown": "~~~json\n{}\n~~~",
+    "blocks": [],
+    "plain": "~~~json\n{}\n~~~",
+    "portable": "~~~json\n{}\n~~~",
+    "noDeepLinks": "~~~json\n{}\n~~~"
+  },
+  {
+    "name": "code-29",
+    "markdown": "````dart\n```ui:plot\n[00:04]\n```\n````",
+    "blocks": [],
+    "plain": "````dart\n```ui:plot\n[00:04]\n```\n````",
+    "portable": "````dart\n```ui:plot\n[00:04]\n```\n````",
+    "noDeepLinks": "````dart\n```ui:plot\n[00:04]\n```\n````"
+  },
+  {
+    "name": "compact-reference",
+    "markdown": "```ui:ref\nkind: quiz id: test-21\n```",
+    "blocks": [
+      {
+        "kind": "ref",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "kind",
+            "quiz"
+          ],
+          [
+            "id",
+            "test-21"
+          ]
+        ]
+      }
+    ],
+    "plain": "**quiz test-21**",
+    "portable": "**quiz test-21**",
+    "noDeepLinks": "**quiz test-21**"
+  },
+  {
+    "name": "unstarred-answer",
+    "markdown": "```ui:check\nq: One?\na: A | B\nanswer: B\n```",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "One?"
+          ],
+          [
+            "a",
+            "A | B"
+          ],
+          [
+            "answer",
+            "B"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. One?\n   - A\n   - B\n\n> B",
+    "portable": "1. One?\n   - A\n   - B\n\n> B",
+    "noDeepLinks": "1. One?\n   - A\n   - B\n\n> B"
+  },
+  {
+    "name": "item-with-colon",
+    "markdown": "```ui:cards\nTerm: first | definition\n```",
+    "blocks": [
+      {
+        "kind": "cards",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "Term: first | definition"
+          ]
+        ]
+      }
+    ],
+    "plain": "| 概念 | 说明 |\n| --- | --- |\n| Term: first | definition |",
+    "portable": "| 概念 | 说明 |\n| --- | --- |\n| Term: first | definition |",
+    "noDeepLinks": "| 概念 | 说明 |\n| --- | --- |\n| Term: first | definition |"
+  },
+  {
+    "name": "escaped-step",
+    "markdown": "~~~ui:steps\n1. P(A\\|B) | $\\frac{P(A \\cap B)}{P(B)}$\n~~~",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "P(A\\|B) | $\\frac{P(A \\cap B)}{P(B)}$"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. **P(A\\|B)**: $\\frac{P(A \\cap B)}{P(B)}$",
+    "portable": "1. **P(A\\|B)**: $\\frac{P(A \\cap B)}{P(B)}$",
+    "noDeepLinks": "1. **P(A\\|B)**: $\\frac{P(A \\cap B)}{P(B)}$"
+  },
+  {
+    "name": "missing-ref-id",
+    "markdown": "~~~ui:ref\nkind: quiz\n~~~",
+    "blocks": [
+      {
+        "kind": "ref",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "kind",
+            "quiz"
+          ]
+        ]
+      }
+    ],
+    "plain": "**quiz**",
+    "portable": "**quiz**",
+    "noDeepLinks": "**quiz**"
+  },
+  {
+    "name": "rich-tex",
+    "markdown": "~~~ui:formula\ntex: \\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}\nnote: Gaussian [[e:01]]\n~~~",
+    "blocks": [
+      {
+        "kind": "formula",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "tex",
+            "\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}"
+          ],
+          [
+            "note",
+            "Gaussian [[e:01]]"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\n\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$\n\nGaussian",
+    "portable": "$$\n\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$\n\nGaussian",
+    "noDeepLinks": "$$\n\\int_{-\\infty}^\\infty e^{-x^2}\\,dx = \\sqrt{\\pi}\n$$\n\nGaussian"
+  },
+  {
+    "name": "fence-scope-0",
+    "markdown": "```x```\n```ui:steps\nVisible\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "Visible"
+          ]
+        ]
+      }
+    ],
+    "plain": "```x```\n1. Visible",
+    "portable": "```x```\n1. Visible",
+    "noDeepLinks": "```x```\n1. Visible"
+  },
+  {
+    "name": "fence-scope-1",
+    "markdown": "    ```py\n```ui:steps\nVisible\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "Visible"
+          ]
+        ]
+      }
+    ],
+    "plain": "    ```py\n1. Visible",
+    "portable": "    ```py\n1. Visible",
+    "noDeepLinks": "    ```py\n1. Visible"
+  },
+  {
+    "name": "fence-scope-2",
+    "markdown": "\t```py\n```ui:steps\nVisible\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "Visible"
+          ]
+        ]
+      }
+    ],
+    "plain": "\t```py\n1. Visible",
+    "portable": "\t```py\n1. Visible",
+    "noDeepLinks": "\t```py\n1. Visible"
+  },
+  {
+    "name": "fence-scope-3",
+    "markdown": "   ~~~markdown\n    ~~~\n\t~~~\n   ~~~~\t\n```ui:steps\nVisible\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "Visible"
+          ]
+        ]
+      }
+    ],
+    "plain": "   ~~~markdown\n    ~~~\n\t~~~\n   ~~~~\t\n1. Visible",
+    "portable": "   ~~~markdown\n    ~~~\n\t~~~\n   ~~~~\t\n1. Visible",
+    "noDeepLinks": "   ~~~markdown\n    ~~~\n\t~~~\n   ~~~~\t\n1. Visible"
+  },
+  {
+    "name": "unicode-whitespace",
+    "markdown": "```ui:steps　title=\"示例\"\n1.　计算\n```",
+    "blocks": [
+      {
+        "kind": "steps",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "title",
+            "示例"
+          ],
+          [
+            "",
+            "计算"
+          ]
+        ]
+      }
+    ],
+    "plain": "### 示例\n\n1. 计算",
+    "portable": "### 示例\n\n1. 计算",
+    "noDeepLinks": "### 示例\n\n1. 计算"
+  },
+  {
+    "name": "choice-math",
+    "markdown": "```ui:check\nq: x\na: $|x|=1$ | *$P(A\\|B)$\n```",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "x"
+          ],
+          [
+            "a",
+            "$|x|=1$ | *$P(A\\|B)$"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. x\n   - $|x|=1$\n   - $P(A\\|B)$\n\n> $P(A\\|B)$",
+    "portable": "1. x\n   - $|x|=1$\n   - $P(A\\|B)$\n\n> $P(A\\|B)$",
+    "noDeepLinks": "1. x\n   - $|x|=1$\n   - $P(A\\|B)$\n\n> $P(A\\|B)$"
+  },
+  {
+    "name": "choice-cleaning",
+    "markdown": "```ui:check\nq: x\na: [[e:e1]]*text | *right\n```",
+    "blocks": [
+      {
+        "kind": "check",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "q",
+            "x"
+          ],
+          [
+            "a",
+            "[[e:e1]]*text | *right"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. x\n   - *text\n   - right\n\n> right",
+    "portable": "1. x\n   - *text\n   - right\n\n> right",
+    "noDeepLinks": "1. x\n   - *text\n   - right\n\n> right"
+  },
+  {
+    "name": "empty-brackets",
+    "markdown": "```ui:flow\nA[] -> B[]\n```",
+    "blocks": [
+      {
+        "kind": "flow",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "",
+            "A[] -> B[]"
+          ]
+        ]
+      }
+    ],
+    "plain": "1. A → B",
+    "portable": "1. A → B",
+    "noDeepLinks": "1. A → B"
+  },
+  {
+    "name": "case-sensitive-param",
+    "markdown": "```ui:formula\nexpr: A*x\nparam A: 1 (0..2, 1)\n```",
+    "blocks": [
+      {
+        "kind": "formula",
+        "closed": true,
+        "fallback": false,
+        "fields": [
+          [
+            "expr",
+            "A*x"
+          ],
+          [
+            "param A",
+            "1 (0..2, 1)"
+          ]
+        ]
+      }
+    ],
+    "plain": "$$\nA*x\n$$\n\n- A: 1 (0..2, 1)",
+    "portable": "$$\nA*x\n$$\n\n- A: 1 (0..2, 1)",
+    "noDeepLinks": "$$\nA*x\n$$\n\n- A: 1 (0..2, 1)"
+  }
+]

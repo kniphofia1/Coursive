@@ -59,15 +59,20 @@ func callHost(ctx context.Context, send func(*http.Request) (*http.Response, err
 		return err
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxHostBody))
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxHostBody+1))
 	if err != nil {
 		return err
+	}
+	if len(data) > maxHostBody {
+		return &HostError{Status: http.StatusBadGateway, Message: "助手响应过大"}
 	}
 	if res.StatusCode/100 != 2 {
 		var e struct {
 			Error string `json:"error"`
 		}
-		_ = json.Unmarshal(data, &e)
+		if json.Unmarshal(data, &e) != nil {
+			e.Error = http.StatusText(res.StatusCode)
+		}
 		return &HostError{Status: res.StatusCode, Message: e.Error}
 	}
 	if out == nil {
@@ -234,4 +239,18 @@ func hostActionErr(call pluginbridge.Call, he *HostError) *pluginbridge.Error {
 		e.Message = he.Error()
 	}
 	return e
+}
+
+// PublishInk uses the active process's subscription hint only to suppress
+// traffic. The host rechecks the grants and handlers at delivery.
+func (s *Supervisor) PublishInk(ctx context.Context, event pluginfabric.InkEvent) {
+	s.mu.Lock()
+	observers, st := s.inkObservers, s.status
+	s.mu.Unlock()
+	if observers == nil || !observers.Load() || st.State != "ready" || st.Port == 0 {
+		return
+	}
+	// Ink is already durable. Replaying a failed notification could duplicate
+	// a plugin reaction, so delivery is best effort.
+	_ = callHost(ctx, http.DefaultClient.Do, fmt.Sprintf("http://127.0.0.1:%d", st.Port), s.Token, http.MethodPost, "/events/card-ink", event, nil)
 }

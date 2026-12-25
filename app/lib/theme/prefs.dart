@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../l10n/l10n.dart';
+import '../core/shell_navigation.dart';
 
 enum ContrastLevel {
   standard(0),
@@ -14,10 +16,10 @@ enum ContrastLevel {
   final double value;
 
   String get label => switch (this) {
-        standard => l10n.levelStandard,
-        medium => l10n.levelMedium,
-        high => l10n.levelHigh,
-      };
+    standard => l10n.levelStandard,
+    medium => l10n.levelMedium,
+    high => l10n.levelHigh,
+  };
 }
 
 /// User-tunable presentation preferences (kept on device, not in the library).
@@ -25,7 +27,20 @@ class UiPrefs extends ChangeNotifier {
   UiPrefs._(this._sp);
   final SharedPreferences _sp;
 
-  static Future<UiPrefs> load() async => UiPrefs._(await SharedPreferences.getInstance()).._read();
+  static Future<UiPrefs> load() async {
+    final prefs = UiPrefs._(await SharedPreferences.getInstance()).._read();
+    final order = prefs.railOrder;
+    if (order != null && order.any((name) => !Tabs.inRail(name))) {
+      final retained = order
+          .take(prefs.railMain.clamp(0, order.length))
+          .where(Tabs.inRail)
+          .length;
+      prefs.railOrder = order.where(Tabs.inRail).toList();
+      prefs.railMain = retained.clamp(1, Tabs.rail.length);
+      await prefs._sp.setString('ui', jsonEncode(prefs._toJson()));
+    }
+    return prefs;
+  }
 
   ThemeMode themeMode = ThemeMode.system;
   bool dynamicColor = true;
@@ -77,7 +92,7 @@ class UiPrefs extends ChangeNotifier {
   /// The desktop rail's destinations in order; the first [railMain] carry
   /// labels, the rest sit as icons at its foot.
   List<String>? railOrder;
-  int railMain = 4;
+  int railMain = 3;
 
   /// The phone dock's destinations in order.
   List<String>? dockTabs;
@@ -96,6 +111,9 @@ class UiPrefs extends ChangeNotifier {
 
   /// Course ids in the user's own order.
   List<String>? courseOrder;
+
+  /// Fingerprint of the last dismissed upgrade-repairs banner.
+  String? dismissedUpgradeRepairs;
 
   void _read() {
     final raw = _sp.getString('ui');
@@ -120,7 +138,9 @@ class UiPrefs extends ChangeNotifier {
     glass = m['glass'] ?? true;
     chatBubbles = m['chatBubbles'] ?? true;
     showThinking = m['showThinking'] ?? true;
-    streamAnimation = GptMarkdownAnimation.values.byName(m['streamAnimation'] ?? streamAnimation.name);
+    streamAnimation = GptMarkdownAnimation.values.byName(
+      m['streamAnimation'] ?? streamAnimation.name,
+    );
     chatTextScale = (m['chatTextScale'] ?? 1.0).toDouble();
     drawerVisuals = m['drawerVisuals'] ?? true;
     drawerAutoApply = m['drawerAutoApply'] ?? false;
@@ -140,7 +160,7 @@ class UiPrefs extends ChangeNotifier {
     onboardingRequested = m['onboardingRequested'] == true;
     homeTiles = (m['homeTiles'] as List?)?.cast<String>().toList();
     railOrder = (m['railOrder'] as List?)?.cast<String>().toList();
-    railMain = m['railMain'] ?? 4;
+    railMain = m['railMain'] ?? (railOrder == null ? 3 : 4);
     dockTabs = (m['dockTabs'] as List?)?.cast<String>().toList();
     courseSort = m['courseSort'] ?? 'recent';
     courseReverse = m['courseReverse'] ?? false;
@@ -150,52 +170,54 @@ class UiPrefs extends ChangeNotifier {
     courseGroup = m['courseGroup'] ?? true;
     courseShowHidden = m['courseShowHidden'] ?? false;
     courseOrder = (m['courseOrder'] as List?)?.cast<String>().toList();
+    dismissedUpgradeRepairs = m['dismissedUpgradeRepairs'] as String?;
   }
 
   Map<String, dynamic> _toJson() => {
-        'themeMode': themeMode.name,
-        'dynamicColor': dynamicColor,
-        'seed': seed.toARGB32(),
-        'variant': variant.name,
-        'contrast': contrast.name,
-        'textScale': textScale,
-        'fontFamily': fontFamily,
-        'compactDensity': compactDensity,
-        'reduceMotion': reduceMotion,
-        'glass': glass,
-        'chatBubbles': chatBubbles,
-        'showThinking': showThinking,
-        'streamAnimation': streamAnimation.name,
-        'chatTextScale': chatTextScale,
-        'drawerWidth': drawerWidth,
-        'drawerVisuals': drawerVisuals,
-        'drawerAutoApply': drawerAutoApply,
-        'assistantDocked': assistantDocked,
-        'lecturesNewestFirst': lecturesNewestFirst,
-        'defaultSpeed': defaultSpeed,
-        'boostSpeed': boostSpeed,
-        'seekStepSec': seekStepSec,
-        'autoResume': autoResume,
-        'slideFollow': slideFollow,
-        'lectureCanvas': lectureCanvas,
-        'subtitleScale': subtitleScale,
-        'showSubtitles': showSubtitles,
-        'outlineDetailed': outlineDetailed,
-        'onboardingComplete': onboardingComplete,
-        'onboardingRequested': onboardingRequested,
-        'homeTiles': homeTiles,
-        'railOrder': railOrder,
-        'railMain': railMain,
-        'dockTabs': dockTabs,
-        'courseSort': courseSort,
-        'courseReverse': courseReverse,
-        'coursePinnedFirst': coursePinnedFirst,
-        'courseView': courseView,
-        'courseSize': courseSize,
-        'courseGroup': courseGroup,
-        'courseShowHidden': courseShowHidden,
-        'courseOrder': courseOrder,
-      };
+    'themeMode': themeMode.name,
+    'dynamicColor': dynamicColor,
+    'seed': seed.toARGB32(),
+    'variant': variant.name,
+    'contrast': contrast.name,
+    'textScale': textScale,
+    'fontFamily': fontFamily,
+    'compactDensity': compactDensity,
+    'reduceMotion': reduceMotion,
+    'glass': glass,
+    'chatBubbles': chatBubbles,
+    'showThinking': showThinking,
+    'streamAnimation': streamAnimation.name,
+    'chatTextScale': chatTextScale,
+    'drawerWidth': drawerWidth,
+    'drawerVisuals': drawerVisuals,
+    'drawerAutoApply': drawerAutoApply,
+    'assistantDocked': assistantDocked,
+    'lecturesNewestFirst': lecturesNewestFirst,
+    'defaultSpeed': defaultSpeed,
+    'boostSpeed': boostSpeed,
+    'seekStepSec': seekStepSec,
+    'autoResume': autoResume,
+    'slideFollow': slideFollow,
+    'lectureCanvas': lectureCanvas,
+    'subtitleScale': subtitleScale,
+    'showSubtitles': showSubtitles,
+    'outlineDetailed': outlineDetailed,
+    'onboardingComplete': onboardingComplete,
+    'onboardingRequested': onboardingRequested,
+    'homeTiles': homeTiles,
+    'railOrder': railOrder,
+    'railMain': railMain,
+    'dockTabs': dockTabs,
+    'courseSort': courseSort,
+    'courseReverse': courseReverse,
+    'coursePinnedFirst': coursePinnedFirst,
+    'courseView': courseView,
+    'courseSize': courseSize,
+    'courseGroup': courseGroup,
+    'courseShowHidden': courseShowHidden,
+    'courseOrder': courseOrder,
+    'dismissedUpgradeRepairs': dismissedUpgradeRepairs,
+  };
 
   /// The preferences as stored (the assistant reads its registry keys).
   Map<String, dynamic> toJson() => _toJson();

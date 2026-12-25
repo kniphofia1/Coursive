@@ -32,7 +32,7 @@ Importing into an empty index leaves warm devices dependent on their remote cach
 
 ## Links
 
-- [Library reindex](../../daemon/internal/library/adopt.go)
+- [Library reindex](../../daemon/internal/courses/adopt.go)
 - [SQLite reconciliation](../../daemon/internal/store/slide_inventory.go)
 - [Folder sync and HTTP playback regression](../../daemon/internal/server/folder_integration_test.go)
 - [Slide download publication](0062-settle-slide-download-publication.md)

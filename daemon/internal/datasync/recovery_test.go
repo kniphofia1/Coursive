@@ -14,7 +14,7 @@ import (
 func TestSuccessiveRestoresKeepEachLocalRevision(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source, target := newDevice(t), newDevice(t)
-		const note = "library/notes/shared.md"
+		const note = "library/" + testContent + "notes/shared.md"
 		source.write(t, note, "archived", time.Hour)
 		var archive bytes.Buffer
 		ctx := context.Background()
@@ -32,7 +32,7 @@ func TestSuccessiveRestoresKeepEachLocalRevision(t *testing.T) {
 			if err != nil || result.Written != 1 || result.Conflict == "" {
 				t.Fatalf("restore = %+v, %v", result, err)
 			}
-			copies[edit] = filepath.Join(result.Conflict, "notes", "shared.md")
+			copies[edit] = filepath.Join(result.Conflict, testContent+"notes", "shared.md")
 		}
 		for edit, path := range copies {
 			if got, err := os.ReadFile(path); err != nil || string(got) != edit {

@@ -17,11 +17,11 @@ func TestCanvasBindingDuringSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.runMu.TryLock() {
+	if !s.control.TryLock() {
 		t.Fatal("fixture gate")
 	}
 	func() {
-		defer s.runMu.Unlock()
+		defer s.control.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		for _, course := range []string{"course", ""} {
@@ -29,19 +29,14 @@ func TestCanvasBindingDuringSync(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, request := range [][3]string{{"canvas", "new-course", "thread"}, {"canvas", "course", "new"}} {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			err := s.BindCanvasSession(ctx, request[0], request[1], request[2])
-			cancel()
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("write bypassed sync gate: %v", err)
-			}
+		after, err := os.Stat(s.sessionIndexPath())
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatal("unchanged binding rewrote the index", err)
+		}
+		if err := s.BindCanvasSession(ctx, "canvas", "new-course", "thread"); err != nil {
+			t.Fatal(err)
 		}
 	}()
-	after, err := os.Stat(s.sessionIndexPath())
-	if err != nil || !os.SameFile(before, after) {
-		t.Fatal("unchanged binding rewrote the index", err)
-	}
 	if err := s.BindCanvasSession(t.Context(), "other", "", "thread"); !errors.Is(err, ErrSessionOwner) {
 		t.Fatal(err)
 	}

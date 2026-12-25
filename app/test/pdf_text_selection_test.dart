@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:coursive/features/study_canvas/pdf_selection.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/l10n/l10n.dart';
@@ -17,11 +20,14 @@ const _boxes = [
 class _Api extends pdf.PDFApi {
   _Api() : super((sheet()..cards.add(pdf.pdf())).json());
   bool stale = false, scan = false;
+  String? replacement;
+  int? returnedCount;
   @override
   Future<dynamic> studyPDFPage(String id, String source, int page) async => {
     ...pdf.page(page),
     'boxes': scan ? [] : _boxes,
-    'text': scan ? '' : 'Page $page',
+    'count': returnedCount ?? 3,
+    'text': scan ? '' : replacement ?? 'Page $page',
   };
   @override
   Future<dynamic> studyContext(String id, Map<String, dynamic> query) async {
@@ -32,8 +38,9 @@ class _Api extends pdf.PDFApi {
           'anchor': {
             'id': 'object-pdf',
             'kind': 'pdf',
-            'object_id': 'pdf',
-            'document_id': 'source.pdf',
+            'objectId': 'pdf',
+            'document_id': 'study-assets/book/source.pdf',
+            'fingerprint': sha256.convert(utf8.encode('Page 2')).toString(),
             'page': 2,
             'start': 0,
             'end': 6,
@@ -71,10 +78,40 @@ void main() {
       isEmpty,
     );
   });
-  test('backwards drag excludes the extra paper margin', () {
+  testWidgets('backwards drag excludes the extra paper margin', (t) async {
+    const key = ValueKey('pdf-selection/pdf/2');
+    await t.pumpWidget(MaterialApp(home: SizedBox.expand(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(80, 60, 120, 140),
+        child: PdfTextSurface(
+          key: key, cardId: 'pdf', page: 2,
+          load: () async => PdfTextGeometry('Page 2', _boxes),
+          toolbar: (value, at, close) => Center(child: Text(value.quote)),
+          unavailable: (_) => fail('page unavailable'),
+        ),
+      ),
+    )));
+    expect(t.getRect(find.byKey(key)), const Rect.fromLTWH(80, 60, 600, 400));
+    Future<void> dragTo(double x) async {
+      final g = await t.startGesture(const Offset(410, 200), kind: PointerDeviceKind.mouse);
+      await g.moveTo(const Offset(340, 200));
+      await t.pump();
+      await g.moveTo(Offset(x, 200));
+      await g.up();
+      await t.pumpAndSettle();
+    }
+    await dragTo(60);
+    expect(find.text('Page 2'), findsNothing);
+    await dragTo(220);
+    expect(find.text('Page 2'), findsOneWidget);
+  });
+  test('drag endpoints stay on the sheet at every zoom', () {
     final geometry = PdfTextGeometry('Page 2', _boxes);
     for (final scale in [.25, 1.0, 3.5]) {
       final paper = const Size(600, 400) * scale;
+      for (final to in const [Offset(-1, 0), Offset(600, 140), Offset(330, 400)]) {
+        expect(geometry.select('book', 14, paper, const Offset(330, 140) * scale, to * scale), isNull);
+      }
       expect(
         geometry
             .select(
@@ -178,6 +215,37 @@ void main() {
       await fixture.close(t);
     },
   );
+  for (final damage in ['changed quote', 'shifted text', 'missing page', 'removed sheet']) {
+    testWidgets('stale PDF anchor refuses $damage without navigating', (t) async {
+      final api = _Api();
+      final key = await fixture.open(t, api);
+      await _select(t);
+      await t.tap(find.text(l10n.studyPdfAnnotate));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).last, 'keep me');
+      await t.pump();
+      await key.currentState!.flush();
+      await fixture.close(t);
+      final saved = StudyDocument.fromJson(api.doc);
+      final card = saved.cards.first;
+      card.page = damage == 'changed quote' ? 2 : 1;
+      card.textBoxes = [];
+      card.text = 'Old text';
+      if (damage == 'changed quote') api.replacement = 'Edited';
+      if (damage == 'shifted text') api.replacement = 'Page 2 on a different sheet';
+      if (damage == 'missing page') card.pageCount = 1;
+      if (damage == 'removed sheet') api.returnedCount = 2;
+      api.doc = saved.json();
+      final reopened = await fixture.open(t, api);
+      await t.tap(find.byTooltip(l10n.studyBackToPassage).first);
+      await t.pumpAndSettle();
+      expect(find.textContaining(l10n.studyEvidenceStale), findsWidgets);
+      final current = reopened.currentState!.document!.cards.first;
+      expect(current.page, card.page);
+      expect(current.text, isNot(api.replacement));
+      await fixture.close(t);
+    });
+  }
   testWidgets(
     'linked excerpt and its edge undo together, stale quotes do not write',
     (t) async {

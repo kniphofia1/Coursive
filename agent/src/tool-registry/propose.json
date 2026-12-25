@@ -1,0 +1,140 @@
+{
+  "name": "propose",
+  "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "canvas_id": {
+        "type": "string"
+      },
+      "task_id": {
+        "type": "string"
+      },
+      "request_id": {
+        "type": "string"
+      },
+      "stage_only": {
+        "type": "boolean"
+      },
+      "title": {
+        "type": "string"
+      },
+      "base": {
+        "type": "string"
+      },
+      "operations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "add",
+                "move",
+                "connect",
+                "add_material_card",
+                "add_lecture_card",
+                "update",
+                "remove",
+                "disconnect",
+                "add_quiz_card",
+                "add_widget_card"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "text",
+                "html",
+                "svg"
+              ]
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 16
+            },
+            "path": {
+              "type": "string"
+            },
+            "lecture_id": {
+              "type": "string"
+            },
+            "quiz_id": {
+              "type": "string"
+            },
+            "width": {
+              "type": "number",
+              "minimum": 240,
+              "maximum": 1400
+            },
+            "height": {
+              "type": "number",
+              "minimum": 120,
+              "maximum": 1800
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            },
+            "layer": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "from_edge": {
+              "type": "string",
+              "enum": [
+                "top",
+                "right",
+                "bottom",
+                "left"
+              ]
+            },
+            "to_edge": {
+              "type": "string",
+              "enum": [
+                "top",
+                "right",
+                "bottom",
+                "left"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 1,
+        "maxItems": 80
+      }
+    },
+    "required": [
+      "title",
+      "base",
+      "operations"
+    ],
+    "additionalProperties": false
+  }
+}

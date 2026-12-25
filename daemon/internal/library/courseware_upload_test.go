@@ -9,6 +9,11 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestCoursewareUploadRollbackAndRetryUseSameName(t *testing.T) {
@@ -46,8 +51,8 @@ func TestCoursewareUploadRollbackAndRetryUseSameName(t *testing.T) {
 	if err := upload(); err != nil {
 		t.Fatal(err)
 	}
-	asset, err := l.coursewareAt(ctx, "one", rel)
-	if err != nil || !CoursewareInfo(asset).Uploaded {
+	asset, err := l.CoursewareAt(ctx, "one", rel)
+	if err != nil || !canvas.CoursewareInfo(asset).Uploaded {
 		t.Fatalf("retry registration = %+v, %v", asset, err)
 	}
 	if raw, err := os.ReadFile(l.Abs(rel)); err != nil || string(raw) != "uploaded courseware" {
@@ -73,8 +78,8 @@ func TestCoursewareUploadDiscardsRejectedBodiesAndReservesHistoricalNames(t *tes
 	if err != nil || !strings.HasSuffix(first.Path, "/讲义.pdf") {
 		t.Fatalf("valid upload after failures = %+v, %v", first, err)
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{{
-		Op: "rename", Path: first.Path, Name: "新讲义.pdf", Version: materialHash([]byte("four")),
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{{
+		Op: "rename", Path: first.Path, Name: "新讲义.pdf", Version: vault.MaterialHash([]byte("four")),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -113,17 +118,17 @@ func TestCoursewareUploadRecoveryKeepsAnIndependentlyChangedOriginal(t *testing.
 			if err := root.Mkdir(parent, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			mirror, lease, err := l.beginCoursewareStage(ctx, root, parent, uploadCoursewareStage)
+			mirror, lease, err := l.BeginCoursewareStage(ctx, root, parent, courses.UploadCoursewareStage)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer lease.Close()
-			from, to := mirror.j.CoursewareStage+"/output", parent+"/讲义.pdf"
+			from, to := mirror.J.CoursewareStage+"/output", parent+"/讲义.pdf"
 			if err := root.WriteFile(from, []byte("uploaded"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			digest := materialHash([]byte("uploaded"))
-			if err := mirror.moveWithRollbackHash(root, from, to, &digest); err != nil {
+			digest := vault.MaterialHash([]byte("uploaded"))
+			if err := mirror.MoveWithRollbackHash(root, from, to, &digest); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "conflict" {
@@ -141,7 +146,7 @@ func TestCoursewareUploadRecoveryKeepsAnIndependentlyChangedOriginal(t *testing.
 				if _, err := root.Stat(to); !os.IsNotExist(err) {
 					t.Fatalf("uncommitted original remained: %v", err)
 				}
-				if _, err := root.Stat(mirror.j.CoursewareStage); !os.IsNotExist(err) || journals(t, l) != 0 {
+				if _, err := root.Stat(mirror.J.CoursewareStage); !os.IsNotExist(err) || journals(t, l) != 0 {
 					t.Fatalf("rollback did not settle the stage: %v", err)
 				}
 				return
@@ -149,9 +154,39 @@ func TestCoursewareUploadRecoveryKeepsAnIndependentlyChangedOriginal(t *testing.
 			if b, err := root.ReadFile(to); err != nil || string(b) != "new edit" {
 				t.Fatalf("recovery discarded the independent edit: %q, %v", b, err)
 			}
-			if _, err := root.Stat(journalDir + "/" + mirror.token() + ".conflict"); err != nil {
+			if _, err := root.Stat(courses.JournalDir + "/" + mirror.Token() + ".conflict"); err != nil {
 				t.Fatal("no recovery conflict was kept", err)
 			}
 		})
+	}
+}
+
+func TestCoursewareUploadDoesNotBlockOtherCommits(t *testing.T) {
+	lib, _ := reviewFixture(t)
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, err := lib.ImportCourseware(t.Context(), "one", "slow.pdf", reader, 4096)
+		done <- err
+	}()
+	if _, err := writer.Write([]byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	acquired := make(chan struct{})
+	go func() {
+		lib.Commits.Lock()
+		lib.Commits.Unlock()
+		close(acquired)
+	}()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("upload retained vault commit lock")
+	}
+	writer.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

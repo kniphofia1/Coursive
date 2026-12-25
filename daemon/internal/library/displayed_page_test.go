@@ -6,6 +6,8 @@ import (
 	"path"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestMatchSnapshotToDistinctPDFPage(t *testing.T) {
@@ -13,8 +15,8 @@ func TestMatchSnapshotToDistinctPDFPage(t *testing.T) {
 	const sentence = "Translate a logical address using the base register"
 	const unrelated = "The teacher is still discussing the previous page"
 	const raw = title + "\n" + sentence
-	index := pageIndex{{Type: "text", Text: title, Page: 2}, {Type: "text", Text: sentence, Page: 2}, {Type: "text", Text: unrelated, Page: 3}, {Type: "text", Text: title, Page: 4}}
-	got := visiblePageScores(raw, index)
+	index := canvas.PageIndex{{Type: "text", Text: title, Page: 2}, {Type: "text", Text: sentence, Page: 2}, {Type: "text", Text: unrelated, Page: 3}, {Type: "text", Text: title, Page: 4}}
+	got := canvas.VisiblePageScores(raw, index)
 	if len(got[3]) != 2 || len(got[4]) != 0 || len(got[5]) != 1 {
 		t.Fatalf("unexpected matches: %v", got)
 	}

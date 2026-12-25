@@ -13,7 +13,7 @@ import (
 	"time"
 
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 func (s *Server) profile(w http.ResponseWriter, r *http.Request) (any, error) {

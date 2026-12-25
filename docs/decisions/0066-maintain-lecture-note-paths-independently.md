@@ -32,6 +32,6 @@ Rebuilding every field can replace peer metadata with a partial local view. Requ
 
 ## Links
 
-- [Note persistence](../../daemon/internal/library/notes.go)
-- [Lecture manifest](../../daemon/internal/library/lecture_manifest.go)
+- [Note persistence](../../daemon/internal/courses/notes.go)
+- [Lecture manifest](../../daemon/internal/courses/lecture_manifest.go)
 - [Note storage regressions](../../daemon/internal/library/note_files_test.go)

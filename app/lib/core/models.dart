@@ -2,16 +2,30 @@ import '../l10n/l10n.dart';
 
 // Plain data classes mirroring daemon JSON.
 
-int _i(dynamic v) =>
-    v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
-double _d(dynamic v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
-String _s(dynamic v) => v?.toString() ?? '';
-bool _b(dynamic v) => v == true || v == 1 || v == '1';
+int _i(Object? v) => switch (v) {
+  int n => n,
+  num n when n.isFinite => n.toInt(),
+  String s => int.tryParse(s) ?? 0,
+  _ => 0,
+};
+double _d(Object? v) {
+  final n = v is num ? v.toDouble() : v is String ? double.tryParse(v) : null;
+  return n != null && n.isFinite ? n : 0;
+}
+
+Iterable<Object?> _items(Object? v) => v is List<Object?> ? v : const [];
+Iterable<Map<String, Object?>> _records(Object? v) =>
+    _items(v).whereType<Map<String, Object?>>();
+Map<String, Object?> _fields(Object? v) =>
+    v is Map<String, Object?> ? v : const {};
+
+String _s(Object? v) => v?.toString() ?? '';
+bool _b(Object? v) => v == true || v == 1 || v == '1';
 
 /// An installed source plugin, as `GET /api/sources` lists it.
 class SourcePlugin {
   SourcePlugin(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
   String get title => _s(j['title']);
   String get summary => _s(j['summary']);
@@ -23,19 +37,15 @@ class SourcePlugin {
 
   /// False when the plugin has no executable for this device.
   bool get available => _b(j['available']);
-  List<String> get hosts => [for (final h in (j['hosts'] as List?) ?? const []) _s(h)];
-  List<Source> get sources => [
-    for (final s in (j['sources'] as List?) ?? const [])
-      Source((s as Map).cast<String, dynamic>()),
-  ];
+  List<String> get hosts => _items(j['hosts']).whereType<String>().toList();
+  List<Source> get sources => _records(j['sources']).map(Source.new).toList();
 }
 
 /// One source of a plugin and its sign-in state.
 class Source {
   Source(this.j);
-  final Map<String, dynamic> j;
-  Map<String, dynamic> get _auth =>
-      (j['auth'] as Map?)?.cast<String, dynamic>() ?? const {};
+  final Map<String, Object?> j;
+  Map<String, Object?> get _auth => _fields(j['auth']);
 
   /// `<plugin>/<source>`.
   String get id => _s(j['id']);
@@ -51,25 +61,20 @@ class Source {
   bool get signedIn => state == 'signed_in';
   bool get expired => state == 'expired';
   String get account =>
-      _s(((_auth['account'] as Map?) ?? const {})['display']);
+      _s(_fields(_auth['account'])['display']);
   SignInChallenge? get challenge => switch (_auth['challenge']) {
-    final Map c => SignInChallenge(c.cast<String, dynamic>()),
+    final Map<String, Object?> c => SignInChallenge(c),
     _ => null,
   };
-  List<String> get capabilities => [
-    for (final c in (j['capabilities'] as List?) ?? const []) _s(c),
-  ];
+  List<String> get capabilities => _items(j['capabilities']).whereType<String>().toList();
   bool get hasLms => capabilities.contains('lms');
-  List<SignInField> get fields => [
-    for (final f in (j['fields'] as List?) ?? const [])
-      SignInField((f as Map).cast<String, dynamic>()),
-  ];
+  List<SignInField> get fields => _records(j['fields']).map(SignInField.new).toList();
 }
 
 /// One input of a source's sign-in form.
 class SignInField {
   SignInField(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get key => _s(j['key']);
   String get title => _s(j['title']);
 
@@ -83,7 +88,7 @@ class SignInField {
 /// An extra sign-in step, such as a captcha image.
 class SignInChallenge {
   SignInChallenge(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
 
   /// image, text or qr.
@@ -96,7 +101,8 @@ class SignInChallenge {
 
 class Course {
   Course(this.j);
-  final Map<String, dynamic> j;
+  String get spaceId => _s(j["spaceId"]);
+  final Map<String, Object?> j;
   bool get isLocal => id.startsWith('local-');
   String get id => _s(j['id']);
 
@@ -123,8 +129,8 @@ class Course {
   String get lastSubId => _s(j['last_sub_id']);
   String get lastLearnAt => _s(j['last_learn_at']);
   int get localLectures => _i(j['local_lectures']);
-  List<String> get teachers => ((j['teachers'] as List?) ?? [])
-      .map((t) => _s((t as Map)['realname']))
+  List<String> get teachers => _records(j['teachers'])
+      .map((t) => _s(t['realname']))
       .where((s) => s.isNotEmpty)
       .toList();
 
@@ -139,7 +145,9 @@ class Course {
 
 class Lecture {
   Lecture(this.j);
-  final Map<String, dynamic> j;
+  String get canvasId => _s(j["canvasId"]);
+  String get spaceId => _s(j["spaceId"]);
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
   String get courseId => _s(j['course_id']);
   String get title => _s(j['title']);
@@ -153,7 +161,7 @@ class Lecture {
   int get durationS => _i(j['duration_s']);
   String get thumb => _s(j['thumb']);
   String get dir => _s(j['dir']);
-  List<String> get assets => ((j['assets'] as List?) ?? []).map(_s).toList();
+  List<String> get assets => _items(j['assets']).whereType<String>().toList();
   int get positionMs => _i(j['position_ms']);
   int get segments => _i(j['segments']);
   bool has(String kind) => assets.contains(kind);
@@ -173,7 +181,7 @@ class Lecture {
 
 class Job {
   Job(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
   String get courseId => _s(j['course_id']);
   String get lectureId => _s(j['lecture_id']);
@@ -198,7 +206,7 @@ class Job {
 
 class Slide {
   Slide(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   int get idx => _i(j['idx']);
   int get tSec => _i(j['t_sec']);
   bool get isKey => _b(j['is_key']);
@@ -209,7 +217,7 @@ class Slide {
 
 class Segment {
   Segment(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   int get idx => _i(j['idx']);
   int get startMs => _i(j['start_ms']);
   int get endMs => _i(j['end_ms']);
@@ -218,7 +226,7 @@ class Segment {
 
 class Note {
   Note(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
   String get title => _s(j['title']);
   String get body => _s(j['body']);
@@ -231,7 +239,7 @@ class Note {
 
 class Bookmark {
   Bookmark(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   int get id => _i(j['id']);
   int get tMs => _i(j['t_ms']);
   String get label => _s(j['label']);
@@ -239,7 +247,7 @@ class Bookmark {
 
 class Hit {
   Hit(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get kind => _s(j['kind']);
   String get courseId => _s(j['course_id']);
   String get courseTitle => _s(j['course_title']);
@@ -250,9 +258,9 @@ class Hit {
   String get snippet => _s(j['snippet']);
 }
 
-class Stream_ {
-  Stream_(this.j);
-  final Map<String, dynamic> j;
+class PlaybackStream {
+  PlaybackStream(this.j);
+  final Map<String, Object?> j;
   String get label => _s(j['label']);
   String get url => _s(j['url']);
   String get thumb => _s(j['thumb']);
@@ -266,6 +274,8 @@ Uri? recordingLink(String address, int ms) {
       address.startsWith('@', address.indexOf('://') + 3)) {
     return null;
   }
+  final public = MediaRef.publicLink(uri);
+  if (public != null) return public.at(ms);
   final seconds = ms < 0 ? 0 : ms ~/ 1000;
   bool timePart(String part) => part.split('=').first == 't';
   final query = uri.hasQuery ? uri.query.split('&') : <String>[];
@@ -285,34 +295,73 @@ Uri? recordingLink(String address, int ms) {
   return uri.replace(fragment: fragment.join('&'));
 }
 
+/// An addressable medium, independent of a user's current session or file.
+class MediaRef {
+  const MediaRef(this.kind,this.id,{this.provider='',this.part=0,this.sha256='',this.sample='',this.size=0});
+  final String kind,id,provider,sha256,sample;
+  final int part,size;
+  static MediaRef? read(Object? raw){
+    if(raw is! Map || raw['id'] is! String || raw['kind'] is! String)return null;
+    return MediaRef(raw['kind'],raw['id'],provider:_s(raw['provider']),part:_i(raw['part']),
+      sha256:_s(raw['sha256']),sample:_s(raw['sample_sha256_v1']),size:_i(raw['size']));
+  }
+  Map<String, Object?> json()=>{'kind':kind,'id':id,if(provider!='')'provider':provider,
+    if(part!=0)'part':part,if(sha256!='')'sha256':sha256,if(sample!='')'sample_sha256_v1':sample,if(size>0)'size':size};
+
+  static MediaRef? publicLink(Uri? uri){
+    if(uri==null || uri.userInfo.isNotEmpty || !['http','https'].contains(uri.scheme))return null;
+    final parts=uri.pathSegments;
+    if(const {'www.bilibili.com','bilibili.com','m.bilibili.com'}.contains(uri.host) && parts.length>=2&&parts.first=='video'&&RegExp(r'^BV[a-zA-Z0-9]{10}$').hasMatch(parts[1])){
+      return MediaRef('public',parts[1],provider:'bilibili',part:(_i(uri.queryParameters['p'])).clamp(1,10000));
+    }
+    if(!const {'www.youtube.com','m.youtube.com','youtube.com','youtu.be'}.contains(uri.host))return null;
+    final video=uri.host=='youtu.be'?parts.firstOrNull:parts.firstOrNull=='watch'?uri.queryParameters['v']:
+      parts.length>1&&const {'shorts','embed','live'}.contains(parts.first)?parts[1]:null;
+    if(video==null||!RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(video))return null;
+    return MediaRef('public',video,provider:'youtube');
+  }
+
+  Uri? at(int ms){
+    if(kind!='public')return null;
+    final seconds=ms<0?0:ms~/1000;
+    return switch(provider){
+      'bilibili'=>Uri.https('www.bilibili.com','/video/$id',{'p':'${part.clamp(1,10000)}','t':'$seconds'}),
+      'youtube'=>Uri.https('www.youtube.com','/watch',{'v':id,'t':'${seconds}s'}),
+      _=>null,
+    };
+  }
+}
+
 class LectureMedia {
   LectureMedia(this.j);
-  final Map<String, dynamic> j;
-  List<Stream_> get streams => ((j['streams'] as List?) ?? [])
-      .map((e) => Stream_(e as Map<String, dynamic>))
+  final Map<String, Object?> j;
+  List<PlaybackStream> get streams => _records(j['streams'])
+      .map(PlaybackStream.new)
       .toList();
   int get duration => _i(j['duration']);
-  Map<String, String> get headers => ((j['headers'] as Map?) ?? {}).map(
+  Map<String, String> get headers => _fields(j['headers']).map(
     (k, v) => MapEntry(k.toString(), v.toString()),
   );
   String get localPath => _s(j['local_path']);
+  bool get allowDrag => j['allow_drag'] != false;
   bool get transcriptOnly => _b(j['transcript_only']);
   Uri? sourceAt(int ms) => recordingLink(_s(j['source_url']),ms);
 
   /// Streams are daemon paths: they need headers that stay in daemon.
   bool get relayed => _b(j['relayed']);
-  List<Map<String, dynamic>> get courseware =>
-      ((j['courseware'] as List?) ?? []).cast<Map<String, dynamic>>();
+  List<Map<String, Object?>> get courseware =>
+      _records(j['courseware']).toList();
 }
 
 /// A dated item on the schedule (homework, exam, activity, deadline, task).
 class ScheduleItem {
   ScheduleItem(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get id => _s(j['id']);
   String get kind => _s(j['kind']);
   String get title => _s(j['title']);
   String get detail => _s(j['detail']);
+  String get localNote => _s(j['local_note']);
   String get dueDate => _s(j['due_date']);
   String get dueTime => _s(j['due_time']);
   String get courseId => _s(j['course_id']);
@@ -337,7 +386,7 @@ class ScheduleItem {
 /// One chapter of a lecture outline.
 class Chapter {
   Chapter(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   int get idx => _i(j['idx']);
   int get startMs => _i(j['start_ms']);
   int get endMs => _i(j['end_ms']);
@@ -347,15 +396,15 @@ class Chapter {
 /// An uploaded courseware file and its MinerU parse state.
 class CoursewareFile {
   CoursewareFile(this.j);
-  final Map<String, dynamic> j;
+  final Map<String, Object?> j;
   String get path => _s(j['path']);
   String get name => _s(j['name']);
   int get bytes => _i(j['bytes']);
-  Map<String, dynamic>? get _p => (j['parse'] as Map?)?.cast<String, dynamic>();
-  String get parseState => _s(_p?['state']);
-  int get pages => _i(_p?['pages']);
-  String get mdPath => _s(_p?['md']);
-  String get parseError => _s(_p?['error']);
+  Map<String, Object?> get _p => _fields(j['parse']);
+  String get parseState => _s(_p['state']);
+  int get pages => _i(_p['pages']);
+  String get mdPath => _s(_p['md']);
+  String get parseError => _s(_p['error']);
   bool get parsed => parseState == 'done';
   String get ext =>
       name.contains('.') ? name.split('.').last.toLowerCase() : '';

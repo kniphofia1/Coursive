@@ -6,15 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strings"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 // Called with bridge.mu held. A catalog credential alone never grants content access.
 func (s *Server) trustedDeskTarget(ctx context.Context, canvas string) bool {
 	p := s.bridge.trust
-	if id, course := strings.CutPrefix(canvas, "course:"); course {
+	if id, course := s.Lib.Boards.SpaceCourse(canvas); course {
 		return id != "" && (p.Mode == "full" || p.Mode == "canvas" && p.Course == id)
 	}
 	return canvas != "" && (p.Mode == "full" || p.Mode == "canvas" && (p.Canvas == canvas || p.Course != "" && s.checkCourse(ctx, canvas, p.Course) == nil))
@@ -26,13 +25,13 @@ func (s *Server) resolveDeskTarget(w http.ResponseWriter, r *http.Request, g app
 		return g, e
 	}
 	if body == nil {
-		return g, library.ErrStudyInvalid
+		return g, board.ErrStudyInvalid
 	}
 	target := g.Canvas
 	courseScope := false
 	if raw, ok := body["canvas_id"]; ok {
 		if json.Unmarshal(raw, &target) != nil || target == "" {
-			return g, library.ErrStudyInvalid
+			return g, board.ErrStudyInvalid
 		}
 	}
 	if g.View != "" {
@@ -47,26 +46,38 @@ func (s *Server) resolveDeskTarget(w http.ResponseWriter, r *http.Request, g app
 					if q, e := s.St.Quiz(r.Context(), id); e == nil {
 						target = q.CanvasID
 						if target == "" && q.LectureID != "" {
-							target = "lec:" + q.LectureID
+							var err error
+							target, err = s.Lib.Boards.CanvasForLecture(r.Context(), q.LectureID)
+							if err != nil {
+								return g, err
+							}
 						}
 					}
 				}
 			}
 			if target == "" && s.bridge.trust.Mode != "ask" {
 				var course, lesson string
-				_ = json.Unmarshal(body["course_id"], &course)
-				_ = json.Unmarshal(body["lecture_id"], &lesson)
+				if raw, ok := body["course_id"]; ok && json.Unmarshal(raw, &course) != nil {
+					return g, board.ErrStudyInvalid
+				}
+				if raw, ok := body["lecture_id"]; ok && json.Unmarshal(raw, &lesson) != nil {
+					return g, board.ErrStudyInvalid
+				}
 				if lesson != "" {
-					target = "lec:" + lesson
+					var err error
+					target, err = s.Lib.Boards.CanvasForLecture(r.Context(), lesson)
+					if err != nil {
+						return g, err
+					}
 				} else if course != "" {
 					name := r.PathValue("tool")
-					courseScope = body["card_id"] == nil && (name == "list_quizzes" || name == "read_learning_memory" || name == "note_learning_progress") && s.trustedDeskTarget(r.Context(), "course:"+course)
+					courseScope = body["card_id"] == nil && (name == "list_quizzes" || name == "read_learning_memory" || name == "note_learning_progress") && s.trustedDeskTarget(r.Context(), s.courseTarget(course))
 					if courseScope {
 						if _, e := s.St.Course(r.Context(), course); e != nil {
 							return g, apiError{404, "课程不存在"}
 						}
-						target = "course:" + course
-					} else if rows, e := s.Lib.ListCanvases(r.Context(), course, "", 0); e == nil {
+						target = s.courseTarget(course)
+					} else if rows, e := s.Lib.Boards.ListCanvases(r.Context(), course, "", 0); e == nil {
 						for _, c := range rows {
 							if s.trustedDeskTarget(r.Context(), c.ID) {
 								target = c.ID
@@ -77,7 +88,7 @@ func (s *Server) resolveDeskTarget(w http.ResponseWriter, r *http.Request, g app
 				}
 			}
 			if target == "" {
-				target = focusCanvas(s.activeDesk())
+				target = s.focusCanvas(s.activeDesk())
 			}
 			if (target == "" || !s.trustedDeskTarget(r.Context(), target)) && s.bridge.trust.Mode == "canvas" {
 				target = s.bridge.trust.Canvas
@@ -87,15 +98,14 @@ func (s *Server) resolveDeskTarget(w http.ResponseWriter, r *http.Request, g app
 			return g, apiError{403, "目标画布尚未授权"}
 		}
 		if !courseScope {
-			if _, e := s.Lib.CanvasSummaryOf(r.Context(), target); e != nil {
+			if _, e := s.Lib.Boards.CanvasSummaryOf(r.Context(), target); e != nil {
 				return g, e
 			}
 		}
 		g.Canvas, g.Task, g.Headless = target, digest([]byte(g.Session + "|" + target))[:32], true
 		g.Caps |= workspaceContent
 	}
-	switch r.PathValue("tool") {
-	case "canvas_map", "source_slice", "propose", "get_canvas", "list_schedule", "list_annotations", "read_canvas_region", "list_material_pages", "read_material_page", "list_quizzes", "read_quiz_results", "create_quiz", "read_learning_memory", "note_learning_progress":
+	if s.deskPolicyFor(r.PathValue("tool")).stripTarget {
 		delete(body, "canvas_id")
 	}
 	b, e := json.Marshal(body)
@@ -104,4 +114,10 @@ func (s *Server) resolveDeskTarget(w http.ResponseWriter, r *http.Request, g app
 	}
 	r.Body = io.NopCloser(bytes.NewReader(b))
 	return g, nil
+}
+
+// The opaque pin binds the view to a specific Space, even after a move.
+func (s *Server) targetPin(canvas string) string {
+	g := s.Lib.Native.Snapshot()
+	return digest([]byte(g.Format.LibraryID + "\x00" + g.Canvases[canvas].SpaceID + "\x00" + canvas))
 }

@@ -390,14 +390,14 @@ class _LmsCourseViewState extends State<LmsCourseView> {
       );
       if (!mounted) return;
       setState(() => _saved[id] = '${r['path']}');
-      showSnack(
+      showToast(
         context,
         l10n.lmsSavedToCourse,
         action: l10n.commonShowInFolder,
-        onAction: () => revealPath('$_root/${r['path']}'),
+        onAction: () => revealPath('$_root/${r['path']}'), kind: ToastKind.success,
       );
     } catch (e) {
-      if (mounted) showSnack(context, l10n.commonDownloadFailed(e));
+      if (mounted) showToast(context, l10n.commonDownloadFailed(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _downloading.remove(id));
     }

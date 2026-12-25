@@ -6,26 +6,27 @@ import (
 )
 
 type CanvasVisit struct {
+	CanvasID string `json:"canvasId"`
 	Kind     string `json:"kind"`
 	ID       string `json:"id"`
 	OpenedAt int64  `json:"opened_at"`
 }
 
-func (s *Store) VisitCanvas(ctx context.Context, kind, id string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO canvas_visits(kind,id,opened_at) VALUES(?,?,MAX(?,COALESCE((
+func (s *Store) VisitCanvas(ctx context.Context, kind, id, canvasID string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO canvas_visits(canvas_id,kind,id,opened_at) VALUES(?,?,?,MAX(?,COALESCE((
             SELECT MAX(CASE WHEN opened_at<100000000000 THEN opened_at*1000 ELSE opened_at END)+1 FROM canvas_visits
         ),0)))
-        ON CONFLICT(kind,id) DO UPDATE SET opened_at=excluded.opened_at`, kind, id, time.Now().UnixMilli())
+        ON CONFLICT(canvas_id) DO UPDATE SET opened_at=excluded.opened_at`, canvasID, kind, id, time.Now().UnixMilli())
 	return err
 }
 
 // CanvasVisits includes playback history created before explicit canvas visits.
 // Older libraries stored playback timestamps in seconds.
 func (s *Store) CanvasVisits(ctx context.Context) ([]CanvasVisit, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT kind,id,MAX(at) AS last_use FROM (
-		SELECT kind,id,CASE WHEN opened_at < 100000000000 THEN opened_at*1000 ELSE opened_at END AS at FROM canvas_visits
+	rows, err := s.DB.QueryContext(ctx, `SELECT MAX(canvas_id),kind,id,MAX(at) AS last_use FROM (
+		SELECT canvas_id,kind,id,CASE WHEN opened_at < 100000000000 THEN opened_at*1000 ELSE opened_at END AS at FROM canvas_visits
 		UNION ALL
-		SELECT 'lecture',lecture_id,CASE WHEN updated_at < 100000000000 THEN updated_at*1000 ELSE updated_at END FROM playback
+		SELECT '', 'lecture',lecture_id,CASE WHEN updated_at < 100000000000 THEN updated_at*1000 ELSE updated_at END FROM playback
 	) GROUP BY kind,id ORDER BY last_use DESC,kind,id`)
 	if err != nil {
 		return nil, err
@@ -34,7 +35,7 @@ func (s *Store) CanvasVisits(ctx context.Context) ([]CanvasVisit, error) {
 	var visits []CanvasVisit
 	for rows.Next() {
 		var v CanvasVisit
-		if err := rows.Scan(&v.Kind, &v.ID, &v.OpenedAt); err != nil {
+		if err := rows.Scan(&v.CanvasID, &v.Kind, &v.ID, &v.OpenedAt); err != nil {
 			return nil, err
 		}
 		visits = append(visits, v)

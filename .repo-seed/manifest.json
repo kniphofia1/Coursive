@@ -134,6 +134,16 @@
       "capability": "baseline"
     },
     {
+      "path": "scripts/verify-architecture.mjs",
+      "sha256": "59150e3d464081a978ec21134dfbe4f5c7bcca757d78a2e56dde98b9e4bd4e56",
+      "category": "gate"
+    },
+    {
+      "path": "scripts/verify-endgame.mjs",
+      "sha256": "c383992a006cd88544b3b83ec77cd726dff8d53f3961a35b5fe7535b0759cb13",
+      "category": "gate"
+    },
+    {
       "path": "scripts/run-gates.mjs",
       "sha256": "7442033b0a7239fa5bdb5afe91cf1018c9549e2b21be8ee6f595f524be84ed4c",
       "category": "gate",

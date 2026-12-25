@@ -31,6 +31,6 @@ Content and titles identify neither independent notes nor a renamed original. Re
 
 ## Links
 
-- [Creation receipt format](../../daemon/internal/library/creation_receipts.go)
+- [Creation receipt format](../../daemon/internal/courses/creation_receipts.go)
 - [Note creation tests](../../daemon/internal/library/note_operations_test.go)
 - [HTTP tests](../../daemon/internal/server/creation_operations_test.go)

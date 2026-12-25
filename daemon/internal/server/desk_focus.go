@@ -58,6 +58,7 @@ func (s *Server) deskFocus(w http.ResponseWriter, r *http.Request) (any, error) 
 		}
 
 		*f = deskFocus{}
+		// The cleared focus revokes the descriptor even when cleanup fails.
 		_ = os.Remove(s.DeskPairFile)
 	case "renew":
 		if !matches || !time.Now().Before(f.until) {
@@ -72,7 +73,7 @@ func (s *Server) deskFocus(w http.ResponseWriter, r *http.Request) (any, error) 
 		if s.DeskPairFile == "" {
 			return nil, apiError{503, "外部画布接口未启用"}
 		}
-		if _, err = s.Lib.StudyCanvas(ctx, id); err != nil {
+		if _, err = s.Lib.Boards.StudyCanvas(ctx, id); err != nil {
 			return nil, studyError(err)
 		}
 		key := rand.Text()
@@ -84,7 +85,7 @@ func (s *Server) deskFocus(w http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, badRequest("未知的画布窗口操作")
 	}
 	if q.Viewport != nil {
-		if err := s.St.SaveDeskViewport(ctx, canvasForDesk(kind, id), store.DeskViewport(q.Viewport)); err != nil {
+		if err := s.St.SaveDeskViewport(ctx, s.canvasForDesk(kind, id), store.DeskViewport(q.Viewport)); err != nil {
 			return nil, err
 		}
 	}

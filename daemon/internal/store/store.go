@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema.sql
@@ -22,8 +20,7 @@ const SchemaVersion = "1"
 type Store struct{ DB *sql.DB }
 
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
-	db, err := sql.Open("sqlite", dsn)
+	db, err := openIndex(path)
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +42,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.splitDatabases(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("split durable state: %w", err)
+	}
 	return st, nil
 }
 
@@ -55,6 +56,7 @@ func now() int64 { return time.Now().Unix() }
 // ---- courses & lectures ----
 
 type Course struct {
+	SpaceID     string `json:"spaceId,omitempty"`
 	Description string `json:"description,omitempty"`
 	ID          string `json:"id"`
 	// Source is the id of the source the course came from; "" for courses
@@ -91,7 +93,12 @@ func (s *Store) UpsertCourse(ctx context.Context, c Course) error {
 	if len(c.Teachers) == 0 {
 		c.Teachers = json.RawMessage("[]")
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO courses
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO courses
  (id,source,url,title,teacher,teachers_json,college,term,thumb,start_at,end_at,lecture_total,progress,last_sub_id,last_learn_at,synced_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(id) DO UPDATE SET source=CASE WHEN excluded.source<>'' THEN excluded.source ELSE courses.source END,
@@ -101,7 +108,13 @@ func (s *Store) UpsertCourse(ctx context.Context, c Course) error {
  progress=excluded.progress,last_sub_id=excluded.last_sub_id,last_learn_at=excluded.last_learn_at,synced_at=excluded.synced_at`,
 		c.ID, c.Source, c.URL, c.Title, c.Teacher, string(c.Teachers), c.College, c.Term, c.Thumb, c.StartAt, c.EndAt, c.LectureTotal,
 		c.Progress, c.LastSubID, c.LastLearnAt, now())
-	return err
+	if err != nil {
+		return err
+	}
+	if err = providerCourses.save(ctx, tx, c.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const courseCols = `c.description,c.id,c.source,c.url,c.title,c.teacher,c.teachers_json,c.college,c.term,c.thumb,c.start_at,c.end_at,CASE WHEN c.id LIKE 'local-%' THEN (SELECT COUNT(*) FROM lectures WHERE course_id=c.id) ELSE c.lecture_total END,c.progress,
@@ -160,8 +173,18 @@ func (s *Store) PatchCourse(ctx context.Context, id string, patch map[string]any
 	}
 	sets = append(sets, "prefs_updated_at=MAX(prefs_updated_at+1,?)")
 	args = append(args, time.Now().UnixMilli(), id)
-	_, err := s.DB.ExecContext(ctx, "UPDATE courses SET "+strings.Join(sets, ",")+" WHERE id=?", args...)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "UPDATE courses SET "+strings.Join(sets, ",")+" WHERE id=?", args...); err != nil {
+		return err
+	}
+	if err = savePreferences(ctx, tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetCourseDir(ctx context.Context, id, dir string) error {
@@ -170,6 +193,8 @@ func (s *Store) SetCourseDir(ctx context.Context, id, dir string) error {
 }
 
 type Lecture struct {
+	SpaceID     string `json:"spaceId,omitempty"`
+	CanvasID    string `json:"canvasId,omitempty"`
 	Order       *int   `json:"order,omitempty"`
 	ID          string `json:"id"`
 	CourseID    string `json:"course_id"`
@@ -207,17 +232,24 @@ func (s *Store) UpsertLectures(ctx context.Context, ls []Lecture) error {
 		if _, err := st.ExecContext(ctx, l.ID, l.CourseID, l.Title, l.Date, l.BeginAt, l.EndAt, l.Lecturer, l.Room, l.HasPlayback, l.URL, now()); err != nil {
 			return err
 		}
+		if err = providerLectures.save(ctx, tx, l.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
 func (s *Store) SetLectureMedia(ctx context.Context, id string, durationS int64, thumb string) error {
-	return setLectureMedia(ctx, s.DB, id, durationS, thumb)
+	return s.updateDetails(ctx, func(tx *sql.Tx) error { return setLectureMedia(ctx, tx, id, durationS, thumb) })
 }
 
 func setLectureMedia(ctx context.Context, q querier, id string, durationS int64, thumb string) error {
 	_, err := q.ExecContext(ctx, `UPDATE lectures SET duration_s=CASE WHEN ?>0 THEN ? ELSE duration_s END,
  thumb=CASE WHEN ?<>'' THEN ? ELSE thumb END WHERE id=?`, durationS, durationS, thumb, thumb, id)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `INSERT OR REPLACE INTO device.provider_media SELECT id,duration_s,thumb FROM lectures WHERE id=?`, id)
 	return err
 }
 
@@ -397,10 +429,15 @@ func (s *Store) SeedRemoteSlides(ctx context.Context, lectureID string, slides [
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO slides(lecture_id,idx,t_sec,is_key,remote_url,path)
+	return s.updateDetails(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO slides(lecture_id,idx,t_sec,is_key,remote_url,path)
 SELECT ?, json_extract(value,'$.idx'), json_extract(value,'$.t_sec'), json_extract(value,'$.is_key'), json_extract(value,'$.remote_url'), ''
 FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM slides WHERE lecture_id=?)`, lectureID, string(data), lectureID)
-	return err
+		if err != nil {
+			return err
+		}
+		return rememberRemoteSlides(ctx, tx, lectureID)
+	})
 }
 
 func replaceSlides(ctx context.Context, q querier, lectureID string, slides []Slide) error {
@@ -413,7 +450,7 @@ func replaceSlides(ctx context.Context, q querier, lectureID string, slides []Sl
 			return err
 		}
 	}
-	return nil
+	return rememberRemoteSlides(ctx, q, lectureID)
 }
 
 func (s *Store) Slides(ctx context.Context, lectureID string) ([]Slide, error) {
@@ -437,171 +474,6 @@ func readSlides(ctx context.Context, q querier, lectureID string) ([]Slide, erro
 	return out, rows.Err()
 }
 
-type Segment struct {
-	Idx     int    `json:"idx"`
-	StartMs int64  `json:"start_ms"`
-	EndMs   int64  `json:"end_ms"`
-	Text    string `json:"text"`
-}
-
-func (s *Store) ReplaceSegments(ctx context.Context, lectureID string, segs []Segment) error {
-	return s.mirrored(ctx, "", func(tx *sql.Tx) error { return replaceSegments(ctx, tx, lectureID, segs) }, nil)
-}
-
-// IndexTranscript adopts a complete SRT and its declared metadata without
-// changing other legacy transcript assets in the lecture.
-func (s *Store) IndexTranscript(ctx context.Context, asset Asset, segs []Segment) error {
-	return s.mirrored(ctx, "", func(tx *sql.Tx) error {
-		if err := putAsset(ctx, tx, asset); err != nil {
-			return err
-		}
-		return replaceSegments(ctx, tx, asset.LectureID, segs)
-	}, nil)
-}
-
-// ReplaceTranscript commits the searchable segments and their asset together.
-// A nil asset removes the transcript.
-func (s *Store) ReplaceTranscript(ctx context.Context, token, lectureID string, segs []Segment, asset *Asset, publish func() error) error {
-	return s.mirrorFiles(ctx, token, func(tx *sql.Tx) error {
-		if err := replaceSegments(ctx, tx, lectureID, segs); err != nil {
-			return err
-		}
-		if err := deleteAssets(ctx, tx, lectureID, "transcript"); err != nil || asset == nil {
-			return err
-		}
-		return putAsset(ctx, tx, *asset)
-	}, publish)
-}
-
-func replaceSegments(ctx context.Context, tx *sql.Tx, lectureID string, segs []Segment) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM segments WHERE lecture_id=?`, lectureID); err != nil {
-		return err
-	}
-	st, err := tx.PrepareContext(ctx, `INSERT INTO segments(lecture_id,idx,start_ms,end_ms,text) VALUES(?,?,?,?,?)`)
-	if err != nil {
-		return err
-	}
-	for _, g := range segs {
-		if _, err := st.ExecContext(ctx, lectureID, g.Idx, g.StartMs, g.EndMs, g.Text); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) Segments(ctx context.Context, lectureID string, fromMs, toMs int64) ([]Segment, error) {
-	if toMs <= 0 {
-		toMs = 1 << 62
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT idx,start_ms,end_ms,text FROM segments WHERE lecture_id=? AND end_ms>=? AND start_ms<=? ORDER BY idx`,
-		lectureID, fromMs, toMs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Segment{}
-	for rows.Next() {
-		var g Segment
-		if err := rows.Scan(&g.Idx, &g.StartMs, &g.EndMs, &g.Text); err != nil {
-			return nil, err
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
-}
-
-// DisorderedTranscripts lists lectures with a segment that ends before it
-// starts or starts over a second before the one preceding it.
-func (s *Store) DisorderedTranscripts(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT lecture_id FROM (
- SELECT lecture_id, start_ms, end_ms, LAG(start_ms) OVER (PARTITION BY lecture_id ORDER BY idx) AS prev FROM segments)
- WHERE end_ms + 1000 < start_ms OR start_ms + 1000 < prev`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
-}
-
-// ---- search ----
-
-type Hit struct {
-	Kind        string `json:"kind"` // segment | note
-	CourseID    string `json:"course_id"`
-	CourseTitle string `json:"course_title"`
-	LectureID   string `json:"lecture_id"`
-	Lecture     string `json:"lecture"`
-	NoteID      string `json:"note_id,omitempty"`
-	StartMs     int64  `json:"start_ms"`
-	Snippet     string `json:"snippet"`
-}
-
-// Search runs full-text search over transcripts and notes. The trigram
-// tokenizer needs >=3 characters; shorter queries fall back to LIKE.
-func (s *Store) Search(ctx context.Context, q, courseID string, limit int) ([]Hit, error) {
-	q = strings.TrimSpace(q)
-	if q == "" {
-		return []Hit{}, nil
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	var segSQL, noteSQL string
-	var segArgs, noteArgs []any
-	if len([]rune(q)) >= 3 {
-		match := `"` + strings.ReplaceAll(q, `"`, `""`) + `"`
-		segSQL = `SELECT g.lecture_id AS lecture_id,g.start_ms AS start_ms,snippet(segments_fts,0,'«','»','…',24) AS snip FROM segments_fts f JOIN segments g ON g.rowid=f.rowid WHERE segments_fts MATCH ?`
-		noteSQL = `SELECT n.id AS id,n.course_id AS course_id,n.lecture_id AS lecture_id,snippet(notes_fts,1,'«','»','…',24) AS snip FROM notes_fts f JOIN notes n ON n.rowid=f.rowid WHERE notes_fts MATCH ?`
-		segArgs, noteArgs = []any{match}, []any{match}
-	} else {
-		like := "%" + q + "%"
-		segSQL = `SELECT g.lecture_id AS lecture_id,g.start_ms AS start_ms,g.text AS snip FROM segments g WHERE g.text LIKE ?`
-		noteSQL = `SELECT n.id AS id,n.course_id AS course_id,n.lecture_id AS lecture_id,substr(n.body,1,120) AS snip FROM notes n WHERE n.title LIKE ? OR n.body LIKE ?`
-		segArgs, noteArgs = []any{like}, []any{like, like}
-	}
-	out := []Hit{}
-	rows, err := s.DB.QueryContext(ctx, `SELECT x.lecture_id, x.start_ms, x.snip, l.course_id, COALESCE(c.title,''), l.title
- FROM (`+segSQL+`) AS x JOIN lectures l ON l.id=x.lecture_id LEFT JOIN courses c ON c.id=l.course_id
- WHERE (?='' OR l.course_id=?) LIMIT ?`, append(segArgs, courseID, courseID, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var h Hit
-		h.Kind = "segment"
-		if err := rows.Scan(&h.LectureID, &h.StartMs, &h.Snippet, &h.CourseID, &h.CourseTitle, &h.Lecture); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	rows.Close()
-	rows, err = s.DB.QueryContext(ctx, `SELECT x.id,x.course_id,x.lecture_id,x.snip,COALESCE(c.title,''),COALESCE(l.title,'')
- FROM (`+noteSQL+`) AS x LEFT JOIN courses c ON c.id=x.course_id LEFT JOIN lectures l ON l.id=x.lecture_id
- WHERE (?='' OR x.course_id=?) LIMIT ?`, append(noteArgs, courseID, courseID, limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var h Hit
-		h.Kind = "note"
-		if err := rows.Scan(&h.NoteID, &h.CourseID, &h.LectureID, &h.Snippet, &h.CourseTitle, &h.Lecture); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
 // ---- notes ----
 
 type Note struct {
@@ -621,7 +493,7 @@ type Note struct {
 }
 
 func (s *Store) PutNote(ctx context.Context, n Note) error {
-	return putNote(ctx, s.DB, n)
+	return s.updateDetails(ctx, func(tx *sql.Tx) error { return putNote(ctx, tx, n) })
 }
 
 func (s *Store) PutNoteMirrored(ctx context.Context, token string, n Note, write func() error) error {
@@ -632,13 +504,29 @@ func putNote(ctx context.Context, q querier, n Note) error {
 	if n.Source == "" {
 		n.Source = "user"
 	}
-	t := now()
+	if n.UpdatedAt == 0 {
+		n.UpdatedAt = now()
+	}
+	if n.CreatedAt == 0 {
+		// Older portable notes can have just an update timestamp.
+		err := q.QueryRowContext(ctx, "SELECT created_at,pinned FROM learning.note_origin WHERE id=?", n.ID).Scan(&n.CreatedAt, &n.Pinned)
+		if err == sql.ErrNoRows {
+			n.CreatedAt = n.UpdatedAt
+		} else if err != nil {
+			return err
+		}
+	}
 	_, err := q.ExecContext(ctx, `INSERT INTO notes(id,course_id,lecture_id,title,body,source,pinned,path,created_at,updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id,lecture_id=excluded.lecture_id,title=excluded.title,
  body=excluded.body,pinned=excluded.pinned,path=excluded.path,updated_at=excluded.updated_at
  WHERE (notes.course_id,notes.lecture_id,notes.title,notes.body,notes.pinned,notes.path)
     IS NOT (excluded.course_id,excluded.lecture_id,excluded.title,excluded.body,excluded.pinned,excluded.path)`,
-		n.ID, n.CourseID, n.LectureID, n.Title, n.Body, n.Source, n.Pinned, n.Path, t, t)
+		n.ID, n.CourseID, n.LectureID, n.Title, n.Body, n.Source, n.Pinned, n.Path, n.CreatedAt, n.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `INSERT INTO learning.note_origin SELECT id,created_at,pinned FROM notes WHERE id=?
+ ON CONFLICT(id) DO UPDATE SET pinned=excluded.pinned WHERE pinned<>excluded.pinned`, n.ID)
 	return err
 }
 
@@ -668,7 +556,7 @@ func (s *Store) Note(ctx context.Context, id string) (Note, error) {
 }
 
 func (s *Store) DeleteNote(ctx context.Context, id string) error {
-	return deleteNote(ctx, s.DB, id)
+	return s.updateDetails(ctx, func(tx *sql.Tx) error { return deleteNote(ctx, tx, id) })
 }
 
 func (s *Store) DeleteNoteMirrored(ctx context.Context, token, id string, remove func() error) error {
@@ -677,6 +565,10 @@ func (s *Store) DeleteNoteMirrored(ctx context.Context, token, id string, remove
 
 func deleteNote(ctx context.Context, q querier, id string) error {
 	_, err := q.ExecContext(ctx, `DELETE FROM notes WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, "DELETE FROM learning.note_origin WHERE id=?", id)
 	return err
 }
 
@@ -695,8 +587,6 @@ type Job struct {
 	Error      string  `json:"error"`
 	CreatedAt  int64   `json:"created_at"`
 	UpdatedAt  int64   `json:"updated_at"`
-	// An explicit parse can refresh historical results without source digests.
-	VerifyLegacyParse bool `json:"-"`
 	// Live-only fields, filled by the scheduler.
 	Speed int64  `json:"speed"`
 	Conns int    `json:"conns"`
@@ -711,20 +601,20 @@ func (s *Store) PutJob(ctx context.Context, j Job) error {
 		j.CreatedAt = t
 	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO jobs(`+jobColumns+`)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,done_bytes=excluded.done_bytes,
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,done_bytes=excluded.done_bytes,
  total_bytes=excluded.total_bytes,progress=excluded.progress,error=excluded.error,title=excluded.title,
- updated_at=excluded.updated_at,verify_legacy_parse=excluded.verify_legacy_parse`,
+ updated_at=excluded.updated_at`,
 		j.ID, j.CourseID, j.LectureID, j.Kind, j.Title, j.State, j.DoneBytes, j.TotalBytes, j.Progress,
-		j.Error, j.CreatedAt, t, j.VerifyLegacyParse)
+		j.Error, j.CreatedAt, t)
 	return err
 }
 
-const jobColumns = "id,course_id,lecture_id,kind,title,state,done_bytes,total_bytes,progress,error,created_at,updated_at,verify_legacy_parse"
+const jobColumns = "id,course_id,lecture_id,kind,title,state,done_bytes,total_bytes,progress,error,created_at,updated_at"
 
 func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var j Job
 	err := row.Scan(&j.ID, &j.CourseID, &j.LectureID, &j.Kind, &j.Title, &j.State, &j.DoneBytes, &j.TotalBytes,
-		&j.Progress, &j.Error, &j.CreatedAt, &j.UpdatedAt, &j.VerifyLegacyParse)
+		&j.Progress, &j.Error, &j.CreatedAt, &j.UpdatedAt)
 	return j, err
 }
 

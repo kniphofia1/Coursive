@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func openLib(t *testing.T) (*Library, *store.Store) {
@@ -62,7 +63,7 @@ func TestActivityNotKeptWhenMirrorFails(t *testing.T) {
 	ctx := context.Background()
 	l, st := openLib(t)
 	// A directory where the file should be makes the write fail.
-	if err := os.MkdirAll(filepath.Join(l.Root, "activity", "2026.json"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(l.Root, l.ActivityDir(), "2026.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.AddActivity(ctx, "", "2026-10-13", "watch", "", "", 300, 0); err == nil {
@@ -81,7 +82,7 @@ func TestActivityMirroredPerYear(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	old := filepath.Join(l.Root, "activity", "2025.json")
+	old := filepath.Join(l.Root, l.ActivityDir(), "2025.json")
 	past := time.Now().Add(-time.Hour).Truncate(time.Second)
 	os.Chtimes(old, past, past)
 	if err := l.AddActivity(ctx, "", "2026-01-02", "read", "", "", 60, 0); err != nil {
@@ -91,13 +92,13 @@ func TestActivityMirroredPerYear(t *testing.T) {
 		t.Fatalf("a 2026 report rewrote 2025.json: %v", err)
 	}
 	var f struct{ Rows []store.ActivityRow }
-	b, _ := os.ReadFile(filepath.Join(l.Root, "activity", "2026.json"))
+	b, _ := os.ReadFile(filepath.Join(l.Root, l.ActivityDir(), "2026.json"))
 	if json.Unmarshal(b, &f) != nil || len(f.Rows) != 2 {
 		t.Fatalf("2026.json rows = %+v", f.Rows)
 	}
 
 	// Reindex restores every year and the single file earlier versions wrote.
-	writeJSON(filepath.Join(l.Root, "activity.json"), map[string]any{"rows": []store.ActivityRow{{Day: "2024-05-01", Kind: "ask", Count: 3}}})
+	vault.WriteJSON(l.Abs(l.ActivityDir()+".json"), map[string]any{"rows": []store.ActivityRow{{Day: "2024-05-01", Kind: "ask", Count: 3}}})
 	st.DB.Exec(`DELETE FROM activity`)
 	if _, err := l.Reindex(ctx); err != nil {
 		t.Fatal(err)
@@ -110,7 +111,7 @@ func TestActivityMirroredPerYear(t *testing.T) {
 func TestActivityReindexSkipsInvalidRows(t *testing.T) {
 	ctx := context.Background()
 	l, st := openLib(t)
-	writeJSON(filepath.Join(l.Root, "activity.json"), map[string]any{"rows": []store.ActivityRow{
+	vault.WriteJSON(l.Abs(l.ActivityDir()+".json"), map[string]any{"rows": []store.ActivityRow{
 		{Day: "2026-10-13", Kind: "watch", Seconds: 300},
 		{Day: "2026-02-30", Kind: "watch", Seconds: 300},
 		{Day: "0001-01-01", Kind: "read", Seconds: 60},
@@ -136,8 +137,8 @@ func TestActivityReindexKeepsTheDayCap(t *testing.T) {
 	for i := range store.MaxDayBuckets + 20 {
 		rows = append(rows, store.ActivityRow{Day: "2026-10-13", Kind: "read", CourseID: fmt.Sprintf("c%03d", i), Seconds: int64(i + 1)})
 	}
-	os.MkdirAll(filepath.Join(l.Root, "activity"), 0o755)
-	writeJSON(filepath.Join(l.Root, "activity", "2026.json"), map[string]any{"rows": rows})
+	os.MkdirAll(filepath.Join(l.Root, l.ActivityDir()), 0o755)
+	vault.WriteJSON(filepath.Join(l.Root, l.ActivityDir(), "2026.json"), map[string]any{"rows": rows})
 	if _, err := l.Reindex(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestActivityRefusesASymlinkedDirectory(t *testing.T) {
 	ctx := context.Background()
 	l, _ := openLib(t)
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(l.Root, "activity")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(l.Root, l.ActivityDir())); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.AddActivity(ctx, "", "2026-10-13", "read", "", "", 60, 0); err == nil {
@@ -172,10 +173,10 @@ func TestActivityRefusesASymlinkedDirectory(t *testing.T) {
 	if n, err := l.Reindex(ctx); err != nil || n != 0 {
 		t.Fatalf("reindex imported a snapshot through the linked directory: %d, %v", n, err)
 	}
-	os.Remove(filepath.Join(l.Root, "activity"))
-	os.Mkdir(filepath.Join(l.Root, "activity"), 0o755)
+	os.Remove(filepath.Join(l.Root, l.ActivityDir()))
+	os.Mkdir(filepath.Join(l.Root, l.ActivityDir()), 0o755)
 	os.WriteFile(target, []byte("{}"), 0o644)
-	os.Symlink(target, filepath.Join(l.Root, "activity", "2026.json"))
+	os.Symlink(target, filepath.Join(l.Root, l.ActivityDir(), "2026.json"))
 	if err := l.AddActivity(ctx, "", "2026-10-13", "read", "", "", 60, 0); err == nil {
 		t.Fatal("a symlinked year file was written through")
 	}
@@ -193,7 +194,7 @@ func TestActivityCommitFailureRestoresYearAndAllowsRetry(t *testing.T) {
 	if err := add("first", 120); err != nil {
 		t.Fatal(err)
 	}
-	path := l.Abs("activity/2026.json")
+	path := l.Abs(l.ActivityDir() + "/2026.json")
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

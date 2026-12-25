@@ -43,11 +43,11 @@ void main() {
       'coursive-app://notebook/%E7%AC%94%E8%AE%B0/card%201?ink=1',
     ) as CanvasRef;
     expect(
-      (ink.lectureId, ink.targetId, ink.notebook),
+      (ink.canvasId, ink.targetId, ink.notebook),
       ('笔记', 'ink/card 1', true),
     );
     expect(CoursiveRef.fromUri(ink.external), isA<CanvasRef>());
-    expect(CoursiveRef.parse('coursive-app://canvas/L/a%2Fb'), isNull);
+    expect((CoursiveRef.parse('coursive-app://canvas/L/a%2Fb') as CanvasRef).cardId, 'a/b');
   });
 
   testWidgets('system links queue and dispatch with their playback policy', (
@@ -100,10 +100,11 @@ void main() {
     expect(opened, isEmpty);
     DeepLinks.ready();
     await t.pump();
-    expect(opened, hasLength(3));
+    expect(opened, hasLength(4));
     final time = opened[0] as TimeRef;
     expect((time.lectureId, time.seconds, time.quote), ('L', 0, null));
-    expect((opened[1] as CanvasRef).targetId, 'ink/card');
-    expect((opened[2] as NoteRef).noteId, 'reading');
+    expect((opened[1] as LibraryRef).uri.pathSegments.single, 'other.md');
+    expect((opened[2] as CanvasRef).targetId, 'ink/card');
+    expect((opened[3] as NoteRef).noteId, 'reading');
   });
 }

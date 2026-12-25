@@ -118,6 +118,14 @@ void main() {
     await tester.pump();
     expect(api.requests, ['PUT /api/sync', 'POST /api/sync/resume']);
     expect(api.bridgeUpdate, containsPair('restore_bridge', true));
+    app.onWindowFocus();
+    await tester.pump();
+    expect(bridgeCalls.last.arguments, {'tree': folder, 'renew': true});
+    expect(api.requests.last, 'POST /api/sync/resume');
+    api.events.add({'type': 'sync_done', 'data': {'rebind': true}});
+    await tester.pump();
+    expect(api.requests.last, 'POST /api/sync/run');
+    expect(bridgeCalls, hasLength(3));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final platform in [TargetPlatform.macOS, TargetPlatform.android]) {

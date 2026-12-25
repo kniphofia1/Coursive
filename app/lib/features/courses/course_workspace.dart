@@ -4,12 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_state.dart';
+import '../../core/api.dart';
+import '../../core/space.dart' as domain;
 import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
 import '../library/canvas_folder_browser.dart';
 import '../library/canvas_navigation.dart';
 import '../library/notebooks.dart';
 import '../library/markdown_material.dart';
+import '../library/material_entry.dart';
 
 class CourseDocuments extends StatefulWidget {
   const CourseDocuments({super.key, required this.courseId});
@@ -31,8 +35,9 @@ class _CourseDocumentsState extends State<CourseDocuments> {
         'notes_changed',
         'library_changed',
         'sync_done',
-      }.contains(e['type']))
+      }.contains(e['type'])) {
         refresh();
+      }
     });
   }
 
@@ -43,12 +48,35 @@ class _CourseDocumentsState extends State<CourseDocuments> {
     });
   }
 
+  // Explicit ownership can differ from the notebook's original pack links.
+  Future<List<Map>> _canvases(AppState app) async {
+    final api = app.api;
+    if (app.connected) {
+      try {
+        final spaces = await api.spaces();
+        final course = spaces
+            .where((s) => s.courseId == widget.courseId)
+            .firstOrNull;
+        if (course != null) {
+          final ids = {...course.canvases, ...course.linkedCanvases};
+          if (ids.isEmpty) return [];
+          final all = (await api.listCanvases() as List).cast<Map>();
+          return all.where((row) => ids.contains(row['id'])).toList();
+        }
+      } on ApiError catch (error) {
+        if (error.status != 404) rethrow;
+      }
+    }
+    return (await api.listCanvases(packId: widget.courseId) as List)
+        .cast<Map>();
+  }
+
   Future<List<Map>> load() async {
     final api = context.read<AppState>().api;
     final q = {'course_id': widget.courseId};
     final lists = await Future.wait([
       api.get('/api/notes', q),
-      api.listCanvases(packId: widget.courseId),
+      _canvases(context.read<AppState>()),
     ]);
     return [
       for (final n in lists[1] as List? ?? []) {...n as Map, 'canvas': true},
@@ -84,11 +112,12 @@ class _CourseDocumentsState extends State<CourseDocuments> {
       FutureBuilder<List<Map>>(
         future: documents,
         builder: (_, snap) {
-          if (snap.hasError)
+          if (snap.hasError) {
             return TextButton(
               onPressed: refresh,
               child: Text(l10n.commonRetry),
             );
+          }
           return Column(
             children: [
               for (final canvas in [true, false]) ...[
@@ -112,8 +141,11 @@ class _CourseDocumentsState extends State<CourseDocuments> {
                 ))
                   ListTile(
                     dense: true,
-                    leading: Icon(
-                      n['canvas'] == true ? Icons.gesture : Icons.edit_note,
+                    leading: MaterialBadge(
+                      kind: n['canvas'] == true
+                          ? MaterialKind.canvas
+                          : MaterialKind.note,
+                      size: 36,
                     ),
                     title: Text(n['title'] as String),
                     onTap: () => n['canvas'] == true
@@ -131,28 +163,67 @@ class _CourseDocumentsState extends State<CourseDocuments> {
           );
         },
       ),
-      ListTile(
-        leading: const Icon(Icons.folder_open_outlined),
-        title: Text(l10n.courseMaterialsFolder),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () {
-          final app = context.read<AppState>();
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (route) => Scaffold(
-                appBar: AppBar(title: Text(l10n.courseMaterialsFolder)),
-                body: CanvasFolderBrowser(
-                  api: app.api,
-                  canvas: 'course:${widget.courseId}',
-                  libraryRoot: app.daemon.libraryRoot,
-                  onAddToCanvas: (files) =>
-                      addCourseItems(route, widget.courseId, files: files),
+      Padding(
+        padding: const EdgeInsets.only(top: Space.sm),
+        child: Material(
+          color: Theme.of(context).colorScheme.surfaceContainerLow,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(Corners.xl),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () {
+              final app = context.read<AppState>();
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (route) => Scaffold(
+                    appBar: AppBar(title: Text(l10n.courseMaterialsFolder)),
+                    body: CanvasFolderBrowser(
+                      api: app.api,
+                      canvas: app.courses
+                          .singleWhere((c) => c.id == widget.courseId)
+                          .spaceId,
+                      libraryRoot: app.daemon.libraryRoot,
+                      onAddToCanvas: (files) =>
+                          addCourseItems(route, widget.courseId, files: files),
+                    ),
+                  ),
                 ),
+              );
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(Space.lg),
+              child: Row(
+                children: [
+                  const MaterialBadge(kind: MaterialKind.folder, size: 48),
+                  const SizedBox(width: Space.lg),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.courseMaterialsFolder,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          l10n.folderCourseHint,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     ],
   );
@@ -209,13 +280,14 @@ Future<void> addCourseItems(
       }
       rethrow;
     }
-    if (context.mounted)
+    if (context.mounted) {
       await openCanvasSummary(
         context,
         target,
         initialCardId: (placed['card_ids'] as List).first as String,
       );
+    }
   } catch (e) {
-    if (context.mounted) showSnack(context, '$e');
+    if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
   }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'desktop_window.dart';
+import 'deep_link_gate.dart';
 
 import 'shell_navigation.dart';
 import '../features/player/player_page.dart';
@@ -11,12 +12,11 @@ import 'study_reference.dart';
 
 /// Receives `coursive-app://` links that the operating system hands to the app
 /// (the Linux runner and the Android activity, over the `coursive/links`
-/// channel), for example a timestamp clicked in exported Markdown.
+/// channel), for example a timestamp clicked in an exported Obsidian note.
 /// Links wait until the main screen is up, then open.
 class DeepLinks {
   static const _channel = MethodChannel('coursive/links');
   static final _pending = <Uri>[];
-  static bool _ready = false;
 
   static Future<void> start([List<String> arguments = const []]) async {
     if (Platform.isWindows) arguments.where((s) => s.length <= 16384).forEach(_receive);
@@ -32,9 +32,11 @@ class DeepLinks {
   }
 
   /// Called once the signed-in shell is showing.
+  static void pause() => DeepLinkGate.pause();
+
   static void ready() {
-    if (_ready) return;
-    _ready = true;
+    if (DeepLinkGate.ready) return;
+    DeepLinkGate.ready = true;
     _flush();
   }
 
@@ -47,14 +49,16 @@ class DeepLinks {
 
   static void _flush() {
     final context = rootNavigatorKey.currentContext;
-    if (!_ready || context == null) return;
+    if (!DeepLinkGate.ready || context == null) return;
     final links = List.of(_pending);
     _pending.clear();
     for (final uri in links) {
-      if (!const {'canvas', 'notebook', 'note', 'lecture'}.contains(uri.host)) {
+      if (!const {'canvas', 'notebook', 'note', 'lecture','material','space','slide','courseware','file'}.contains(uri.host)) {
         continue;
       }
-      final ref = CoursiveRef.fromUri(uri);
+      final ref = const {'slide','courseware','file'}.contains(uri.host)
+          ? LibraryRef(uri)
+          : CoursiveRef.fromUri(uri);
       if (ref is TimeRef) {
         // A system lecture link seeks playback even if it carries an excerpt.
         openRef(context, TimeRef(ref.lectureId, ref.seconds));

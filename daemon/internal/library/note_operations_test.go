@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestNoteOperationRollsBackAndKeepsLaterUserEdits(t *testing.T) {
@@ -19,14 +22,14 @@ func TestNoteOperationRollsBackAndKeepsLaterUserEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op, err := newCreationOperation("note", key)
+	op, err := vault.NewCreationOperation("note", key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	allowCommit := rejectMirrorCommit(t, st.DB, "INSERT ON notes")
 	_, _, err = l.SaveNoteOperation(ctx, key, in)
 	requireMirrorCommitFailure(t, err)
-	if _, err := os.Stat(l.Abs(op.path())); !os.IsNotExist(err) {
+	if _, err := os.Stat(l.Abs(op.Path())); !os.IsNotExist(err) {
 		t.Fatalf("rejected commit left a creation receipt: %v", err)
 	}
 	root, err := os.OpenRoot(l.Root)
@@ -34,12 +37,12 @@ func TestNoteOperationRollsBackAndKeepsLaterUserEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := checkUnindexedNoteCreation(root, "notes", op.id); err != nil {
+	if err := courses.CheckUnindexedNoteCreation(root, l.Native.Snapshot().Personal().Dir()+"/materials/notes", op.ID); err != nil {
 		t.Fatalf("rejected commit left a Markdown file: %v", err)
 	}
 	allowCommit()
 	note, created, err := l.SaveNoteOperation(ctx, key, in)
-	if err != nil || !created || note.ID != op.id || note.Path == manual.Path || !strings.Contains(note.Path, in.Title) {
+	if err != nil || !created || note.ID != op.ID || note.Path == manual.Path || !strings.Contains(note.Path, in.Title) {
 		t.Fatalf("note creation: %+v %t %v", note, created, err)
 	}
 	note.Title, note.Body = "我的标题", "我的修改"
@@ -52,14 +55,14 @@ func TestNoteOperationRollsBackAndKeepsLaterUserEdits(t *testing.T) {
 		t.Fatalf("did not preserve later editing: %+v %t %v", recovered, created, err)
 	}
 	in.Title = "另一份笔记"
-	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, ErrStudyConflict) {
+	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("changed payload reused identity: %v", err)
 	}
 	in.Title = "课后笔记"
 	if err := l.DeleteNote(ctx, note.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, ErrCreationUnavailable) {
+	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, vault.ErrCreationUnavailable) {
 		t.Fatalf("replayed a deleted note: %v", err)
 	}
 	if _, err = st.Note(ctx, note.ID); !errors.Is(err, sql.ErrNoRows) {
@@ -72,18 +75,18 @@ func TestNoteOperationDoesNotDuplicateRenamedFileBeforeIndex(t *testing.T) {
 	ctx := t.Context()
 	const key = "partial123"
 	in := store.Note{Title: "同一批笔记", Source: "agent", Body: "这句话只存一份"}
-	op, err := newCreationOperation("note", key)
+	op, err := vault.NewCreationOperation("note", key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := l.SaveNote(ctx, store.Note{ID: op.id, Title: "同步过来的改名", Source: in.Source, Body: in.Body})
+	source, err := l.SaveNote(ctx, store.Note{ID: op.ID, Title: "同步过来的改名", Source: in.Source, Body: in.Body})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = l.Store.DeleteNote(ctx, op.id); err != nil {
+	if err = l.Store.DeleteNote(ctx, op.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, ErrCreationIncomplete) {
+	if _, _, err = l.SaveNoteOperation(ctx, key, in); !errors.Is(err, vault.ErrCreationIncomplete) {
 		t.Fatalf("partially transferred note was recreated: %v", err)
 	}
 	if _, err = os.Stat(l.Abs(source.Path)); err != nil {

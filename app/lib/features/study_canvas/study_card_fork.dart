@@ -1,71 +1,109 @@
-part of 'study_canvas.dart';
+import 'canvas_ports.dart';
+import '../../core/api.dart';
+import '../../core/reference_navigation.dart';
+import '../../core/study_reference.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
+import '../../widgets/states.dart';
 
-// A card copied from another canvas keeps a link to where it came from.
+import 'dart:async';
+import 'dart:convert' show utf8;
 
-extension _StudyCardFork on StudyCanvasState {
-  String get _canvasId => widget.standalone
-      ? 'nb:${widget.notebookId}'
-      : 'lec:${widget.ctl.lectureId}';
+import 'package:flutter/material.dart';
 
-  Future<void> _forkCard() async {
+import 'study_document.dart';
+
+mixin StudyCardFork on EditingBase {
+  @override
+  String get canvasId => widget.canvasId;
+
+  @override
+  Future<void> forkCard() async {
     final hit = await showDialog<Map>(
       context: context,
-      builder: (_) => _CardPicker(api: widget.api, canvas: _canvasId),
+      builder: (_) => _CardPicker(api: widget.api, canvas: canvasId),
     );
     final d = document;
     if (hit == null || !mounted || d == null) return;
+    if (!d.canAddObjects()) {
+      toast(l10n.studyCardLimit, kind: ToastKind.warning);
+      return;
+    }
     try {
       final result = await widget.api.forkCard(
-        _canvasId,
+        canvasId,
         hit['canvas_id'] as String,
         hit['card_id'] as String,
       );
       if (!mounted || document != d) return;
-      if (!d.editable(d.activeLayer))
+      if (!d.editable(d.activeLayer)) {
         throw StateError(l10n.studyLayerUnavailable);
+      }
       final rows = (result['objects'] as List).cast<Map>();
       final ink = (result['strokes'] as List? ?? []).cast<Map>();
-      if (rows.isEmpty) return;
-      if (d.cards.length + rows.length > 2000 ||
-          d.strokes.length + ink.length > 29000)
-        throw StateError(l10n.studyCardLimit);
-      final card = StudyCard.fromJson({...rows.first, 'layer': d.activeLayer});
-      final delta = _visibleWorld.center - card.rect.center;
-      d.checkpoint();
-      card.rect = card.rect.shift(delta);
-      d.cards.add(card);
-      for (final row in ink) {
-        final s = StudyStroke.fromJson({...row, 'layer': d.activeLayer});
-        d.strokes.add(
-          StudyStroke(
-            id: s.id,
-            layer: s.layer,
-            gesture: s.gesture,
-            anchor: s.anchor,
-            page: s.page,
-            points: [
-              for (final p in s.points) InkPoint(p.p + delta, p.pressure),
-            ],
-            color: s.color,
-            width: s.width,
-            tool: s.tool,
-            brush: s.brush,
-          ),
-        );
+      if (rows.length != 1) throw const FormatException();
+      if (!d.canAddObjects()) {
+        toast(l10n.studyCardLimit, kind: ToastKind.warning);
+        return;
       }
-      _selection
+      if (d.strokes.length + ink.length > 29000) {
+        toast(l10n.studyInkLimit, kind: ToastKind.warning);
+        return;
+      }
+      final ids = <String>{};
+      void reserve(Object? id) {
+        if (id is! String || id.isEmpty || utf8.encode(id).length > 100 ||
+            id.contains(RegExp(r'[/\\\x00]')) || !ids.add(id) ||
+            d.cardById(id) != null || d.strokeById(id) != null ||
+            d.connectionById(id) != null || d.pluginById(id) != null) {
+          throw const FormatException();
+        }
+      }
+
+      // Decode the whole response before taking a checkpoint. A broken final
+      // stroke must not leave a card or a prefix of its annotations behind.
+      reserve(rows.single['id']);
+      final card = StudyCard.fromJson({...rows.single, 'layer': d.activeLayer});
+      final delta = canvasScope.viewport.visibleWorld.center - card.rect.center;
+      final attached = <StudyStroke>[];
+      var points = d.inkPointCount;
+      for (final row in ink) {
+        reserve(row['id']);
+        final samples = row['points'];
+        if (samples is! List || samples.isEmpty) throw const FormatException();
+        points += samples.length;
+        if (points > StudyDocument.maxInkPoints) {
+          toast(l10n.studyInkLimit, kind: ToastKind.warning);
+          return;
+        }
+        final s = StudyStroke.fromJson({...row, 'layer': d.activeLayer});
+        if (s.anchor != card.id || s.width < StudyStroke.minWidth ||
+            s.width > StudyStroke.maxWidth || !s.width.isFinite ||
+            s.tool != 'pen' && s.tool != 'highlighter') {
+          throw const FormatException();
+        }
+        attached.add(s.withPoints([for (final p in s.points) InkPoint(p.p + delta, p.pressure)]));
+      }
+      card.rect = card.rect.shift(delta);
+      d.checkpoint();
+      d.cards.add(card);
+      d.strokes.addAll(attached);
+      selection
         ..clear()
         ..add(card.id);
       d.changed();
     } catch (e) {
-      if (mounted) _toast(l10n.studyForkCardFailed('$e'));
+      if (mounted) {
+        final reason = e is FormatException || e is TypeError || e is RangeError
+            ? l10n.studyForkInvalid
+            : '$e';
+        toast(l10n.studyForkCardFailed(reason), kind: ToastKind.error);
+      }
     }
   }
 
-  void _openOrigin(StudyOrigin origin) => openRef(
-    context,
-    CanvasRef(origin.rawCanvasId, origin.cardId, notebook: origin.notebook),
-  );
+  @override
+  void openOrigin(StudyOrigin origin) => openRef(context, CanvasRef(origin.canvasId, origin.cardId));
 }
 
 /// Finds a card on another canvas; pops with its search hit.
@@ -96,24 +134,23 @@ class _CardPickerState extends State<_CardPicker> {
     if (!loading) return;
     debounce = Timer(const Duration(milliseconds: 180), () async {
       try {
-        final rows =
-            (await widget.api.unifiedSearch(q, canvasId: widget.canvas) as List)
-                .cast<Map>()
-                .where(
-                  (h) => h['kind'] == 'card' && h['canvas_id'] != widget.canvas,
-                )
-                .toList();
-        if (mounted && token == version)
+        final rows = (await widget.api.unifiedSearch(q, canvasId: widget.canvas) as List)
+            .cast<Map>()
+            .where((h) => h['kind'] == 'card' && h['canvas_id'] != widget.canvas)
+            .toList();
+        if (mounted && token == version) {
           setState(() {
             hits = rows;
             loading = false;
           });
+        }
       } catch (_) {
-        if (mounted && token == version)
+        if (mounted && token == version) {
           setState(() {
             failed = true;
             loading = false;
           });
+        }
       }
     });
   }
@@ -174,11 +211,6 @@ class _CardPickerState extends State<_CardPicker> {
         ],
       ),
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(l10n.commonCancel),
-      ),
-    ],
+    actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel))],
   );
 }

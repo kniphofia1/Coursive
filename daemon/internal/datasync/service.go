@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 
 	"net/http"
 	"net/url"
@@ -16,7 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 const (
@@ -41,11 +43,24 @@ var (
 type FolderAccess func(bookmark string) (path string, release func(), err error)
 
 type Service struct {
-	AcquireFolder FolderAccess
-	ApplyFiles    func(func() error) error
-	Roots         Roots
-	App           string // version written into backups
-	HC            *http.Client
+	pairRetry   *Settings
+	hostMu      sync.Mutex
+	host        *replicaHost
+	Adopt       func(Candidate) error
+	Mapping     *MigrationMap
+	Cloud       CloudJournal
+	cloudCursor int64
+	cloudTarget string
+	seed        Transport
+
+	Launch              func(func())
+	attachmentMu        sync.Mutex
+	nextAttachmentSweep time.Time
+	AcquireFolder       FolderAccess
+	ApplyFiles          func(func() error) error
+	Roots               Roots
+	App                 string // version written into backups
+	HC                  *http.Client
 	// State and MergeState carry the personal state kept in the index.
 	State      func(ctx context.Context) ([]byte, error)
 	MergeState func(ctx context.Context, b []byte) (bool, error)
@@ -61,14 +76,27 @@ type Service struct {
 	cfg            config
 	pass           string
 	loaded         bool
+	loadFailed     bool
 	newDevice      bool
 	running        bool
 	progress       *Progress
 	pendingSync    *pendingSync
+	idle           *folderBaseline
+	restoreIdle    bool
+	volumes        volumeCapabilities
+	folderIO       *folderIO
 	lastResume     time.Time
 	saveGeneration uint64
+	dirtyCanvas    string
+	burst          *burst // transfer gate only
 	lastPoll       time.Time
-	runMu          operationGate // serialize transfers and connection changes
+	control        operationGate // admits a single round or a connection change
+	local          operationGate // metadata updates and short local publication only
+	roundDone      chan struct{}
+	roundCancel    context.CancelFunc
+	epoch          uint64
+	switching      *Switching
+	switchCancel   context.CancelFunc
 
 	indexRemaining   time.Duration // shared by all indexing under the current sync gate
 	confirmedWaiters int
@@ -118,19 +146,12 @@ func (g *operationGate) acquire(ctx context.Context) error {
 	}
 }
 
-// WithLibraryWrite keeps a local multi-file change out of an active sync or restore.
+// WithLibraryWrite serializes related local updates independently of transport.
 func (s *Service) WithLibraryWrite(write func() error) error {
-	if !s.runMu.TryLock() {
-		return ErrBusy
-	}
-	defer s.runMu.Unlock()
-	return write()
+	return s.WaitForLibraryWrite(context.Background(), write)
 }
 
-// A confirmed write may interrupt a retryable sync index, never the file
-// installation or another confirmed operation. Queue before checking the
-// index so a waiter arriving during installation also gets priority.
-func (s *Service) acquireConfirmed(ctx context.Context) error {
+func (s *Service) WaitForLibraryWrite(ctx context.Context, write func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -141,29 +162,65 @@ func (s *Service) acquireConfirmed(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
-	err := s.runMu.acquire(ctx)
+	err := s.local.acquire(ctx)
 	s.mu.Lock()
 	s.confirmedWaiters--
 	s.mu.Unlock()
-	return err
-}
-
-// WaitForLibraryWrite lets a confirmed material operation follow a short sync
-// round. Long-running syncs still return a retryable conflict.
-func (s *Service) WaitForLibraryWrite(ctx context.Context, write func() error) error {
-	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	if err := s.acquireConfirmed(wait); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return ErrBusy
+	if err != nil {
+		return err
 	}
-	defer s.runMu.Unlock()
+	defer s.local.Unlock()
 	return write()
 }
 
+// A restore must fence both connection changes and the current round.
+func (s *Service) acquireConfirmed(ctx context.Context) error {
+	if err := s.control.acquire(ctx); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	done, cancel := s.roundDone, s.cancelSyncIndex
+	s.confirmedWaiters++
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.confirmedWaiters--; s.mu.Unlock() }()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-ctx.Done():
+			s.control.Unlock()
+			return ctx.Err()
+		case <-done:
+		}
+	}
+	if err := s.local.acquire(ctx); err != nil {
+		s.control.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (s *Service) controlAvailable() bool {
+	if !s.control.TryLock() {
+		return false
+	}
+	s.mu.Lock()
+	active := s.roundDone != nil || s.switchCancel != nil
+	s.mu.Unlock()
+	if active || !s.local.TryLock() {
+		s.control.Unlock()
+		return false
+	}
+	s.local.Unlock()
+	return true
+}
+
 type config struct {
+	TLSPin      string `json:"tls_pin,omitempty"`
+	Embedded    bool   `json:"embedded,omitempty"`
+	BoundTarget string `json:"bound_target,omitempty"`
+	BackupOnly  bool   `json:"backup_only,omitempty"`
 	FullLibrary bool   `json:"full_library_confirmed,omitempty"`
 	PendingSave bool   `json:"pending_save,omitempty"`
 	Kind        string `json:"kind,omitempty"`
@@ -187,10 +244,11 @@ type config struct {
 
 // These local reader obligations survive connection changes.
 type refreshState struct {
-	PendingLibraryRoot string `json:"pending_library_refresh,omitempty"`
-	PendingCanvasRoot  string `json:"pending_canvas_refresh,omitempty"`
-	PendingAssistant   bool   `json:"pending_assistant_refresh,omitempty"`
-	IndexTimeouts      int    `json:"index_timeouts,omitempty"`
+	PendingPaths       spaces.FileChanges `json:"pending_paths,omitempty"`
+	PendingLibraryRoot string             `json:"pending_library_refresh,omitempty"`
+	PendingCanvasRoot  string             `json:"pending_canvas_refresh,omitempty"`
+	PendingAssistant   bool               `json:"pending_assistant_refresh,omitempty"`
+	IndexTimeouts      int                `json:"index_timeouts,omitempty"`
 }
 
 func (c config) configured() bool {
@@ -199,9 +257,16 @@ func (c config) configured() bool {
 
 // Settings are the user-editable part of the sync configuration.
 type Settings struct {
-	RestoreBridge bool   `json:"restore_bridge,omitempty"`
-	Kind          string `json:"kind,omitempty"`
-	LocalFolder   string `json:"local_folder,omitempty"`
+	ConfirmGeneration uint64 `json:"confirm_generation,omitempty"`
+	TLSPin            string `json:"tls_pin,omitempty"`
+	Pair              string `json:"pair,omitempty"`
+	embedded          bool
+	Adopt             bool   `json:"adopt,omitempty"`
+	Switch            bool   `json:"switch,omitempty"`
+	Cancel            uint64 `json:"cancel_switch,omitempty"`
+	RestoreBridge     bool   `json:"restore_bridge,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	LocalFolder       string `json:"local_folder,omitempty"`
 
 	BridgeURL   string  `json:"bridge_url,omitempty"`
 	BridgeToken string  `json:"bridge_token,omitempty"`
@@ -215,6 +280,7 @@ type Settings struct {
 }
 
 type Progress struct {
+	Phase string `json:"phase,omitempty"`
 	Step  string `json:"step"`
 	Done  int    `json:"done"`
 	Total int    `json:"total"`
@@ -222,6 +288,10 @@ type Progress struct {
 }
 
 type Result struct {
+	Targeted    bool     `json:"targeted,omitempty"`
+	Phase       string   `json:"phase,omitempty"`
+	Waiting     int      `json:"waiting,omitempty"`
+	Rebind      bool     `json:"rebind,omitempty"`
 	At          int64    `json:"at"`
 	Uploaded    int      `json:"uploaded"`
 	Downloaded  int      `json:"downloaded"`
@@ -234,9 +304,14 @@ type Result struct {
 }
 
 type Status struct {
-	ScopeConfirmationPending bool   `json:"scope_confirmation_pending,omitempty"`
-	Kind                     string `json:"kind"`
-	LocalFolder              string `json:"local_folder,omitempty"`
+	TLSPin                   string     `json:"tls_pin,omitempty"`
+	Embedded                 bool       `json:"embedded,omitempty"`
+	Switching                *Switching `json:"switching,omitempty"`
+	BackupOnly               bool       `json:"backup_only,omitempty"`
+	FolderVersion            int        `json:"folderVersion"`
+	ScopeConfirmationPending bool       `json:"scope_confirmation_pending,omitempty"`
+	Kind                     string     `json:"kind"`
+	LocalFolder              string     `json:"local_folder,omitempty"`
 
 	Configured  bool      `json:"configured"`
 	URL         string    `json:"url,omitempty"`
@@ -260,19 +335,24 @@ func (s *Service) loadLocked() {
 		return
 	}
 	s.loaded = true
-	if b, err := os.ReadFile(s.path()); err == nil {
-		json.Unmarshal(b, &s.cfg)
+	b, err := os.ReadFile(s.path())
+	if err == nil {
+		var stored config
+		if err = json.Unmarshal(b, &stored); err == nil {
+			s.cfg = stored
+			s.restoreIdle = stored.Last.converged() && !stored.PendingSave && s.pendingRefreshLocked() == (RefreshScope{})
+		}
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Never replace damaged credentials or refresh receipts with defaults.
+		s.loadFailed = true
+		slog.Warn("datasync: could not read settings, preserving file")
 	}
 	if s.cfg.configured() && s.cfg.Video == nil {
 		s.cfg.Video = new(s.cfg.Media)
 	}
-	if s.cfg.URL != "" {
+	if s.cfg.URL != "" && s.cfg.Kind != "cloud" {
 		s.cfg.Kind = "webdav"
-	}
-	if s.cfg.Pass != "" && s.Unseal != nil {
-		if pass, err := s.Unseal(s.cfg.Pass); err == nil {
-			s.pass = pass
-		}
 	}
 	s.newDevice = s.cfg.DeviceID == ""
 	if s.newDevice {
@@ -297,10 +377,14 @@ func (s *Service) DeviceID() string {
 }
 
 func (s *Service) saveLocked() {
-	_ = s.persistConfigLocked(s.cfg)
+	// Background receipts have no synchronous caller. Persistence logs a failure.
+	s.persistConfigLocked(s.cfg)
 }
 
 func (s *Service) persistConfigLocked(next config) error {
+	if s.loadFailed {
+		return errConfigSave
+	}
 	b, err := json.MarshalIndent(next, "", "  ")
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(s.path()), 0755)
@@ -317,10 +401,19 @@ func (s *Service) persistConfigLocked(next config) error {
 }
 
 func (s *Service) installConnectionLocked(next config, pass string) error {
+	if next.configured() {
+		next.BoundTarget = next.targetID()
+		if s.cfg.configured() && s.cfg.targetID() == next.BoundTarget {
+			next.BoundTarget = s.cfg.BoundTarget
+		}
+	}
 	if err := s.persistConfigLocked(next); err != nil {
 		return err
 	}
 	s.cfg, s.pass = next, pass
+	if s.switchCancel != nil {
+		s.switchCancel = nil
+	}
 	s.resetAutomaticSyncLocked()
 	return nil
 }
@@ -339,8 +432,47 @@ func (s *Service) pendingRefreshLocked() RefreshScope {
 	}
 }
 
+// IndexChanges snapshots the pending publication receipt during Changed.
+func (s *Service) IndexChanges() spaces.FileChanges {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prior := s.pendingRefreshLocked()
+	if !prior.Library && !prior.Canvases {
+		return nil
+	}
+	return maps.Clone(s.cfg.PendingPaths)
+}
+
 func (s *Service) indexPausedLocked() bool {
 	return s.cfg.IndexTimeouts >= maxIndexTimeouts && s.pendingRefreshLocked().Library
+}
+
+func (scope RefreshScope) union(other RefreshScope) RefreshScope {
+	return RefreshScope{
+		Library:   scope.Library || other.Library,
+		Assistant: scope.Assistant || other.Assistant,
+		Canvases:  scope.Canvases || other.Canvases,
+	}
+}
+
+// Keep the receipt even when an apply callback unwinds after installing files.
+func (s *Service) recordArrivals(arrived installedFiles, checkRoots func() error) {
+	if s.Changed == nil || arrived.RefreshScope == (RefreshScope{}) || checkRoots() != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prior := s.pendingRefreshLocked()
+	if s.cfg.PendingPaths == nil || (!prior.Library && !prior.Canvases) {
+		s.cfg.PendingPaths = spaces.FileChanges{}
+	}
+	maps.Copy(s.cfg.PendingPaths, arrived.paths)
+	if scope := prior.union(arrived.RefreshScope); scope != prior || len(arrived.paths) > 0 {
+		s.savePendingRefreshLocked(scope, false)
+	}
 }
 
 // refreshFiles runs synchronously under the caller's operation gate. This
@@ -354,11 +486,7 @@ func (s *Service) refreshFiles(ctx context.Context, arrived RefreshScope, budget
 	pending := s.pendingRefreshLocked()
 	syncing := s.running
 	s.mu.Unlock()
-	scope := RefreshScope{
-		Library:   pending.Library || arrived.Library,
-		Assistant: pending.Assistant || arrived.Assistant,
-		Canvases:  pending.Canvases || arrived.Canvases,
-	}
+	scope := pending.union(arrived)
 	if scope == (RefreshScope{}) {
 		return scope
 	}
@@ -366,7 +494,8 @@ func (s *Service) refreshFiles(ctx context.Context, arrived RefreshScope, budget
 	if err != nil {
 		return scope
 	}
-	if scope.Library && pending != scope {
+	// Persist the union once after installation, before any reader can fail.
+	if pending != scope {
 		pending = scope
 		s.savePendingRefresh(pending, false)
 	}
@@ -389,7 +518,7 @@ func (s *Service) refreshReaders(ctx context.Context, scope RefreshScope, syncin
 	refresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	if syncing && scope.Library {
-		s.setProgress(&Progress{Step: "更新资料库索引"})
+		s.setProgress(&Progress{Step: "更新资料库索引", Phase: "indexing"})
 		s.mu.Lock()
 		if s.confirmedWaiters > 0 {
 			s.mu.Unlock()
@@ -427,6 +556,10 @@ func (s *Service) refreshReaders(ctx context.Context, scope RefreshScope, syncin
 func (s *Service) savePendingRefresh(scope RefreshScope, timedOut bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.savePendingRefreshLocked(scope, timedOut)
+}
+
+func (s *Service) savePendingRefreshLocked(scope RefreshScope, timedOut bool) {
 	prior := s.pendingRefreshLocked()
 	if scope.Library {
 		s.cfg.PendingLibraryRoot = filepath.Clean(s.Roots.Library)
@@ -444,6 +577,9 @@ func (s *Service) savePendingRefresh(scope RefreshScope, timedOut bool) {
 		s.cfg.PendingCanvasRoot = filepath.Clean(s.Roots.Library)
 	} else if prior.Canvases {
 		s.cfg.PendingCanvasRoot = ""
+	}
+	if !scope.Library && !scope.Canvases {
+		s.cfg.PendingPaths = nil
 	}
 	s.cfg.PendingAssistant = scope.Assistant
 	s.saveLocked()
@@ -468,7 +604,7 @@ func (s *Service) Status() Status {
 	if kind == "" {
 		kind = "webdav"
 	}
-	return Status{Kind: kind, LocalFolder: c.LocalFolder, Configured: c.configured(), URL: c.URL, User: c.User, HasPassword: c.Pass != "", Folder: c.Folder,
+	return Status{TLSPin: c.TLSPin, Embedded: c.Embedded, Switching: s.switching, BackupOnly: c.BackupOnly, FolderVersion: folderVersion, Kind: kind, LocalFolder: c.LocalFolder, Configured: c.configured(), URL: c.URL, User: c.User, HasPassword: c.Pass != "", Folder: c.Folder,
 		ScopeConfirmationPending: c.configured() && !c.FullLibrary, Auto: c.Auto && c.FullLibrary, Media: c.Media, Video: c.Video, Device: s.deviceName(), Files: len(c.Base), Running: s.running,
 		Progress: s.progress, Last: c.Last}
 }
@@ -537,15 +673,23 @@ func (s *Service) webdavPassword(address, user string, supplied *string) (string
 		return *supplied, nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.loadLocked()
-	if s.cfg.URL == address && s.cfg.User == user {
-		if s.cfg.Pass != "" && s.pass == "" {
-			return "", errStoredPassword
-		}
-		return s.pass, nil
+	sameOwner := s.cfg.URL == address && s.cfg.User == user
+	pass, sealed := s.pass, s.cfg.Pass
+	s.mu.Unlock()
+	if !sameOwner {
+		return "", nil
 	}
-	return "", nil
+	if pass != "" || sealed == "" {
+		return pass, nil
+	}
+	// The vault may call back into Status. Only open the matching account.
+	if s.Unseal != nil {
+		if plain, err := s.Unseal(sealed); err == nil && plain != "" {
+			return plain, nil
+		}
+	}
+	return "", errStoredPassword
 }
 
 // Configure checks and installs a connection between sync and restore rounds.
@@ -553,14 +697,22 @@ func (s *Service) Configure(ctx context.Context, in Settings) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
-	if !s.runMu.TryLock() {
+	if !s.controlAvailable() {
 		return Status{}, ErrBusy
 	}
-	defer s.runMu.Unlock()
-	if in.Kind != "" && in.Kind != "webdav" && in.Kind != "folder" {
+	if in.Kind != "" && in.Kind != "webdav" && in.Kind != "cloud" && in.Kind != "folder" {
+		s.control.Unlock()
 		return Status{}, errors.New("不支持的同步方式")
 	}
-	return s.configureFolder(ctx, in)
+	s.mu.Lock()
+	epoch := s.epoch
+	s.mu.Unlock()
+	status, err := s.configureFolder(ctx, in, epoch)
+	s.control.Unlock()
+	if err == nil {
+		s.publish("sync_changed", map[string]string{"what": "folder"})
+	}
+	return status, err
 }
 
 // SetAuto turns automatic sync on or off without checking the account.
@@ -586,18 +738,18 @@ func (s *Service) SetAuto(auto bool) (Status, error) {
 
 // Disconnect forgets the account between rounds. Files on both sides stay.
 func (s *Service) Disconnect() error {
-	if !s.runMu.TryLock() {
+	if !s.controlAvailable() {
 		return ErrBusy
 	}
-	defer s.runMu.Unlock()
 	s.mu.Lock()
 	s.loadLocked()
-	next := config{DeviceID: s.cfg.DeviceID, Folder: "Coursive", refreshState: s.cfg.refreshState}
-	err := s.installConnectionLocked(next, "")
+	err := s.disconnectLocked()
 	s.mu.Unlock()
+	s.control.Unlock()
 	if err != nil {
 		return err
 	}
+	s.StopHost()
 	s.publish("sync_changed", map[string]string{"what": "disconnect"})
 	return nil
 }

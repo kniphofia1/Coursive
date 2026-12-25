@@ -1,4 +1,5 @@
 import 'package:coursive/core/app_state.dart';
+import 'package:coursive/core/plugins.dart';
 import 'package:coursive/features/assistant/assistant_controller.dart';
 import 'package:coursive/features/assistant/assistant_presentation.dart';
 import 'package:provider/provider.dart';
@@ -45,6 +46,54 @@ void main() {
     expect(assistant.sessionId, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (density, target, line) in [
+    (VisualDensity.standard, MaterialTapTargetSize.padded, 48.0),
+    (VisualDensity.compact, MaterialTapTargetSize.shrinkWrap, 40.0),
+  ]) {
+    testWidgets('composer controls sit optically centred on the input line ($target)', (tester) async {
+      final app = FakeApp(FakeApi())..agent = {'state': 'ready'};
+      final screen = ScreenContext();
+      final player = PlayerHub();
+      final assistant = AssistantController(app, screen, player);
+      addTearDown(() {
+        assistant.dispose();
+        app.dispose();
+        screen.dispose();
+        player.dispose();
+      });
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(visualDensity: density, materialTapTargetSize: target, textTheme: const TextTheme(bodyLarge: TextStyle(fontSize: 16, height: 1.6))),
+        home: Scaffold(body: Center(child: MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppState>.value(value: app),
+            ChangeNotifierProvider.value(value: assistant),
+            ChangeNotifierProvider.value(value: screen),
+            ChangeNotifierProvider.value(value: player),
+            ChangeNotifierProvider(create: (_) => PluginStore(app)),
+          ],
+          child: const SizedBox(width: 360, height: 700, child: AssistantPanel(AssistantPlacement.docked)),
+        ))),
+      ));
+      // A placeholder too long for the line stays on it rather than wrapping.
+      expect(tester.getSize(find.byType(TextField)).height, moreOrLessEquals(line, epsilon: .5));
+      await tester.enterText(find.byType(TextField), 'hi');
+      await tester.pump();
+      final field = tester.getRect(find.byType(TextField));
+      for (final tip in ['添加附件', '更多功能', '发送 (Enter)']) {
+        final button = find.ancestor(of: find.byTooltip(tip), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first;
+        // A 40 dp circle, its touch target padded to the line on touch platforms.
+        expect(tester.getSize(find.descendant(of: button, matching: find.byType(Material)).first), const Size.square(40));
+        final box = tester.getRect(button);
+        expect(box.size, Size.square(line));
+        expect(box.center.dy, moreOrLessEquals(field.center.dy, epsilon: .5));
+      }
+      final pin = tester.getRect(find.byIcon(Icons.my_location_rounded));
+      final clip = tester.getRect(find.byIcon(Icons.attach_file_rounded));
+      expect(pin.center.dx, moreOrLessEquals(clip.center.dx, epsilon: .5));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('the approval chip names the mode and switches it from its menu', (tester) async {
     var mode = 'auto';

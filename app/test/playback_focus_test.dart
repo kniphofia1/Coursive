@@ -3,6 +3,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/features/player/playback_focus.dart';
 
 void main() {
+  // Each widget lifetime has its own scheduler. A completed handoff must not
+  // dispatch the next close through a defunct scheduler.
+  for (var i = 0; i < 2; i++) {
+    testWidgets('an idle playback queue releases a later player ($i)', (t) async {
+      var stopped = false;
+      final closing = PlaybackFocus.instance.stop(Object(), () async {
+        stopped = true;
+      });
+      await t.pump();
+      expect(stopped, isTrue);
+      await closing;
+    });
+  }
+
   test('a slow pause must finish, and only the latest ready request starts', () async {
     final gate = PlaybackFocus();
     final paused = Completer<void>(), pausing = Completer<void>();

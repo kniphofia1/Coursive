@@ -177,8 +177,9 @@ class Workspace extends ChangeNotifier {
       final res = await client
           .send(http.Request('GET', url))
           .timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200)
+      if (res.statusCode != 200) {
         throw l10n.workspaceDownloadHttpError(res.statusCode);
+      }
       final total = res.contentLength ?? 0;
       final sink = dest.openWrite();
       var n = 0;
@@ -228,8 +229,9 @@ class Workspace extends ChangeNotifier {
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .forEach((l) {
-          if (l.startsWith('PROGRESS '))
+          if (l.startsWith('PROGRESS ')) {
             onBytes(int.tryParse(l.substring(9)) ?? 0);
+          }
         });
     if (await p.exitCode != 0) {
       final msg = err.toString().trim();
@@ -244,8 +246,9 @@ class Workspace extends ChangeNotifier {
       final f = File('$rootfs/$rel');
       await f.parent.create(recursive: true);
       if (await FileSystemEntity.type(f.path, followLinks: false) ==
-          FileSystemEntityType.link)
+          FileSystemEntityType.link) {
         await Link(f.path).delete();
+      }
       await f.writeAsString(body);
     }
 

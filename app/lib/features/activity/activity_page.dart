@@ -199,7 +199,9 @@ class _ActivityCardState extends State<ActivityCard> with _LiveActivity {
     try {
       final r = await (widget.fetch ?? _apiFetch(context))('/api/activity', {'from': fmtIsoDay(from), 'to': fmtIsoDay(_today)});
       if (mounted) setState(() => _data = ActivityData((r as Map).cast<String, dynamic>()));
-    } catch (_) {}
+    } catch (_) {
+      // The compact card uses dashes for missing data. The full page offers retry.
+    }
   }
 
   @override

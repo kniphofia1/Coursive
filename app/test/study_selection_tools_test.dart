@@ -1,3 +1,4 @@
+import 'package:coursive/widgets/toast.dart';
 import 'package:coursive/l10n/l10n.dart';
 
 import 'dart:convert';
@@ -271,8 +272,7 @@ void main() {
     final hint = find.text(l10n.studyLinkPending);
     expect(hint, findsOneWidget);
     // The pending-link hint can cover the region button on a small viewport.
-    final bar = t.widget<SnackBar>(find.ancestor(of: hint, matching: find.byType(SnackBar)));
-    await t.pump(bar.duration);
+    await t.pump(const ToastMessage('').lifetime);
     await t.pumpAndSettle();
     expect(hint, findsNothing);
     expect(find.byKey(const ValueKey('study-tool-region')).hitTestable(), findsOneWidget);

@@ -28,6 +28,12 @@ Non-goals: GPU providers, streaming/live captions, model fine-tuning, automatic 
 - `PUT /api/asr/local/location {dir, move}` changes the storage folder (`""` = default). 400 for a relative path, an unwritable folder, or with `move` a folder inside the current one or containing it; 409 while an install or move runs or while a local transcription is running. The local channel leaves the pool first, so no transcription starts meanwhile. Without `move` the switch is immediate and old files stay; models already in the new folder count as installed. With `move` the engine and models move in the background (a rename on the same disk, otherwise a copy that keeps symbolic links, then a delete; entries already in the target are kept), reported as `asr_local` progress with an empty `model`; the channel comes back when it ends. The choice is kept in `<data>/asr/location.json`; only `engine`, `models`, `vad` and `punct` are managed there.
 - Settings `asr.local.model` (active id, `""` = off) and `asr.local.threads` (default min(4, cores/2)). The first finished install becomes active if none is.
 
+### Drawer dictation
+
+`POST /api/asr/transcribe` accepts JSON `{pcm, allow_cloud}`. The `pcm` field is base64-encoded, little-endian signed 16-bit mono PCM at 16 kHz, 0.1 to 60 seconds (3,200 to 1,920,000 bytes, even length). Invalid audio returns 400. An unavailable recognition service returns 503. Return `{text, local}` with trimmed utterances joined by spaces and the recognition route used. Delete the temporary WAV on every exit. Cancel with the request or after two minutes.
+
+An enabled local model takes precedence even when `allow_cloud` is true. Local recognition errors never trigger cloud retry. Installed but disabled models return 409. With no installed model, return 412 unless the user approved cloud recognition for this recording and the request sets `allow_cloud: true`. Do not persist consent or send a drawer message automatically.
+
 ### Integrity and layout
 Files land in `<root>/{engine/v<version>, vad, punct, models/<id>}`, where the root is `<data>/asr` or the folder the user picked, and a directory counts as installed only after every file matched its size and SHA-256 and a `.complete` marker was written. A response larger than the pinned size, a short body or a digest mismatch fails the install and deletes the bad part. The engine archive is extracted to a temporary directory (only `bin/` and `lib/`; absolute paths, `..` and escaping links are refused) and renamed into place.
 
@@ -46,5 +52,7 @@ Settings → 转写 shows an entry card (status of the local channel) that opens
 - Manual: install SenseVoice from hf-mirror into a scratch directory and transcribe a test clip through the pool.
 
 ## Evidence
+
+[Dictation tests](../../daemon/internal/server/asr_transcribe_test.go) verify the local route and the per-recording cloud consent boundary.
 - [localasr tests](../../daemon/internal/localasr/localasr_test.go), [location tests](../../daemon/internal/localasr/location_test.go), [pool test](../../daemon/internal/asr/pool_test.go), [app tests](../../app/test/local_asr_test.dart).
 - Reference measurements (i7-13650HX, 4 threads, 5.4 min clip): SenseVoice RTF 0.023 / 0.5 GB, Paraformer 0.021 / 0.5 GB, Fun-ASR-Nano 0.119 / 2.1 GB, Qwen3-ASR 0.158 / 2.3 GB, Whisper Turbo 0.188 / 1.8 GB, FireRedASR2 0.257 / 1.9 GB.

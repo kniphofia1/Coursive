@@ -4,7 +4,9 @@ go 1.27.0
 
 require (
 	github.com/MoeForge/moejs v0.1.0
+	github.com/emersion/go-ical v0.0.0-20261112170022-46c5b53a1723
 	github.com/richardlehane/mscfb v1.0.6
+	github.com/teambition/rrule-go v1.8.2
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.61.0
 	golang.org/x/sys v0.50.0

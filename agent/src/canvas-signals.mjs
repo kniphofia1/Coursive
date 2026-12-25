@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { canvasMemoryPath, courseMemoryPath, sensitiveKind } from "./memory.mjs";
+import { compactUiBlocks, matchesCanvasPaste } from "./ui-fabric.mjs";
 import { canvasPath } from "./daemon.mjs";
 
 const kinds = ["proposal_accepted","answer_pasted","explicit_correction"];
@@ -16,7 +17,7 @@ export class CanvasSignalLearner {
  }
  submit(event){
   if(!event || !kinds.includes(event.kind) || !clean(event.event_id) || !clean(event.source_id) ||
-    typeof event.canvas_id!=="string" || !/^(?:lec|nb):.+$/u.test(event.canvas_id) ||
+    typeof event.canvas_id!=="string" || !canvasMemoryPath(event.canvas_id) ||
     typeof event.summary!=="string" || size(event.summary)>4096 ||
     (event.kind!=="proposal_accepted" && !clean(event.session_id))) throw error("学习事件无效");
   if (event.scope !== undefined && (event.kind !== "explicit_correction" || !["canvas","course"].includes(event.scope))) throw error("纠偏范围无效");
@@ -45,9 +46,7 @@ export class CanvasSignalLearner {
   if(map.canvas_id!==e.canvas_id)throw error("画布归属不符");
   let path=canvasMemoryPath(e.canvas_id),content;
   if(e.kind==="proposal_accepted"){
-   const at=e.canvas_id.indexOf(":");
-   const kind=e.canvas_id.startsWith("nb:")?"notebook":"lecture";
-   const drafts=await this.call("GET","/api/desk/"+kind+"/"+encodeURIComponent(e.canvas_id.slice(at+1))+"/drafts");
+   const drafts=await this.call("GET",base+"/drafts");
    const draft=(drafts.drafts??drafts).find(d=>d.id===e.source_id && d.decision?.state==="accepted");
    if(!draft || draft.origin==="scheduled")throw error("草稿尚未经确认");
    content=[draft.title,...draft.operations.filter(op=>op.op==="add").map(op=>op.text)].filter(Boolean).join("。");
@@ -56,12 +55,15 @@ export class CanvasSignalLearner {
    const {sessions}=await this.call("GET",base+"/sessions");
    if(!sessions.includes(e.session_id))throw error("会话与画布不符");
    const conv=await this.call("GET",base+"/conversations/"+encodeURIComponent(e.session_id));
-   const turn=conv.turns?.find(t=>t.id===e.source_id && ["done","applied"].includes(t.state));
+   const pin=e.kind==="answer_pasted" ? /#([0-9a-f]{16})$/.exec(e.source_id) : null;
+   const source=pin ? e.source_id.slice(0,pin.index) : e.source_id;
+   const turn=conv.turns?.find(t=>t.id===source && ["done","applied"].includes(t.state));
    if(!turn)throw error("本轮问题尚未完成");
    if(e.kind==="answer_pasted"){
     const doc=await this.call("GET",base+"/document");
-    if(!doc.objects.some(o=>o.id===e.card_id && o.type==="text" && o.document_id===turn.id && o.text===turn.answer.replace(/\[\[(?:e|next):[^\]\n]*\]\]/g,"")))throw error("画布未收到该回答");
-    content=turn.answer;
+    const card=doc.objects.find(o=>o.id===e.card_id && o.type==="text" && o.document_id===turn.id);
+    if(!card || !matchesCanvasPaste(turn,card.text,pin?.[1]))throw error("画布未收到该回答");
+    content=card.text;
    }else{
     if(!e.summary.trim() || e.summary.trim()!==turn.question.trim())throw error("只能保存本人确认的纠正原文");
     if(e.scope==="course"){
@@ -72,7 +74,7 @@ export class CanvasSignalLearner {
    }
   }
   // Preserve the first complete thought, with a byte ceiling independent of the size of a lecture.
-  const sentence=String(content??"").replace(/\[\[e:[^\]]+\]\]/g,"").replace(/\s+/gu," ").trim().split(/(?<=[。！？.!?])\s*/u)[0];
+  const sentence=compactUiBlocks(String(content??"")).replace(/\[\[e:[^\]]+\]\]/g,"").replace(/\s+/gu," ").trim().split(/(?<=[。！？.!?])\s*/u)[0];
   if(!sentence||sensitiveKind(content))return "filtered";
   let note="";
   for(const ch of sentence){if(size(note)+size(ch)>512)break;note+=ch;}

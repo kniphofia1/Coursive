@@ -493,3 +493,31 @@ test("a completed call cannot regress a synced checkpoint or restore a deleted s
 		await done();
 	}
 });
+
+test("consolidation reports failure instead of success when the history commit fails", async t => {
+	const { bot, done } = await fresh();
+	t.after(done);
+	const events = [];
+	t.mock.method(bot, "addRun", async () => { throw Object.assign(Error("disk full"), { code: "ENOSPC" }); });
+	const c = new Consolidator(bot, {
+		candidates: async () => [{ id: "s", title: "t", from: 0, turns: [{ user: "u", assistant: "a" }] }],
+		run: async () => ({ changes: [] }),
+		notify: event => events.push(event.kind),
+	});
+	await assert.rejects(c.now(), { code: "ENOSPC" });
+	assert.deepEqual(events, ["consolidating", "failed"]);
+	assert.equal(c.running, null);
+});
+
+test("stopping consolidation drops queued triggers while the current call settles", async t => {
+	const { bot, done } = await fresh();
+	t.after(done);
+	const candidates = t.mock.fn(async () => []);
+	const c = new Consolidator(bot, { candidates, notify() {} });
+	const current = c.now();
+	c.now();
+	c.stop();
+	await current;
+	assert.equal(candidates.mock.callCount(), 1);
+	assert.equal(c.running, null);
+});

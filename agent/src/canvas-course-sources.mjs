@@ -20,7 +20,7 @@ export const COURSE_TOOLS = [
 	},
 	{
 		name: "read_course_source",
-		description: "读取搜索候选的原文，最多12000字符；offset是该文字载体的rune偏移。只有返回段落的 evidence_id 可用于引用。",
+		description: "读取搜索候选的原文，最多12000字符；offset是该文字载体的UTF-16 偏移。只有返回段落的 evidence_id 可用于引用。",
 		parameters: Type.Object({
 			source_id: Type.String({ maxLength: 100 }),
 			offset: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -77,12 +77,13 @@ export class CanvasCourseSources {
 		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12000) {
 			throw new Error("来源读取范围无效");
 		}
-		const result = await this.call("POST", this.base + "/sources/read", { source, offset, limit });
+		const verified = scope.workspace && await scope.workspace.call("read_course_source", {source, offset, limit});
+		const result = verified ? verified.source : await this.call("POST", this.base + "/sources/read", { source, offset, limit });
 		signal?.throwIfAborted();
 		if (result.availability !== "readable" || !result.text) return { source_id: source.id, availability: result.availability, text: "" };
 		if (result.id !== source.id || result.path !== source.path || result.offset !== offset ||
 			result.end <= offset || result.end - offset > limit ||
-			[...result.text].length !== result.end - offset || !result.fingerprint) {
+			result.text.length !== result.end - offset || !result.fingerprint) {
 			throw new Error("来源证据范围无效");
 		}
 
@@ -94,7 +95,7 @@ export class CanvasCourseSources {
 		const id = "course-" + result.id;
 		scope.texts.set(id, (scope.texts.get(id) ?? "") + "\n" + text);
 		scope.seen.add(id);
-		// Each passage keeps its own rune range, so a click re-reads exactly the
+		// Each passage keeps its own UTF-16 range, so a click re-reads exactly the
 		// cited sentence and the daemon can recover its page or transcript time.
 		let ranges=documentPassages(text);
 		if (this.verify && args.classroom_question) {
@@ -109,15 +110,20 @@ export class CanvasCourseSources {
 			}));
 		}
 		const passages = ranges.map(p => {
-			const start = offset + [...text.slice(0, p.start)].length, end = start + [...p.text].length;
+			const start = offset + p.start, end = start + p.text.length;
 			const anchor = {
-				id: result.id, workspace_id: "", object_id: "", kind: timed ? "video" : result.page ? "pdf" : "text",
+				...verified?.anchor, id: verified?.anchor?.id ?? result.id,  kind: timed ? "video" : result.page ? "pdf" : "text",
 				source_lecture_id: result.lecture_id, original_path: result.path, page: result.page || undefined,
 				start, end, time_start_ms: timed ? result.time_start_ms ?? 0 : undefined, time_end_ms: timed ? result.time_end_ms : undefined,
 				fingerprint: result.fingerprint, quote: p.text,
 			};
 			const course_source = { ...identity, offset: start, end };
-			return { evidence_id: scope.issue({ id, label }, timed ? "timestamped_transcript" : "exact_text", anchor, { course_source }), text: neutralize(p.text) };
+			const evidence_id=scope.issue({ id, label }, timed ? "timestamped_transcript" : "exact_text", anchor, {course_source});
+			if(verified && evidence_id){
+				if(!verified.source_token || verified.anchor?.fingerprint!==result.fingerprint)throw Error("来源校验失败");
+				scope.workspace.tokens.set(evidence_id,verified.source_token);
+			}
+			return { evidence_id, text: neutralize(p.text) };
 		});
 		return {
 			source_id: source.id, label, kind: result.kind, lecture: result.lecture, page: result.page || undefined,

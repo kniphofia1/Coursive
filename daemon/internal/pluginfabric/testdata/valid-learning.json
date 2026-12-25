@@ -6,6 +6,7 @@
     "title": "最小插件",
     "summary": "只声明身份和接口范围",
     "api": "^3.1.0",
+    "permissions": ["library.read"],
     "requires": [
       "speech.speak@1",
       {

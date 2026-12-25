@@ -1,4 +1,9 @@
-part of 'study_document.dart';
+import 'dart:collection';
+import 'dart:convert' show utf8;
+
+
+import '../plugins/selection_context.dart';
+
 
 class StudyCue {
   const StudyCue(this.start, this.end, this.text);
@@ -49,44 +54,52 @@ class StudyTranscript {
     if (lecture == null ||
         !_id.hasMatch(lecture) ||
         cues.isEmpty ||
-        cues.any(
-          (c) =>
-              c.start < 0 ||
-              c.end <= c.start ||
-              c.end > 604800000 ||
-              c.text.trim().isEmpty ||
-              c.text.length > 8192,
-        )) {
+        cues.length > 10000) {
       return null;
     }
-    for (int i = 1; i < cues.length; i++) {
-      if (cues[i].start < cues[i - 1].start) return null;
+    var bytes = 0, previous = 0;
+    for (final cue in cues) {
+      if (cue.start < previous ||
+          cue.end <= cue.start ||
+          cue.end > 604800000 ||
+          cue.text.length > 8192 ||
+          cue.text.trim().isEmpty) {
+        return null;
+      }
+      // Match pluginfabric.Transcript.Valid, including a separator per cue.
+      bytes += utf8.encode(cue.text).length + 1;
+      if (bytes > 780000) return null;
+      previous = cue.start;
     }
     return StudyTranscript._('', lecture, List.unmodifiable(cues), null);
   }
 
   static StudyTranscript? read(dynamic raw) {
-    if (raw == null) return null;
-    if (raw is! Map ||
-        raw['provider'] is! String ||
-        raw['media_ref'] is! String ||
-        raw['cues'] is! List ||
-        (raw['cues'] as List).length > 10000) {
-      throw FormatException(l10n.studySelectionChanged);
-    }
-    final provider = raw['provider'] as String, digest = raw['video_sha256'];
-    final data = recording(raw['media_ref'], [
-      for (final cue in raw['cues'])
-        StudyCue(cue['start_ms'], cue['end_ms'], cue['text']),
-    ]);
-    if (data == null ||
+    if (raw is! Map) return null;
+    final provider = raw['provider'], ref = raw['media_ref'];
+    final digest = raw['video_sha256'], entries = raw['cues'];
+    if (provider is! String ||
+        ref is! String ||
+        entries is! List ||
+        entries.length > 10000 ||
         provider.isNotEmpty && !_source.hasMatch(provider) ||
         digest != null &&
             (provider.isEmpty ||
                 digest is! String ||
                 !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest))) {
-      throw FormatException(l10n.studySelectionChanged);
+      return null;
     }
+    final cues = <StudyCue>[];
+    for (final entry in entries) {
+      if (entry is! Map) return null;
+      final start = entry['start_ms'],
+          end = entry['end_ms'],
+          text = entry['text'];
+      if (start is! int || end is! int || text is! String) return null;
+      cues.add(StudyCue(start, end, text));
+    }
+    final data = recording(ref, cues);
+    if (data == null) return null;
     return StudyTranscript._(provider, data.ref, data.cues, digest);
   }
 

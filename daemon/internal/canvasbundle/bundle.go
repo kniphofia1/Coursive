@@ -19,8 +19,11 @@ import (
 )
 
 const (
+	Share            = "share"
+	Private          = "private"
+	Archive          = "archive"
 	Schema           = "coursive/canvas-bundle@1"
-	Limit      int64 = 1 << 30
+	Limit      int64 = 10 << 30
 	maxMembers       = 8192
 )
 
@@ -28,6 +31,7 @@ var ErrInvalid = errors.New("无效的画布包")
 
 type Manifest struct {
 	Schema string            `json:"schema"`
+	Mode   string            `json:"mode,omitempty"`
 	Title  string            `json:"title"`
 	Files  map[string]string `json:"sha256"`
 }
@@ -63,8 +67,8 @@ type Writer struct {
 	size     int64
 }
 
-func NewWriter(w io.Writer, title string) *Writer {
-	return &Writer{zip: zip.NewWriter(w), manifest: Manifest{Schema: Schema, Title: title, Files: map[string]string{}}}
+func NewWriter(w io.Writer, title, mode string) *Writer {
+	return &Writer{zip: zip.NewWriter(w), manifest: Manifest{Schema: Schema, Mode: mode, Title: title, Files: map[string]string{}}}
 }
 
 func (b *Writer) Add(name string, r io.Reader) error {
@@ -82,21 +86,38 @@ func (b *Writer) Add(name string, r io.Reader) error {
 	}
 	b.size += n
 	if b.size > Limit-(2<<20) {
-		return fmt.Errorf("%w：超过 1 GiB", ErrInvalid)
+		return fmt.Errorf("%w：超过 10 GiB", ErrInvalid)
 	}
 	b.manifest.Files[name] = hex.EncodeToString(hash.Sum(nil))
 	return nil
 }
 
+func (m Manifest) validScope() bool {
+	switch m.Mode {
+	case Share:
+		return len(m.Files) == 1 && m.Files["document.json"] != ""
+	case Private, Archive:
+		return true
+	}
+	return false
+}
+
 func (b *Writer) Finish() error {
-	if b.manifest.Files["document.json"] == "" {
+	if !b.manifest.validScope() || b.manifest.Files["document.json"] == "" {
 		return ErrInvalid
 	}
 	w, err := b.zip.Create("manifest.json")
 	if err != nil {
 		return err
 	}
-	if err = json.NewEncoder(w).Encode(b.manifest); err != nil {
+	raw, err := json.Marshal(b.manifest)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 2<<20 {
+		return ErrInvalid
+	}
+	if _, err = w.Write(raw); err != nil {
 		return err
 	}
 	return b.zip.Close()
@@ -141,6 +162,11 @@ func Extract(dest *os.Root, src io.ReaderAt, size int64) (Manifest, error) {
 				return m, ErrInvalid
 			}
 		}
+	}
+	// Legacy v1 manifests did not record the scope. Never guess it from
+	// the presence or absence of a video file.
+	if m.Mode != "" && !m.validScope() {
+		return m, ErrInvalid
 	}
 	if m.Schema != Schema || strings.TrimSpace(m.Title) == "" || len(m.Title) > 512 || len(m.Files)+1 != len(z.File) || m.Files["document.json"] == "" {
 		return m, ErrInvalid

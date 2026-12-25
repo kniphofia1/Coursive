@@ -12,12 +12,12 @@ import (
 
 // DocumentParsers takes a fresh snapshot per page. The Pi host rechecks
 // the active manifest inside the action call as well.
-func (p *Plugins) DocumentParsers(ctx context.Context) ([]pluginfabric.LocalDocumentParser, string) {
+func (p *Plugins) DocumentParsers(ctx context.Context) []pluginfabric.LocalDocumentParser {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	list, err := p.Resolved(ctx)
 	if err != nil {
-		return nil, ""
+		return nil
 	}
 	var bindings []pluginfabric.LocalDocumentParser
 	for _, h := range list.entries {
@@ -28,11 +28,7 @@ func (p *Plugins) DocumentParsers(ctx context.Context) ([]pluginfabric.LocalDocu
 			if v.Service != "document.parse" {
 				continue
 			}
-			provider := pluginfabric.MinerUProvider(pluginfabric.Availability{State: pluginfabric.StateReady})
-			provider.ID = h.ID + "/document.parse"
-			svc := &provider.Service
-			svc.Owner, svc.Title, svc.Version = h.ID, h.ID, v.Version
-			svc.Boundary, svc.Permissions, svc.Cost = pluginfabric.BoundaryLocal, []string{"library.read"}, pluginfabric.Cost{Tier: pluginfabric.CostFree}
+			provider := pluginfabric.LocalOCRProvider(h.ID, v.Version)
 			check := pluginfabric.New()
 			if check.Register(provider) != nil {
 				continue
@@ -56,5 +52,5 @@ func (p *Plugins) DocumentParsers(ctx context.Context) ([]pluginfabric.LocalDocu
 			break
 		}
 	}
-	return bindings, ""
+	return bindings
 }

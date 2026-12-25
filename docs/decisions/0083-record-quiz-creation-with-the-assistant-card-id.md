@@ -30,6 +30,6 @@ The index can be rebuilt, and deleting a quiz deliberately removes its JSON. The
 
 ## Links
 
-- [Quiz operation writer](../../daemon/internal/library/quiz_operations.go)
+- [Quiz operation writer](../../daemon/internal/courses/quiz_operations.go)
 - [Receipt and rollback regressions](../../daemon/internal/library/quiz_test.go)
 - [Assistant operation regressions](../../agent/src/operate.test.mjs)

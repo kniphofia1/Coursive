@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 )
 
@@ -30,12 +31,12 @@ func TestStudyCanvasKeepsPluginObjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.PluginObjects = []pluginfabric.CanvasObject{pluginCard("plugin-card-1")}
-	if _, err = l.SaveStudyCanvas(ctx, "one", d); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.SaveStudyCanvas(ctx, "one", d); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatalf("plugin objects below version 5 = %v", err)
 	}
 	d.Version = 5
 	// A knowledge edge may join a plugin object and a card.
-	d.Connections = []StudyConnection{{ID: "edge-1", From: "lecture", To: "plugin-card-1", Label: "来源"}}
+	d.Connections = []canvas.StudyConnection{{ID: "edge-1", From: "lecture", To: "plugin-card-1", Label: "来源"}}
 	saved, err := l.SaveStudyCanvas(ctx, "one", d)
 	if err != nil {
 		t.Fatal(err)
@@ -52,12 +53,12 @@ func TestStudyCanvasKeepsPluginObjects(t *testing.T) {
 	bad := saved
 	bad.PluginObjects = []pluginfabric.CanvasObject{pluginCard("plugin-card-1")}
 	bad.PluginObjects[0].SourceAnchors[0].EndMs = 10 // ends before it starts
-	if _, err = l.SaveStudyCanvas(ctx, "one", bad); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.SaveStudyCanvas(ctx, "one", bad); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatalf("invalid anchor = %v", err)
 	}
 	dup := saved
 	dup.PluginObjects = []pluginfabric.CanvasObject{pluginCard("lecture")}
-	if _, err = l.SaveStudyCanvas(ctx, "one", dup); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.SaveStudyCanvas(ctx, "one", dup); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatalf("id shared with a card = %v", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestStudyLearningFacetsSurviveSaveAndRejectInvalidRating(t *testing.T) {
 		t.Fatal(err)
 	}
 	again.Objects[0].SRS.History[0].Rating = 0
-	if _, err = lib.SaveStudyCanvas(t.Context(), "one", again); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = lib.SaveStudyCanvas(t.Context(), "one", again); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("invalid grade", err)
 	}
 	o.SourceAnchors[0].Selection = []byte(`{"kind":"subtitle","quote":"hello"}`)

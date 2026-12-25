@@ -9,15 +9,17 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 func TestTimelineRoundTrip(t *testing.T) {
-	chs := ParseTimeline("1. 00:10-05:30：课程定位与考核说明\n- 05:00-40:00: 板块构造\n乱七八糟的一行\n40:00-95:30：洋中脊  扩张\n")
+	chs := courses.ParseTimeline("1. 00:10-05:30：课程定位与考核说明\n- 05:00-40:00: 板块构造\n乱七八糟的一行\n40:00-95:30：洋中脊  扩张\n")
 	if len(chs) != 3 {
 		t.Fatalf("parsed %d chapters", len(chs))
 	}
-	out, err := NormalizeTimeline(chs, 100*60*1000)
+	out, err := courses.NormalizeTimeline(chs, 100*60*1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,10 +30,10 @@ func TestTimelineRoundTrip(t *testing.T) {
 		t.Fatalf("title %q", out[2].Title)
 	}
 	want := "00:00-05:00：课程定位与考核说明\n05:00-40:00：板块构造\n40:00-100:00：洋中脊 扩张\n"
-	if got := FormatTimeline(out); got != want {
+	if got := courses.FormatTimeline(out); got != want {
 		t.Fatalf("format:\n%s", got)
 	}
-	if _, err := NormalizeTimeline(nil, 0); err == nil {
+	if _, err := courses.NormalizeTimeline(nil, 0); err == nil {
 		t.Fatal("empty outline accepted")
 	}
 }
@@ -159,7 +161,7 @@ func TestTimelineEditLeavesFilesAndIndexIntactWhenManifestIsDamaged(t *testing.T
 		{"delete", func() error { return l.DeleteTimeline(ctx, lec.ID) }},
 	} {
 		t.Run(attempt.name, func(t *testing.T) {
-			if err := attempt.edit(); !errors.Is(err, ErrStudyInvalid) {
+			if err := attempt.edit(); !errors.Is(err, canvas.ErrStudyInvalid) {
 				t.Fatalf("damaged manifest edit error: %v", err)
 			}
 			if got, err := os.ReadFile(timeline); err != nil || string(got) != string(raw) {
@@ -183,7 +185,7 @@ func TestReindexRequiresConfirmedTimelineWithdrawal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := l.Abs(lec.Dir + "/" + timelineFilename)
+	file := l.Abs(lec.Dir + "/" + courses.TimelineFilename)
 	manifest := l.Abs(lec.Dir + "/lecture.json")
 	putManifest := func(raw string) {
 		t.Helper()
@@ -240,9 +242,9 @@ func TestReindexRequiresConfirmedTimelineWithdrawal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored lectureManifest
+	var restored courses.LectureManifest
 	if err := json.Unmarshal(data, &restored); err != nil || restored.ID != lec.ID ||
-		restored.CourseID != lec.CourseID || restored.Schema != lectureManifestSchema ||
+		restored.CourseID != lec.CourseID || restored.Schema != courses.LectureManifestSchema ||
 		restored.Timeline == nil || *restored.Timeline != "" || len(restored.Files) != 1 {
 		t.Fatalf("invalid replacement manifest: %s, %v", data, err)
 	}

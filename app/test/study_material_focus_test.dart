@@ -88,6 +88,22 @@ class FrameApi extends fixture.FixtureApi {
 }
 
 void main() {
+  testWidgets('a notebook can display a lecture card without a player', (
+    t,
+  ) async {
+    final api = fixture.FixtureApi(
+      (sheet()..cards.add(sample('lecture'))).json(),
+    );
+    await fixture.open(t, api, notebook: true);
+    expect(find.text(l10n.playerNoVideo), findsOneWidget);
+    await t.tap(find.byTooltip(l10n.studyOpenMaterial));
+    await t.pumpAndSettle();
+    expect(find.byTooltip(l10n.studySaveRecordingFrame), findsNothing);
+    expect(find.text(l10n.playerNoVideo), findsOneWidget);
+    await fixture.close(t);
+    api.close();
+  });
+
   testWidgets(
     'focused recording places the exact active caption and skips a gap',
     (t) async {

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestTranscriptCommitFailureRestoresFilesAndIndex(t *testing.T) {
@@ -176,13 +178,13 @@ func TestReindexWaitsForCompleteTranscriptAndConfirmedWithdrawal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srt := l.Abs(lec.Dir + "/" + transcriptSRT)
+	srt := l.Abs(lec.Dir + "/" + courses.TranscriptSRT)
 	raw, err := os.ReadFile(srt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	first, _, _ := strings.Cut(string(raw), "\n\n")
-	if len(ParseSRT(first)) != 1 || len(original) < 2 {
+	if len(courses.ParseSRT(first)) != 1 || len(original) < 2 {
 		t.Fatal("fixture did not produce a valid but incomplete subtitle file")
 	}
 	if err := os.WriteFile(srt, []byte(first+"\n\n"), 0600); err != nil {
@@ -213,14 +215,14 @@ func TestReindexWaitsForCompleteTranscriptAndConfirmedWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields["files"] = json.RawMessage("[]")
-	if err := writeJSON(manifest, fields); err != nil {
+	if err := vault.WriteJSON(manifest, fields); err != nil {
 		t.Fatal(err)
 	}
 	check(original) // Markdown has not been withdrawn yet.
 	if err := l.Store.DeleteAssets(ctx, lec.ID, "transcript"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(l.Abs(lec.Dir + "/" + transcriptMarkdown)); err != nil {
+	if err := os.Remove(l.Abs(lec.Dir + "/" + courses.TranscriptMarkdown)); err != nil {
 		t.Fatal(err)
 	}
 	check(nil) // Older segment-only indexes also retire.

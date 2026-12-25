@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestParseMetadataPublicationAndRemoval(t *testing.T) {
@@ -26,7 +28,7 @@ func TestParseMetadataPublicationAndRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed := ParsedDir(asset.Path)
+	parsed := canvas.ParsedDir(asset.Path)
 	md := parsed + "/full.md"
 	if err := os.Mkdir(l.Abs(parsed), 0o700); err != nil {
 		t.Fatal(err)
@@ -43,9 +45,9 @@ func TestParseMetadataPublicationAndRemoval(t *testing.T) {
 		}
 		return b
 	}
-	checkIndex := func(want *ParseInfo) {
+	checkIndex := func(want *canvas.ParseInfo) {
 		t.Helper()
-		got, err := l.coursewareAt(ctx, "one", asset.Path)
+		got, err := l.CoursewareAt(ctx, "one", asset.Path)
 		if err != nil || got.Bytes != asset.Bytes {
 			t.Fatalf("indexed asset = %+v, %v", got, err)
 		}
@@ -53,7 +55,7 @@ func TestParseMetadataPublicationAndRemoval(t *testing.T) {
 		if err := json.Compact(&compact, got.Meta); err != nil || !bytes.Contains(compact.Bytes(), []byte(`"future_metadata":{"kept":true}`)) {
 			t.Fatalf("asset metadata changed: %s", got.Meta)
 		}
-		parse := CoursewareInfo(got).Parse
+		parse := canvas.CoursewareInfo(got).Parse
 		if (parse == nil) != (want == nil) || (parse != nil && *parse != *want) {
 			t.Fatalf("parse state = %+v, want %+v", parse, want)
 		}
@@ -77,7 +79,7 @@ func TestParseMetadataPublicationAndRemoval(t *testing.T) {
 		}
 		run()
 	}
-	info := &ParseInfo{State: "done", Pages: 2, MD: md, At: 100}
+	info := &canvas.ParseInfo{State: "done", Pages: 2, MD: md, At: 100}
 	before := readManifest()
 	withBlockedManifest(func() {
 		if err := l.SetParse(ctx, asset, info); err == nil {

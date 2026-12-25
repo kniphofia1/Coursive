@@ -36,7 +36,7 @@ func TestRecentCanvasesUseRealVisitsAndPreservePriorPlayback(t *testing.T) {
 	if err = l.VisitCanvas(ctx, "lecture", "missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	if err = l.VisitCanvas(ctx, "notebook", "../escape"); !errors.Is(err, ErrStudyInvalid) {
+	if err = l.VisitCanvas(ctx, "notebook", "../escape"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	if err = l.VisitCanvas(ctx, "lecture", "one"); err != nil {

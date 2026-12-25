@@ -217,24 +217,9 @@ Plugin Registry 维护 `installed / enabled / resolving / ready / degraded / fai
 
 禁用/卸载/依赖失效：当前插件页完成页面退出动画 → 返回最近一个有效宿主页 → 取消订阅及 action → 可选恢复书签；不能留下空白页或不能退出的 Navigator。
 
-### 7.3 UI Slot 目录（第一批）
+### 7.3 UI Slot 目录
 
-| Slot ID | 用途 | 策略 |
-|---|---|---|
-| `app.navigation.entries` | 导航额外入口 | `list`，可固定/隐藏 |
-| `app.main.pages` | 插件完整页面 | `keyed`，按 routeKey |
-| `course.detail.sections` | 课程内容分段 | `list`，可折叠 |
-| `course.header.actions` | 课程顶部动作 | `list`，限制可见数量 |
-| `player.controls.trailing` | 播放控制扩展 | `list`，不影响核心播放 |
-| `player.transcript.after` | 字幕后置注释 | `list`，按片段作用域 |
-| `canvas.toolbar.tools` | 新画布工具 | `list`，触控笔优先 |
-| `canvas.card.actions` | 卡片动作 | `list`，传入选中对象上下文 |
-| `canvas.card.renderer` | 特定卡片类型渲染 | `keyed/chain`，失败回退 |
-| `canvas.overlay` | 画布非持久浮层 | `list`，限制层级 |
-| `assistant.message.after` | 回复尾部增强 | `list`，不修改消息正文 |
-| `assistant.tool.result` | 工具结果展示 | `keyed`，按 tool/result type |
-| `assistant.composer.actions` | 输入框快捷入口 | `list`，移动端折叠 |
-| `settings.sections` | 插件设置 | `list`，独立权限域 |
+可安装的目标及组合模式由[清单 Schema](schemas/plugin-manifest.v3.schema.json) 的 `$defs.slot` 定义。可用出口见[插件指南](plugin-v3-guide.md#3-pages-navigation-and-slots)。
 
 ### 7.4 Slot 语义及冲突规则
 

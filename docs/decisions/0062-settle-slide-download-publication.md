@@ -32,6 +32,6 @@ Writing directly leaves partly installed files when indexing fails. Replacing a 
 
 ## Links
 
-- [Slide publication](../../daemon/internal/library/lecture_slide_download.go)
+- [Slide publication](../../daemon/internal/courses/lecture_slide_download.go)
 - [Slide publication and recovery regressions](../../daemon/internal/library/lecture_slide_download_test.go)
 - [Downloaded media removal](0060-settle-downloaded-media-removal.md)

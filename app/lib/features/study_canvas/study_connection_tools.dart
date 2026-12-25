@@ -1,88 +1,114 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_tool_widgets.dart';
+import '../../l10n/l10n.dart';
+import 'canvas_snap.dart';
+import 'canvas_pointer_contacts.dart';
 
-enum _EdgePanel { label, color, direction }
+import 'dart:math' as math;
+import 'dart:ui';
 
-extension _StudyConnectionTools on StudyCanvasState {
-  StudyCard? _editableConnectionCard(StudyDocument d, String id) {
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+
+import 'study_agent_ui.dart';
+import 'study_interaction_widgets.dart';
+import 'study_document.dart';
+import 'study_transform.dart';
+
+
+
+mixin StudyConnectionTools on EditingBase {
+  @override
+  StudyCard? editableConnectionCard(StudyDocument d, String id) {
     final c = d.cardById(id);
     return c != null && c.onCanvas && d.editable(c.layer) ? c : null;
   }
 
-  bool _beginConnectionPress(
-    PointerDownEvent e,
-    StudyDocument d,
-    Offset point,
-  ) {
+  @override
+  bool beginConnectionPress(PointerDownEvent e, StudyDocument d, Offset point) {
     if (e.buttons != kPrimaryButton ||
         e.kind == PointerDeviceKind.invertedStylus ||
         d.connections.isEmpty ||
-        d
-            .pluginsIn(Rect.fromCircle(center: point, radius: .01))
-            .any((o) => o.rect.contains(point))) {
+        d.pluginsIn(Rect.fromCircle(center: point, radius: .01)).any((o) => o.rect.contains(point))) {
       return false;
     }
-    final hit = _connectionAt(d, point);
-    if (hit == null) return false;
-    final link = hit.link;
-    final from = _editableConnectionCard(d, link.from);
-    final to = _editableConnectionCard(d, link.to);
-    final fixed = from == null || to == null
-        ? null
-        : hit.fromEnd
-        ? to
-        : from;
-    final edge = hit.fromEnd ? link.toEdge : link.fromEdge;
-    _links.begin(
-      LinkPress(
-        e.pointer,
-        e.position,
-        d,
-        fixed,
-        edge ??
-            (fixed == null
-                ? StudyCardEdge.left
-                : StudyCardTransform(fixed).nearestEdge(hit.fixedPoint)),
-        slop: e.kind == PointerDeviceKind.touch ? kTouchSlop : 6,
-        reconnect: (link: link, fromEnd: hit.fromEnd),
-      ),
-    );
+    final link = connectionAt(d, point);
+    if (link == null) return false;
+    links.begin(LinkPress(e.pointer, e.position, d, null, StudyCardEdge.left,
+        slop: e.kind == PointerDeviceKind.touch ? kTouchSlop : 6, body: link));
     return true;
   }
 
-  void _dismissConnection() => _update(() {
-    _editingConnectionId = null;
-    _edgePanel = null;
+  PointerEvent _local(PointerEvent event) {
+    final surface = canvasScope.input.inputSurface.currentContext!.findRenderObject() as RenderBox;
+    return event.transformed(Matrix4.inverted(surface.getTransformTo(null)));
+  }
+
+  Widget _endpoint(StudyDocument d, StudyConnection link, bool fromEnd, Offset fixedPoint) {
+    final chrome = StudyChrome.of(context);
+    return Tooltip(
+      message: fromEnd ? l10n.studyCanvasReconnectStart : l10n.studyCanvasReconnectEnd,
+      child: Listener(
+        key: ValueKey(fromEnd ? 'canvas-reconnect-from' : 'canvas-reconnect-to'),
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) {
+          if (event.buttons != kPrimaryButton || event.kind == PointerDeviceKind.invertedStylus) return;
+          final fixed = editableConnectionCard(d, fromEnd ? link.to : link.from);
+          if (fixed == null || document != d || d.connectionById(link.id) != link) return;
+          if (!canvasScope.input.routeContact(_local(event) as PointerDownEvent)) return;
+          canvasScope.input.contacts.claim(CanvasGesture.connectionDragging);
+          final edge = fromEnd ? link.toEdge : link.fromEdge;
+          links.begin(LinkPress(event.pointer, event.position, d, fixed,
+              edge ?? StudyCardTransform(fixed).nearestEdge(fixedPoint),
+              reconnect: (link: link, fromEnd: fromEnd)));
+        },
+        onPointerMove: (event) => canvasScope.input.move(_local(event) as PointerMoveEvent),
+        onPointerUp: (event) => canvasScope.input.up(_local(event)),
+        onPointerCancel: (event) => canvasScope.input.up(_local(event)),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: SizedBox.square(dimension: 36, child: Center(child: CanvasAppear(
+            child: Container(width: 14, height: 14,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: chrome.paper,
+                  border: Border.all(color: chrome.accent, width: 2.5))),
+          ))),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dismissConnection() => update(() {
+    editingConnectionId = null;
+    edgePanel = null;
   });
 
-  Widget _connectionControls(StudyDocument d) {
-    final link = d.connectionById(_editingConnectionId!);
+  @override
+  Widget connectionControls(StudyDocument d) {
+    final link = d.connectionById(editingConnectionId!);
     if (link == null) return const SizedBox.shrink();
-    final endpoints = _ConnectionEndpoints(d);
+    final endpoints = CanvasConnectionEndpoints(d);
     final from = endpoints.bounds(link.from), to = endpoints.bounds(link.to);
     if (from == null || to == null) return const SizedBox.shrink();
-    final editable = _editableConnectionCard(d, link.from) != null &&
-        _editableConnectionCard(d, link.to) != null;
+    final editable =
+        editableConnectionCard(d, link.from) != null && editableConnectionCard(d, link.to) != null;
     return Positioned.fill(
       child: AnimatedBuilder(
-        animation: _camera,
+        animation: canvasScope.viewport.cameraRevision,
         builder: (_, _) {
-          final curve = _connectionPaths(
+          final curve = connectionPaths(
             d,
             endpoints,
-            _visibleWorld,
+            canvasScope.viewport.visibleWorld,
             links: [link],
           ).firstOrNull;
-          final metric = curve?.path.computeMetrics().firstOrNull;
-          final middle = metric
-              ?.getTangentForOffset(metric.length / 2)
-              ?.position;
+          final metric = curve?.geometry.metric;
+          final middle = metric?.getTangentForOffset(metric.length / 2)?.position;
           if (middle == null) return const SizedBox.shrink();
           final anchor = middle * d.zoom + d.camera;
-          final view = Offset.zero & _viewport;
-          if (!curve!.path
-              .getBounds()
-              .inflate(12 / d.zoom)
-              .overlaps(_visibleWorld)) {
+          final view = Offset.zero & canvasScope.viewport.size;
+          if (!curve!.geometry.bounds.inflate(12 / d.zoom).overlaps(canvasScope.viewport.visibleWorld)) {
             return const SizedBox.shrink();
           }
           Offset inside(Offset p, double w, double h) => Offset(
@@ -90,15 +116,12 @@ extension _StudyConnectionTools on StudyCanvasState {
             p.dy.clamp(8.0, math.max(8.0, view.height - h - 8)),
           );
           // Keep the controls near the visible line even when an endpoint is offscreen.
-          final top = curve.path.getBounds().top * d.zoom + d.camera.dy;
+          final top = curve.geometry.bounds.top * d.zoom + d.camera.dy;
           final width = editable ? 164.0 : 36.0;
           final bar = inside(
             Offset(
               anchor.dx - width / 2,
-              math.max(
-                64.0,
-                math.min(anchor.dy - 58, math.max(top - 42, anchor.dy - 110)),
-              ),
+              math.max(64.0, math.min(anchor.dy - 58, math.max(top - 42, anchor.dy - 110))),
             ),
             width,
             80,
@@ -109,12 +132,11 @@ extension _StudyConnectionTools on StudyCanvasState {
             }
             d.checkpointConnection(link.id);
             action();
-            _update(() => _edgePanel = null);
+            update(() => edgePanel = null);
             d.changed();
           }
 
-          void panel(_EdgePanel next) =>
-              _update(() => _edgePanel = _edgePanel == next ? null : next);
+          void panel(CanvasEdgePanel next) => update(() => edgePanel = edgePanel == next ? null : next);
           final chrome = StudyChrome.of(context);
           Widget surface(Widget child) => Material(
             color: chrome.paper,
@@ -127,34 +149,22 @@ extension _StudyConnectionTools on StudyCanvasState {
             clipBehavior: Clip.antiAlias,
             child: child,
           );
-          Widget button(
-            String title,
-            IconData icon,
-            VoidCallback action, {
-            bool active = false,
-          }) => IconButton(
-            tooltip: title,
-            onPressed: action,
-            icon: Icon(icon, size: 17),
-            style:
-                _canvasToolFeedback(
-                  context,
-                  color: active ? chrome.accent : chrome.inkSoft,
-                ).merge(
+          Widget button(String title, IconData icon, VoidCallback action, {bool active = false}) =>
+              IconButton(
+                tooltip: title,
+                onPressed: action,
+                icon: Icon(icon, size: 17),
+                style: canvasToolFeedback(context, color: active ? chrome.accent : chrome.inkSoft).merge(
                   IconButton.styleFrom(
-                    backgroundColor: active
-                        ? chrome.accent.withValues(alpha: .1)
-                        : Colors.transparent,
+                    backgroundColor: active ? chrome.accent.withValues(alpha: .1) : Colors.transparent,
                     padding: EdgeInsets.zero,
                     minimumSize: const Size.square(32),
                     fixedSize: const Size.square(32),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(4),
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                   ),
                 ),
-          );
+              );
           final directions = {
             'none': l10n.studyConnectionNone,
             'forward': l10n.studyConnectionForward,
@@ -169,10 +179,14 @@ extension _StudyConnectionTools on StudyCanvasState {
             0xff487eaf: const Color(0xff487eaf),
             0xff9864a3: const Color(0xff9864a3),
           };
-          Widget at(Offset p, Widget child) =>
-              Positioned(left: p.dx, top: p.dy, child: child);
+          Widget at(Offset p, Widget child) => Positioned(left: p.dx, top: p.dy, child: child);
           return Stack(
             children: [
+              if (editable)
+                for (final start in [true, false])
+                  at(canvasScope.viewport.toScreen(start ? curve.geometry.start : curve.geometry.end) -
+                      const Offset(18, 18),
+                    _endpoint(d, link, start, start ? curve.geometry.end : curve.geometry.start)),
               at(
                 bar,
                 surface(
@@ -182,25 +196,21 @@ extension _StudyConnectionTools on StudyCanvasState {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (editable)
-                          button(
-                            l10n.studyConnectionRemove,
-                            Icons.delete_outline,
-                            () {
-                              change(() => d.connections.removeAt(d.connectionSlot(link.id)));
-                              _dismissConnection();
-                            },
-                          ),
+                          button(l10n.studyConnectionRemove, Icons.delete_outline, () {
+                            change(() => d.connections.removeAt(d.connectionSlot(link.id)));
+                            dismissConnection();
+                          }),
                         if (editable)
                           button(
                             l10n.commonColor,
                             Icons.palette_outlined,
-                            () => panel(_EdgePanel.color),
-                            active: _edgePanel == _EdgePanel.color,
+                            () => panel(CanvasEdgePanel.color),
+                            active: edgePanel == CanvasEdgePanel.color,
                           ),
                         button(
                           l10n.studyConnectionFit,
                           Icons.zoom_out_map,
-                          () => _fitBounds(from.expandToInclude(to)),
+                          () => canvasScope.viewport.fitBounds(from.expandToInclude(to)),
                         ),
                         if (editable)
                           button(
@@ -210,22 +220,22 @@ extension _StudyConnectionTools on StudyCanvasState {
                                 : link.direction == 'none'
                                 ? Icons.remove
                                 : Icons.arrow_forward,
-                            () => panel(_EdgePanel.direction),
-                            active: _edgePanel == _EdgePanel.direction,
+                            () => panel(CanvasEdgePanel.direction),
+                            active: edgePanel == CanvasEdgePanel.direction,
                           ),
                         if (editable)
                           button(
                             l10n.studyConnectionLabel,
                             Icons.edit_outlined,
-                            () => panel(_EdgePanel.label),
-                            active: _edgePanel == _EdgePanel.label,
+                            () => panel(CanvasEdgePanel.label),
+                            active: edgePanel == CanvasEdgePanel.label,
                           ),
                       ],
                     ),
                   ),
                 ),
               ),
-              if (_edgePanel == _EdgePanel.color && editable)
+              if (edgePanel == CanvasEdgePanel.color && editable)
                 at(
                   inside(bar + const Offset(0, 39), 200, 32),
                   surface(
@@ -235,32 +245,21 @@ extension _StudyConnectionTools on StudyCanvasState {
                         for (final entry in colors.entries)
                           IconButton(
                             key: ValueKey('connection-color-${entry.key}'),
-                            style: _canvasToolFeedback(context)
-                                .copyWith(backgroundBuilder: _artworkFeedback),
+                            style: canvasToolFeedback(context).copyWith(backgroundBuilder: artworkFeedback),
                             tooltip: entry.key == 0
                                 ? l10n.studyDefaultLineColor
                                 : '#${entry.key.toRadixString(16).substring(2)}',
                             padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 28,
-                              height: 32,
-                            ),
+                            constraints: const BoxConstraints.tightFor(width: 28, height: 32),
                             onPressed: () => entry.key == link.color
-                                ? panel(_EdgePanel.color)
+                                ? panel(CanvasEdgePanel.color)
                                 : change(() => link.color = entry.key),
                             icon: DecoratedBox(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: entry.value,
-                              ),
+                              decoration: BoxDecoration(shape: BoxShape.circle, color: entry.value),
                               child: SizedBox.square(
                                 dimension: 17,
                                 child: entry.key == link.color
-                                    ? const Icon(
-                                        Icons.check,
-                                        size: 13,
-                                        color: Colors.white,
-                                      )
+                                    ? const Icon(Icons.check, size: 13, color: Colors.white)
                                     : null,
                               ),
                             ),
@@ -269,7 +268,7 @@ extension _StudyConnectionTools on StudyCanvasState {
                     ),
                   ),
                 ),
-              if (_edgePanel == _EdgePanel.direction && editable)
+              if (edgePanel == CanvasEdgePanel.direction && editable)
                 at(
                   inside(bar + const Offset(75, 39), 96, 108),
                   surface(
@@ -277,16 +276,15 @@ extension _StudyConnectionTools on StudyCanvasState {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         for (final entry in directions.entries)
-                          _CanvasInkTool(
+                          CanvasInkTool(
                             onTap: () => entry.key == link.direction
-                                ? panel(_EdgePanel.direction)
+                                ? panel(CanvasEdgePanel.direction)
                                 : change(() => link.direction = entry.key),
                             child: SizedBox(
                               width: 96,
                               height: 34,
                               child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceEvenly,
+                                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                                 children: [
                                   Text(entry.value),
                                   SizedBox(
@@ -303,16 +301,9 @@ extension _StudyConnectionTools on StudyCanvasState {
                     ),
                   ),
                 ),
-              if (_edgePanel == _EdgePanel.label && editable)
+              if (edgePanel == CanvasEdgePanel.label && editable)
                 at(
-                  inside(
-                    Offset(
-                      anchor.dx - 110,
-                      math.max(anchor.dy - 15, bar.dy + 40),
-                    ),
-                    220,
-                    32,
-                  ),
+                  inside(Offset(anchor.dx - 110, math.max(anchor.dy - 15, bar.dy + 40)), 220, 32),
                   SizedBox(
                     width: 220,
                     child: Center(
@@ -331,16 +322,13 @@ extension _StudyConnectionTools on StudyCanvasState {
                               counterText: '',
                               isDense: true,
                               border: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 7,
-                              ),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                             ),
                             onFieldSubmitted: (value) {
                               final label = value.trim();
-                              if (label == link.label &&
-                                  link.showLabel == label.isNotEmpty) {
-                                panel(_EdgePanel.label);
+                              if (!checkCanvasLabel(context, label)) return;
+                              if (label == link.label && link.showLabel == label.isNotEmpty) {
+                                panel(CanvasEdgePanel.label);
                                 return;
                               }
                               change(() {

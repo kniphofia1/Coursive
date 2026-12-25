@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -40,6 +41,7 @@ func reviewFixture(t *testing.T) (*Library, []store.Segment) {
 	}
 	return lib, segs
 }
+
 func TestTranscriptReviewPreservesOriginalAndSurvivesReload(t *testing.T) {
 	lib, segs := reviewFixture(t)
 	ctx := context.Background()
@@ -48,7 +50,7 @@ func TestTranscriptReviewPreservesOriginalAndSurvivesReload(t *testing.T) {
 	for _, f := range []string{"transcript.srt", "transcript.md"} {
 		originals[f], _ = os.ReadFile(lib.Abs(lec.Dir + "/" + f))
 	}
-	in := TranscriptReview{RunID: "a", Fingerprint: TranscriptFingerprint(segs), State: "running", Total: 1, Model: "p/m", Suggestions: []TranscriptSuggestion{{Segment: 0, Original: "页表缓冲", Guess: "快表 TLB", Reason: "疑似术语误识别", Evidence: "邻近原文：TLB 用于缓存地址转换。"}}}
+	in := courses.TranscriptReview{RunID: "a", Fingerprint: courses.TranscriptFingerprint(segs), State: "running", Total: 1, Model: "p/m", Suggestions: []courses.TranscriptSuggestion{{Segment: 0, Original: "页表缓冲", Guess: "快表 TLB", Reason: "疑似术语误识别", Evidence: "邻近原文：TLB 用于缓存地址转换。"}}}
 	got, e := lib.SaveTranscriptReview(ctx, "one", "", in)
 	if e != nil {
 		t.Fatal(e)
@@ -98,30 +100,59 @@ func TestTranscriptReviewPreservesOriginalAndSurvivesReload(t *testing.T) {
 	if e != nil || !got.Stale {
 		t.Fatal("stale review not identified", got, e)
 	}
-	if _, e = lib.SaveTranscriptReview(ctx, "one", "", in); !errors.Is(e, ErrReviewConflict) {
+	if _, e = lib.SaveTranscriptReview(ctx, "one", "", in); !errors.Is(e, courses.ErrReviewConflict) {
 		t.Fatal("stale writer accepted", e)
 	}
 }
+
 func TestTranscriptReviewRejectsUnanchoredAndOverlappingGuesses(t *testing.T) {
 	_, segs := reviewFixture(t)
-	good := TranscriptSuggestion{Segment: 0, Original: "页表缓冲", Guess: "快表", Reason: "同音疑点", Evidence: "TLB"}
+	good := courses.TranscriptSuggestion{Segment: 0, Original: "页表缓冲", Guess: "快表", Reason: "同音疑点", Evidence: "TLB"}
 	cases := []struct {
 		name string
-		rows []TranscriptSuggestion
+		rows []courses.TranscriptSuggestion
 	}{
-		{"unknown segment", []TranscriptSuggestion{{Segment: 44, Original: "页表缓冲", Guess: "快表", Reason: "x", Evidence: "x"}}},
-		{"wrong original", []TranscriptSuggestion{{Segment: 0, Original: "原文不存在", Guess: "快表", Reason: "x", Evidence: "x"}}},
-		{"overlap", []TranscriptSuggestion{good, {Segment: 0, Original: "页表", Guess: "快表", Reason: "x", Evidence: "x"}}},
+		{"unknown segment", []courses.TranscriptSuggestion{{Segment: 44, Original: "页表缓冲", Guess: "快表", Reason: "x", Evidence: "x"}}},
+		{"wrong original", []courses.TranscriptSuggestion{{Segment: 0, Original: "原文不存在", Guess: "快表", Reason: "x", Evidence: "x"}}},
+		{"overlap", []courses.TranscriptSuggestion{good, {Segment: 0, Original: "页表", Guess: "快表", Reason: "x", Evidence: "x"}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if _, e := ValidateSuggestions(segs, c.rows); e == nil {
+			if _, e := courses.ValidateSuggestions(segs, c.rows); e == nil {
 				t.Fatal("invalid suggestion accepted")
 			}
 		})
 	}
 	repeated := []store.Segment{{Text: "页表和页表"}}
-	if _, e := ValidateSuggestions(repeated, []TranscriptSuggestion{{Original: "页表", Guess: "快表", Reason: "x", Evidence: "x"}}); e == nil {
+	if _, e := courses.ValidateSuggestions(repeated, []courses.TranscriptSuggestion{{Original: "页表", Guess: "快表", Reason: "x", Evidence: "x"}}); e == nil {
 		t.Fatal("ambiguous occurrence accepted")
 	}
+}
+
+func reopenNative(t *testing.T, l *Library) *Library {
+	t.Helper()
+	other, e := Open(l.Root, l.Store)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return other
+}
+
+func lectureBoard(t *testing.T, l *Library, id string) string {
+	t.Helper()
+	board, err := l.CanvasForLecture(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return board
+}
+
+func boardDir(t *testing.T, l *Library, id string) string {
+	t.Helper()
+	g := l.Native.Snapshot()
+	b, ok := g.Canvases[id]
+	if !ok {
+		t.Fatalf("missing canvas %q", id)
+	}
+	return b.Dir(g.Spaces[b.SpaceID])
 }

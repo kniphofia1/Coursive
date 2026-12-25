@@ -80,7 +80,7 @@ class _MirrorsPageState extends State<MirrorsPage> {
       widget.changed?.call();
       return true;
     } catch (e) {
-      if (mounted) showSnack(context, e is ApiError ? e.message : '$e');
+      if (mounted) showToast(context, e is ApiError ? e.message : '$e', kind: ToastKind.error);
       return false;
     } finally {
       if (mounted) setState(() => _busy = _testing = false);

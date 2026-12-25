@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/pdftest"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
@@ -56,7 +56,22 @@ func TestDrawerReadsWorksheetAndPreservesLaterWork(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	id := strings.TrimPrefix(canvas.ID, "nb:")
+	// Folder materials are shared within a Space. Give the other canvas
+	// its own Space so both originals exist under the same relative name.
+	root, e := os.OpenRoot(s.Lib.Root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	catalog := s.Lib.Native
+	target, e := catalog.AddSpace(root, catalog.Snapshot().Format.NewSpace("other", "其他空间"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = catalog.MoveCanvas(ctx, root, other.ID, target.ID, nil); e != nil {
+		t.Fatal(e)
+	}
+	id := canvas.ID
 	pdf := filepath.Join(t.TempDir(), "worksheet.pdf")
 	pdftest.WriteCircuitWorksheet(t, pdf)
 	raw, e := os.ReadFile(pdf)
@@ -75,8 +90,8 @@ func TestDrawerReadsWorksheetAndPreservesLaterWork(t *testing.T) {
 	card.ID = "sheet"
 	card.Layer = "main"
 	card.Page = 2
-	d.Layers = append(d.Layers, library.StudyLayer{ID: "hidden", Name: "hidden", Visible: false})
-	d.Objects = append(d.Objects, card, library.StudyObject{ID: "note", Type: "text", Layer: "main", Title: "文字笔记", Text: "notes", W: 120, H: 80}, library.StudyObject{ID: "private", Type: "text", Layer: "hidden", Title: "hidden title", Text: "hidden body", W: 120, H: 80})
+	d.Layers = append(d.Layers, board.StudyLayer{ID: "hidden", Name: "hidden", Visible: false})
+	d.Objects = append(d.Objects, card, board.StudyObject{ID: "note", Type: "text", Layer: "main", Title: "文字笔记", Text: "notes", W: 120, H: 80}, board.StudyObject{ID: "private", Type: "text", Layer: "hidden", Title: "hidden title", Text: "hidden body", W: 120, H: 80})
 	d, e = s.Lib.NotebookCanvas(ctx, id, &d)
 	if e != nil {
 		t.Fatal(e)
@@ -153,9 +168,9 @@ func TestDrawerReadsWorksheetAndPreservesLaterWork(t *testing.T) {
 	}
 	ops := []any{map[string]any{"op": "add", "id": "summary", "layer": "main", "title": "解题笔记", "text": "核对输出。", "x": 600, "y": 100, "sources": []any{token}}, map[string]any{"op": "add_quiz_card", "id": "practice", "quiz_id": quiz["quiz_id"], "title": "练习", "x": 600, "y": 450, "layer": "main"}}
 	proposal := map[string]any{"title": "讲解与练习", "base": m["base"], "operations": ops}
-	tool("propose_canvas_changes", "", proposal, 403)
-	call("POST", base+"/workspace/propose_canvas_changes"+strings.Replace(q, "run1", "another", 1)+"&edit=1", proposal, 403)
-	receipt := tool("propose_canvas_changes", "&edit=1&auto_apply=1", proposal, 200)
+	tool("propose", "", proposal, 403)
+	call("POST", base+"/workspace/propose"+strings.Replace(q, "run1", "another", 1)+"&edit=1", proposal, 403)
+	receipt := tool("propose", "&edit=1&auto_apply=1", proposal, 200)
 	if receipt["state"] != "accepted" {
 		t.Fatal(receipt)
 	}
@@ -163,7 +178,7 @@ func TestDrawerReadsWorksheetAndPreservesLaterWork(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	d.Strokes = append(d.Strokes, library.StudyStroke{ID: "later", Layer: "main", Anchor: "summary", Tool: "pen", Width: 2, Points: [][3]float64{{610, 110, 1}, {620, 115, 1}}})
+	d.Strokes = append(d.Strokes, board.StudyStroke{ID: "later", Layer: "main", Anchor: "summary", Tool: "pen", Width: 2, Points: [][3]float64{{610, 110, 1}, {620, 115, 1}}})
 	d, e = s.Lib.NotebookCanvas(ctx, id, &d)
 	if e != nil {
 		t.Fatal(e)
@@ -192,8 +207,8 @@ func TestDrawerReadsLatestRevisionAndReviewsBeforeWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := strings.TrimPrefix(canvas.ID, "nb:")
-	document := func(next *library.StudyDocument) library.StudyDocument {
+	id := canvas.ID
+	document := func(next *board.StudyDocument) board.StudyDocument {
 		t.Helper()
 		d, err := s.Lib.NotebookCanvas(s.Ctx, id, next)
 		if err != nil {
@@ -202,7 +217,7 @@ func TestDrawerReadsLatestRevisionAndReviewsBeforeWriting(t *testing.T) {
 		return d
 	}
 	d := document(nil)
-	d.Objects = append(d.Objects, library.StudyObject{ID: "note", Type: "text", Layer: "main", Text: "first", W: 120, H: 80})
+	d.Objects = append(d.Objects, board.StudyObject{ID: "note", Type: "text", Layer: "main", Text: "first", W: 120, H: 80})
 	d = document(&d)
 	base := "/api/canvases/" + url.PathEscape(canvas.ID)
 	call := drawerTestClient(t, s)
@@ -215,7 +230,7 @@ func TestDrawerReadsLatestRevisionAndReviewsBeforeWriting(t *testing.T) {
 	}
 	original := read()
 	d.Objects[0].Text = "learner revision"
-	d.Strokes = append(d.Strokes, library.StudyStroke{ID: "ink", Tool: "pen", Layer: "main", Width: 2, Points: [][3]float64{{0, 0, 1}, {10, 10, 1}}})
+	d.Strokes = append(d.Strokes, board.StudyStroke{ID: "ink", Tool: "pen", Layer: "main", Width: 2, Points: [][3]float64{{0, 0, 1}, {10, 10, 1}}})
 	document(&d)
 	before := document(nil)
 	fresh := read()
@@ -224,7 +239,7 @@ func TestDrawerReadsLatestRevisionAndReviewsBeforeWriting(t *testing.T) {
 	}
 	op := map[string]any{"op": "add", "id": "summary", "title": "Summary", "text": "Reviewed note", "layer": "main", "x": 300, "y": 50, "sources": []any{fresh["source_token"]}}
 	proposal := map[string]any{"base": d.BaseHash, "title": "Review", "operations": []any{op}}
-	route := workspace + "propose_canvas_changes" + run + "&edit=1"
+	route := workspace + "propose" + run + "&edit=1"
 	call("POST", route, proposal, 409)
 	proposal["base"] = before.BaseHash
 	op["sources"] = []any{original["source_token"]}
@@ -237,7 +252,7 @@ func TestDrawerReadsLatestRevisionAndReviewsBeforeWriting(t *testing.T) {
 	call("POST", "/api/desk/notebook/"+id+"/drafts/"+receipt["task"].(string)+"/accepted", nil, 200)
 	after := document(nil)
 	if after.Revision <= before.Revision || len(after.Objects) != len(before.Objects)+1 ||
-		!slices.ContainsFunc(after.Objects, func(c library.StudyObject) bool { return c.ID == "summary" && c.Text == "Reviewed note" }) ||
+		!slices.ContainsFunc(after.Objects, func(c board.StudyObject) bool { return c.ID == "summary" && c.Text == "Reviewed note" }) ||
 		!reflect.DeepEqual(after.Strokes, before.Strokes) {
 		t.Fatal("confirmation did not apply the reviewed card and preserve ink")
 	}
@@ -256,17 +271,9 @@ func TestDrawerCourseResourcesRespectCanvasPacks(t *testing.T) {
 	ctx := s.Ctx
 	for _, course := range []string{"selected", "other"} {
 		lecture := course + "-lesson"
-		dir := "courses/" + course
-		file := dir + "/slides.pdf"
-		if err := s.St.UpsertCourse(ctx, store.Course{ID: course, Title: course}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.St.SetCourseDir(ctx, course, dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.St.UpsertLectures(ctx, []store.Lecture{{ID: lecture, CourseID: course, Title: "演示课"}}); err != nil {
-			t.Fatal(err)
-		}
+		seedCourse(t, s, course, course)
+		lec := seedLecture(t, s, course, lecture, "演示课")
+		file := lec.Dir + "/slides.pdf"
 		if err := s.St.PutAsset(ctx, store.Asset{LectureID: lecture, Kind: "courseware", Path: file}); err != nil {
 			t.Fatal(err)
 		}

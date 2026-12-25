@@ -17,6 +17,7 @@ export async function replaceFile(path, contents, mode = 0o600) {
 			try {
 				await file.writeFile(bytes);
 				await file.chmod(mode);
+				await file.sync();
 			} finally {
 				await file.close();
 			}
@@ -37,5 +38,6 @@ export async function replaceFile(path, contents, mode = 0o600) {
 
 // Owners closing a store can discard it once all previously submitted writes finish.
 export async function settleFileWrites(path) {
+	// The submitter observes any failure. Closing waits for completion only.
 	await pending.get(resolve(path))?.catch(() => {});
 }

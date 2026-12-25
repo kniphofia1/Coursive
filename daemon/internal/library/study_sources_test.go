@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/walkerkiller/coursive/daemon/internal/store"
 	"image"
 	"image/color"
 	"image/png"
@@ -13,6 +12,10 @@ import (
 	"path"
 	"strings"
 	"testing"
+
+	boardpkg "github.com/walkerkiller/coursive/daemon/internal/canvas"
+
+	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 func snapshotPNG(t *testing.T) []byte {
@@ -25,19 +28,24 @@ func snapshotPNG(t *testing.T) []byte {
 	}
 	return b.Bytes()
 }
+
 func TestSnapshotImmutabilityAndConversationV2(t *testing.T) {
 	l, _ := reviewFixture(t)
 	ctx := context.Background()
 	pngBytes := snapshotPNG(t)
-	selection := StudySnapshotSelection{Bounds: []float64{10, 20, 240, 160}, Sources: []StudyAnchor{{WorkspaceID: "one", ID: "a", ObjectID: "old-card"}, {WorkspaceID: "one", ID: "b", ObjectID: "second-card"}}}
+	canvas, err := l.CanvasForLecture(ctx, "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := boardpkg.StudySnapshotSelection{Bounds: []float64{10, 20, 240, 160}, Sources: []boardpkg.StudyAnchor{{WorkspaceID: canvas, ID: "a", ObjectID: "old-card"}, {WorkspaceID: canvas, ID: "b", ObjectID: "second-card"}}}
 	a, e := l.SaveStudyAttachment(ctx, "one", bytes.NewReader(pngBytes), selection)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if a.Width != 24 || a.Height != 16 || a.SHA256 != studyHash(string(pngBytes)) || len(a.Selection.Sources) != 2 {
+	if a.Width != 24 || a.Height != 16 || a.SHA256 != boardpkg.StudyHash(string(pngBytes)) || len(a.Selection.Sources) != 2 {
 		t.Fatal(a)
 	}
-	for _, bad := range [][]byte{[]byte("not PNG"), append(pngBytes, make([]byte, StudyAttachmentLimit)...)} {
+	for _, bad := range [][]byte{[]byte("not PNG"), append(pngBytes, make([]byte, boardpkg.StudyAttachmentLimit)...)} {
 		if _, e := l.SaveStudyAttachment(ctx, "one", bytes.NewReader(bad), selection); e == nil {
 			t.Fatal("invalid image accepted")
 		}
@@ -52,20 +60,21 @@ func TestSnapshotImmutabilityAndConversationV2(t *testing.T) {
 		t.Fatal(e)
 	}
 	lec, _ := l.Store.Lecture(ctx, "one")
-	original, _ := os.ReadFile(l.Abs(lec.Dir + "/study-conversations/test.json"))
+	_, location, _ := l.Native.Snapshot().Conversation(lectureBoard(t, l, lec.ID), "test")
+	original, _ := os.ReadFile(l.Abs(location + "/tree.json"))
 	c.Version = 2
 	c.ContextScope = "course"
-	c.DraftAttachments = []StudyAttachment{a}
+	c.DraftAttachments = []boardpkg.StudyAttachment{a}
 	c, e = l.StudyConversation(ctx, "one", "test", &c)
 	if e != nil {
 		t.Fatal(e)
 	}
-	backup, e := os.ReadFile(l.Abs(lec.Dir + "/study-conversations/test.pre-v2.json"))
+	backup, e := os.ReadFile(l.Abs(location + "/tree.pre-v2.json"))
 	if e != nil || !bytes.Equal(backup, original) {
 		t.Fatal("backup", e)
 	}
 	c.DraftAttachments = nil
-	c.Turns = []StudyTurn{{ID: "turn", Question: "q", State: "done", ContextScope: "course", Attachments: []StudyAttachment{a}}}
+	c.Turns = []boardpkg.StudyTurn{{ID: "turn", Question: "q", State: "done", ContextScope: "course", Attachments: []boardpkg.StudyAttachment{a}}}
 	c, e = l.StudyConversation(ctx, "one", "test", &c)
 	if e != nil {
 		t.Fatal(e)
@@ -79,7 +88,7 @@ func TestSnapshotImmutabilityAndConversationV2(t *testing.T) {
 		t.Fatal("pixels changed", e)
 	}
 	c.Version = 1
-	if _, e = l.StudyConversation(ctx, "one", "test", &c); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.StudyConversation(ctx, "one", "test", &c); !errors.Is(e, boardpkg.ErrStudyInvalid) {
 		t.Fatal("downgrade", e)
 	}
 	c.Version = 2
@@ -91,10 +100,11 @@ func TestSnapshotImmutabilityAndConversationV2(t *testing.T) {
 		t.Fatal("traversal")
 	}
 	_ = os.WriteFile(l.Abs(a.Resource), []byte("changed"), 0600)
-	if _, _, e = l.StudyAttachment(ctx, "one", a.ID); !errors.Is(e, ErrStudyConflict) {
+	if _, _, e = l.StudyAttachment(ctx, "one", a.ID); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("corrupt hash", e)
 	}
 }
+
 func TestCourseEvidenceIsolationUnicodeAndChange(t *testing.T) {
 	l, _ := reviewFixture(t)
 	ctx := context.Background()
@@ -108,15 +118,15 @@ func TestCourseEvidenceIsolationUnicodeAndChange(t *testing.T) {
 	if e != nil || len(hits) == 0 {
 		t.Fatal(hits, e)
 	}
-	source := StudyCourseSource{Path: rel}
-	out, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: source, Offset: 1, Limit: 4})
-	if e != nil || out.Text != "😀计算机" || out.OffsetUnit != "rune" || out.NextOffset != 5 || out.Page != 0 {
+	source := boardpkg.StudyCourseSource{Path: rel}
+	out, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source, Offset: 1, Limit: 5})
+	if e != nil || out.Text != "😀计算机" || out.OffsetUnit != "utf16" || out.NextOffset != 6 || out.Page != 0 {
 		t.Fatal(out, e)
 	}
-	if offset, e := RuneOffsetUTF16(body, 2); e != nil || offset != 3 {
-		t.Fatal(offset, e)
+	if _, e = l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source, Offset: 2, Limit: 1}); !errors.Is(e, boardpkg.ErrStudyInvalid) {
+		t.Fatal("split surrogate accepted", e)
 	}
-	if _, e = l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: out}); e != nil {
+	if _, e = l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: out}); e != nil {
 		t.Fatal(e)
 	}
 	// Saved citations retain the verified identity/range; text is fetched again.
@@ -126,11 +136,11 @@ func TestCourseEvidenceIsolationUnicodeAndChange(t *testing.T) {
 	result, _ := json.Marshal(map[string]any{"citations": []any{map[string]any{"id": "e1", "number": 1, "label": "source", "source": ref}}})
 	c, _ := l.StudyConversation(ctx, "one", "citation-history", nil)
 	c.Version = 2
-	c.Turns = []StudyTurn{{ID: "answer", Question: "q", State: "done", Result: result}}
+	c.Turns = []boardpkg.StudyTurn{{ID: "answer", Question: "q", State: "done", Result: result}}
 	if _, e = l.StudyConversation(ctx, "one", c.ID, &c); e != nil {
 		t.Fatal("compact citation save", e)
 	}
-	resolved, e := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: ref})
+	resolved, e := l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: ref})
 	if e != nil || resolved.Text != out.Text {
 		t.Fatal("compact citation resolve", resolved, e)
 	}
@@ -139,7 +149,7 @@ func TestCourseEvidenceIsolationUnicodeAndChange(t *testing.T) {
 	}
 	_ = l.Store.UpsertLectures(ctx, []store.Lecture{{ID: "two", CourseID: "other", Title: "second"}})
 	_, _, _, _ = l.EnsureLecture(ctx, "two")
-	if _, e = l.ReadStudyCourseSource(ctx, "two", StudySourceRead{Source: source}); e == nil {
+	if _, e = l.ReadStudyCourseSource(ctx, "two", boardpkg.StudySourceRead{Source: source}); e == nil {
 		t.Fatal("cross course")
 	}
 	if _, _, e = l.StudyAttachment(ctx, "two", "missing"); e == nil {
@@ -148,16 +158,17 @@ func TestCourseEvidenceIsolationUnicodeAndChange(t *testing.T) {
 	if e = os.WriteFile(l.Abs(rel), []byte(body+"changed"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: out}); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: out}); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("stale evidence", e)
 	}
 	if e = os.Remove(l.Abs(rel)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: out}); e == nil {
+	if _, e = l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: out}); e == nil {
 		t.Fatal("deleted evidence")
 	}
 }
+
 func TestParsedEvidenceDoesNotGuessPage(t *testing.T) {
 	l, _ := reviewFixture(t)
 	ctx := context.Background()
@@ -169,20 +180,20 @@ func TestParsedEvidenceDoesNotGuessPage(t *testing.T) {
 	blocks, _ := json.Marshal([]map[string]any{{"text": text, "page_idx": 2, "type": "text"}})
 	md := publishCoursewareFixture(t, l, a, 3, map[string]string{"full.md": text, "content_list.json": string(blocks)})
 	dir := path.Dir(md)
-	full, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: a.Path}})
+	full, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: boardpkg.StudyCourseSource{Path: a.Path}})
 	if e != nil || full.Page != 3 || full.Representation != "parsed_markdown" {
 		t.Fatal(full, e)
 	}
-	expectedFingerprint := studyHash(studyHash("fixture-original") + "/" + studyHash(text) + "/" + studyHash(string(blocks)))
+	expectedFingerprint := boardpkg.StudyHash(boardpkg.StudyHash("fixture-original") + "/" + boardpkg.StudyHash(text) + "/" + boardpkg.StudyHash(string(blocks)))
 	if full.Fingerprint != expectedFingerprint {
 		t.Fatalf("fingerprint = %s, want %s", full.Fingerprint, expectedFingerprint)
 	}
-	partial, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: a.Path}, Limit: 16})
+	partial, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: boardpkg.StudyCourseSource{Path: a.Path}, Limit: 16})
 	if e != nil || partial.Page != 0 {
 		t.Fatal("heuristic page", partial, e)
 	}
 	_ = os.WriteFile(l.Abs(dir+"/content_list.json"), []byte("[]"), 0600)
-	if _, e = l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: full}); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: full}); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("page mapping changed", e)
 	}
 }
@@ -209,20 +220,20 @@ func TestLargeParsedCoursewareCanBeReadAndResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := material.(map[string]any)
-	inspected, ok := info["source"].(StudyCourseSource)
+	inspected, ok := info["source"].(boardpkg.StudyCourseSource)
 	if !ok || inspected.Text != text {
 		t.Errorf("material read = %+v", info)
 	}
-	source, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: hits[0], Offset: hits[0].Offset})
+	source, err := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: hits[0], Offset: hits[0].Offset})
 	if err != nil || source.Text != text || source.Fingerprint == "" {
 		t.Fatalf("canvas read = %+v, %v", source, err)
 	}
 	version, ok := info["version"].(string)
-	if !ok || source.Fingerprint != studyHash(version+"/"+studyHash(text)+"/"+studyHash("")) ||
+	if !ok || source.Fingerprint != boardpkg.StudyHash(version+"/"+boardpkg.StudyHash(text)+"/"+boardpkg.StudyHash("")) ||
 		inspected.Fingerprint != source.Fingerprint {
 		t.Fatalf("file and citation disagree: %v, %+v", version, source)
 	}
-	if reopened, err := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: source}); err != nil || reopened.Text != text {
+	if reopened, err := l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source}); err != nil || reopened.Text != text {
 		t.Fatalf("resolve = %+v, %v", reopened, err)
 	}
 	f, err := os.OpenFile(l.Abs(a.Path), os.O_WRONLY, 0)
@@ -234,7 +245,7 @@ func TestLargeParsedCoursewareCanBeReadAndResolved(t *testing.T) {
 	if err != nil || closeErr != nil {
 		t.Fatal(err, closeErr)
 	}
-	if _, err := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: source}); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source}); !errors.Is(err, boardpkg.ErrStudyConflict) {
 		t.Fatalf("changed original accepted: %v", err)
 	}
 	if err := os.Remove(l.Abs(md)); err != nil {
@@ -258,17 +269,17 @@ func TestLargeParsedCoursewareCanBeReadAndResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	info = material.(map[string]any)
-	inspected, ok = info["source"].(StudyCourseSource)
+	inspected, ok = info["source"].(boardpkg.StudyCourseSource)
 	if info["version"] != nil || !ok || inspected.Text != text {
 		t.Fatalf("large file should be readable without an edit version: %+v", info)
 	}
-	if reopened, err := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: inspected}); err != nil || reopened.Text != text {
+	if reopened, err := l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: inspected}); err != nil || reopened.Text != text {
 		t.Fatalf("resolve without edit version = %+v, %v", reopened, err)
 	}
 	if err := os.Truncate(l.Abs(md), size); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: hits[0]}); !errors.Is(err, ErrStudyLimit) {
+	if _, err := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: hits[0]}); !errors.Is(err, boardpkg.ErrStudyLimit) {
 		t.Fatalf("oversized Markdown accepted: %v", err)
 	}
 
@@ -279,7 +290,7 @@ func TestLargeParsedCoursewareCanBeReadAndResolved(t *testing.T) {
 	defer root.Close()
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if hash, n, err := courseFileVersion(cancelled, root, a.Path); hash != "" || n != 0 || !errors.Is(err, context.Canceled) {
+	if hash, n, err := boardpkg.CourseFileVersion(cancelled, root, a.Path); hash != "" || n != 0 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled fingerprint = %q, %d, %v", hash, n, err)
 	}
 }
@@ -312,7 +323,7 @@ func TestParsedPageIndexRejectsAmbiguousOrMalformedMetadata(t *testing.T) {
 			if err != nil || len(hits) != 1 || hits[0].Page != 0 || hits[0].Snippet != text {
 				t.Errorf("search should retain the passage without a page: %+v, %v", hits, err)
 			}
-			source, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: a.Path}})
+			source, err := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: boardpkg.StudyCourseSource{Path: a.Path}})
 			if err != nil || source.Text != text || source.Page != 0 {
 				t.Errorf("evidence should retain the passage without a page: %+v, %v", source, err)
 			}
@@ -337,10 +348,10 @@ func TestLargePlainTextAndVideoStayOutOfStudyContext(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read := func(p string) (StudyCourseSource, error) {
-		return l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: p}})
+	read := func(p string) (boardpkg.StudyCourseSource, error) {
+		return l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: boardpkg.StudyCourseSource{Path: p}})
 	}
-	if _, err := read(plain); !errors.Is(err, ErrStudyLimit) {
+	if _, err := read(plain); !errors.Is(err, boardpkg.ErrStudyLimit) {
 		t.Fatalf("oversized plain text accepted: %v", err)
 	}
 	if source, err := read(video); err != nil || source.Availability != "unparsed" || source.Text != "" || source.Fingerprint != "" {
@@ -357,7 +368,7 @@ func TestTranscriptEvidenceStartsAtActualHitAndBoundsVideoTime(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var source StudyCourseSource
+	var source boardpkg.StudyCourseSource
 	for _, h := range hits {
 		if h.TimeStartMs == segs[1].StartMs {
 			source = h
@@ -367,14 +378,14 @@ func TestTranscriptEvidenceStartsAtActualHitAndBoundsVideoTime(t *testing.T) {
 	if source.Path == "" || source.Offset == 0 {
 		t.Fatal("missing actual hit offset", hits)
 	}
-	out, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: source, Offset: source.Offset})
+	out, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source, Offset: source.Offset})
 	if e != nil || out.TimeStartMs != segs[1].StartMs || out.VideoPath == "" {
 		t.Fatal(out, e)
 	}
-	if _, e = l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: out}); e != nil {
+	if _, e = l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: out}); e != nil {
 		t.Fatal(e)
 	}
-	short, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: source, Offset: source.Offset, Limit: 1})
+	short, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: source, Offset: source.Offset, Limit: 1})
 	if e != nil || short.TimeStartMs != 0 || short.VideoPath != "" {
 		t.Fatal("timestamp advertised without words", short, e)
 	}
@@ -385,12 +396,56 @@ func TestTranscriptReadTimeCoversLaterQuotedSentences(t *testing.T) {
 	ctx := context.Background()
 	lec, _ := l.Store.Lecture(ctx, "one")
 	_ = os.WriteFile(l.Abs(lec.Dir+"/recording.mp4"), []byte("local video"), 0600)
-	out, e := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: lec.Dir + "/transcript.md", TimeStartMs: segs[0].StartMs}})
+	out, e := l.ReadStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: boardpkg.StudyCourseSource{Path: lec.Dir + "/transcript.md", TimeStartMs: segs[0].StartMs}})
 	if e != nil || out.TimeStartMs != segs[0].StartMs || out.TimeEndMs != segs[1].EndMs || out.VideoPath == "" {
 		t.Fatal(out, e)
 	}
-	resolved, e := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: out})
+	resolved, e := l.ResolveStudyCourseSource(ctx, "one", boardpkg.StudySourceRead{Source: out})
 	if e != nil || resolved.TimeEndMs != out.TimeEndMs {
 		t.Fatal(resolved, e)
+	}
+}
+
+func TestSearchCoordinatesFollowMatchedBlock(t *testing.T) {
+	const before = "The title from the preceding page"
+	const hit = "The requested virtual addressing formula"
+	const after = "The rest of the next page"
+	for _, tc := range []struct {
+		name      string
+		duplicate bool
+		want      int
+	}{
+		{"adjacent", false, 2}, {"repeated", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			l, _ := reviewFixture(t)
+			a, err := l.ImportCourseware(ctx, "one", "slides.pdf", strings.NewReader("fixture"), 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := boardpkg.PageIndex{{Type: "text", Text: before, Page: 0}, {Type: "text", Text: hit, Page: 1}, {Type: "text", Text: after, Page: 2}}
+			if tc.duplicate {
+				row := pages[1]
+				row.Page = 2
+				pages = append(pages, row)
+			}
+			raw, err := json.Marshal(pages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			publishCoursewareFixture(t, l, a, 3, map[string]string{"full.md": strings.Join([]string{before, hit, after}, "\n\n"), "content_list.json": string(raw)})
+			rows, err := l.UnifiedSearch(ctx, "virtual addressing", lectureBoard(t, l, "one"), "", 10)
+			if err != nil || len(rows) != 1 || rows[0].Kind != "courseware" {
+				t.Fatal(rows, err)
+			}
+			if rows[0].Page != tc.want {
+				t.Errorf("matched block page = %d, want %d", rows[0].Page, tc.want)
+			}
+			encoded, err := json.Marshal(rows[0])
+			if err != nil || bytes.Contains(encoded, []byte(`"start_ms"`)) {
+				t.Errorf("non-media time in hit: %s, %v", encoded, err)
+			}
+		})
 	}
 }

@@ -143,11 +143,10 @@ class _NotificationListState extends State<NotificationList> {
   }
 
   Future<void> _read({String? id}) async {
-    setState(() {
-      for (final n in _items ?? <Map<String, dynamic>>[]) {
-        if (id == null || n['id'] == id) n['read'] = true;
-      }
-    });
+    final targets = {
+      for (final item in _items ?? <Map<String, dynamic>>[])
+        if (id == null || item['id'] == id) item['id'],
+    };
     try {
       await widget.api(
         'POST',
@@ -158,7 +157,16 @@ class _NotificationListState extends State<NotificationList> {
                 'ids': [id],
               },
       );
-    } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _items = [
+          for (final row in _items ?? <Map<String, dynamic>>[])
+            if (targets.contains(row['id'])) {...row, 'read': true} else row,
+        ];
+      });
+    } catch (error) {
+      if (mounted) showToast(context, errorText(error), kind: ToastKind.error);
+    }
   }
 
   @override

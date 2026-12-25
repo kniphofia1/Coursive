@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/office"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
@@ -38,13 +38,13 @@ type catalogInput struct {
 	Kinds           []string `json:"kinds"`
 }
 type evidenceRead struct {
-	ImageHash string                       `json:"image_hash,omitempty"`
-	Tool      string                       `json:"tool"`
-	Canvas    string                       `json:"canvas"`
-	Args      catalogInput                 `json:"args,omitempty"`
-	Selection *library.StudyContextRequest `json:"selection,omitempty"`
-	Version   string                       `json:"version"`
-	Anchor    library.StudyAnchor          `json:"anchor"`
+	ImageHash string                     `json:"image_hash,omitempty"`
+	Tool      string                     `json:"tool"`
+	Canvas    string                     `json:"canvas"`
+	Args      catalogInput               `json:"args,omitempty"`
+	Selection *board.StudyContextRequest `json:"selection,omitempty"`
+	Version   string                     `json:"version"`
+	Anchor    board.StudyAnchor          `json:"anchor"`
 }
 type evidenceLease struct {
 	Session string
@@ -59,7 +59,7 @@ type evidenceStore struct {
 
 func (s *evidenceStore) issue(session, task string, until time.Time, read evidenceRead) (string, error) {
 	if read.Tool == "" || read.Canvas == "" || read.Version == "" || read.Anchor.ID == "" {
-		return "", library.ErrStudyInvalid
+		return "", board.ErrStudyInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,7 +72,7 @@ func (s *evidenceStore) issue(session, task string, until time.Time, read eviden
 		}
 	}
 	if len(s.items) >= 4096 {
-		return "", library.ErrStudyLimit
+		return "", board.ErrStudyLimit
 	}
 	token := rand.Text()
 	s.items[sha256.Sum256([]byte(token))] = evidenceLease{session, task, until, read}
@@ -85,7 +85,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 		return nil, e
 	}
 	if q.Offset < 0 || q.Offset > 1000000 || q.Limit < 0 || len(q.Query) > 1024 || len(q.Kinds) > 16 {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	ctx := r.Context()
 	limit := q.Limit
@@ -93,7 +93,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 		limit = 40
 	}
 	if name != "read_material_passage" && limit > 200 {
-		return nil, library.ErrStudyLimit
+		return nil, board.ErrStudyLimit
 	}
 	if g.Canvas != "" && q.Canvas != "" && g.Canvas != q.Canvas {
 		return nil, apiError{403, "画布超出授权范围"}
@@ -103,12 +103,12 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 	}
 	switch name {
 	case "list_canvases":
-		rows, e := s.Lib.ListCanvases(ctx, q.Course, q.Query, 0)
+		rows, e := s.Lib.Boards.ListCanvases(ctx, q.Course, q.Query, 0)
 		if e != nil {
 			return nil, e
 		}
 		if g.Canvas != "" {
-			rows = slices.DeleteFunc(rows, func(v library.CanvasSummary) bool { return v.ID != g.Canvas })
+			rows = slices.DeleteFunc(rows, func(v board.CanvasSummary) bool { return v.ID != g.Canvas })
 		}
 		offset := min(q.Offset, len(rows))
 		return rows[offset:min(offset+limit, len(rows))], nil
@@ -120,7 +120,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 		out := []map[string]string{}
 		var packs []string
 		if g.Canvas != "" {
-			c, e := s.Lib.CanvasSummaryOf(ctx, g.Canvas)
+			c, e := s.Lib.Boards.CanvasSummaryOf(ctx, g.Canvas)
 			if e != nil {
 				return nil, e
 			}
@@ -137,7 +137,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 		return out, nil
 	case "list_lectures":
 		if q.Course == "" {
-			return nil, library.ErrStudyInvalid
+			return nil, board.ErrStudyInvalid
 		}
 		if g.Canvas != "" {
 			if e := s.checkCourse(ctx, g.Canvas, q.Course); e != nil {
@@ -165,7 +165,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 			}
 		}
 		s.bridge.mu.Unlock()
-		out, e := s.Lib.ScopedUnifiedSearch(ctx, q.Query, q.Canvas, q.Course, q.Kinds, limit)
+		out, e := s.Lib.Boards.ScopedUnifiedSearch(ctx, q.Query, q.Canvas, q.Course, q.Kinds, limit)
 		s.bridge.mu.Lock()
 		if !s.currentWorkspace(r, g) {
 			return nil, apiError{401, "画布授权已失效"}
@@ -176,7 +176,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 		// Imported originals share the folder picker's live read contract, including
 		// external filesystem edits. Discovery exposes a path, never a proof.
 		if g.Canvas != "" && strings.TrimSpace(q.Query) != "" && (len(q.Kinds) == 0 || slices.Contains(q.Kinds, "material")) && len(out) < limit {
-			folder, err := s.Lib.BrowseDeskFolder(ctx, g.Canvas, "", q.Query)
+			folder, err := s.Lib.Boards.BrowseDeskFolder(ctx, g.Canvas, "", q.Query)
 			if err != nil {
 				return nil, err
 			}
@@ -195,7 +195,7 @@ func (s *Server) appCatalog(w http.ResponseWriter, r *http.Request, g appGrant, 
 			return nil, apiError{403, "请先确认打开目标画布"}
 		}
 		if name == "list_folder" {
-			v, e := s.Lib.BrowseDeskFolder(ctx, q.Canvas, q.Path, q.Query)
+			v, e := s.Lib.Boards.BrowseDeskFolder(ctx, q.Canvas, q.Path, q.Query)
 			if e != nil {
 				return nil, e
 			}
@@ -234,11 +234,11 @@ func containsQuery(value, query string) bool {
 	return strings.Contains(strings.ToLower(value), strings.ToLower(strings.TrimSpace(query)))
 }
 func (s *Server) checkCourse(ctx context.Context, canvas, course string) error {
-	if course != "" && canvas == "course:"+course {
+	if course != "" && canvas != "" && canvas == s.courseTarget(course) {
 		_, e := s.St.Course(ctx, course)
 		return e
 	}
-	c, e := s.Lib.CanvasSummaryOf(ctx, canvas)
+	c, e := s.Lib.Boards.CanvasSummaryOf(ctx, canvas)
 	if e != nil {
 		return e
 	}
@@ -249,11 +249,11 @@ func (s *Server) checkCourse(ctx context.Context, canvas, course string) error {
 }
 func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalogInput) (evidenceRead, string, error) {
 	p := evidenceRead{Tool: name, Canvas: canvas, Args: q}
-	_, raw, e := library.SplitCanvasID(canvas)
+	_, raw, e := s.Lib.Boards.ResolveCanvas(canvas)
 	if e != nil {
 		return p, "", e
 	}
-	a := library.StudyAnchor{WorkspaceID: raw}
+	a := board.StudyAnchor{WorkspaceID: raw}
 	var text string
 	switch name {
 	case "read_transcript":
@@ -268,7 +268,7 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			q.To = q.From + 60000
 		}
 		if q.From < 0 || q.To <= q.From || q.To-q.From > 180000 {
-			return p, "", library.ErrStudyInvalid
+			return p, "", board.ErrStudyInvalid
 		}
 		rows, e := s.St.DB.QueryContext(ctx, "SELECT idx,start_ms,end_ms,text FROM segments WHERE lecture_id=? ORDER BY idx", q.Lecture)
 		if e != nil {
@@ -288,9 +288,9 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			if e = enc.Encode([]any{idx, from, to, body}); e != nil {
 				return p, "", e
 			}
-			if to >= q.From && from <= q.To {
+			if to > q.From && from < q.To {
 				if excerpt.Len()+len(body) > 32000 {
-					return p, "", library.ErrStudyLimit
+					return p, "", board.ErrStudyLimit
 				}
 				if excerpt.Len() > 0 {
 					excerpt.WriteByte('\n')
@@ -317,9 +317,9 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			q.Limit = 2000
 		}
 		if q.Limit > 3000 || q.Offset < 0 {
-			return p, "", library.ErrStudyLimit
+			return p, "", board.ErrStudyLimit
 		}
-		file, e := s.Lib.OpenFolderMaterial(ctx, canvas, q.Path)
+		file, e := s.Lib.Boards.OpenFolderMaterial(ctx, canvas, q.Path)
 		if e != nil {
 			return p, "", e
 		}
@@ -350,7 +350,7 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			}
 			units := utf16.Encode([]rune(body))
 			if q.Offset >= len(units) || utf16.IsSurrogate(rune(units[q.Offset])) && units[q.Offset] >= 0xdc00 {
-				return p, "", library.ErrStudyInvalid
+				return p, "", board.ErrStudyInvalid
 			}
 			end := min(len(units), q.Offset+q.Limit)
 			if end < len(units) && units[end] >= 0xdc00 && units[end] <= 0xdfff {
@@ -360,8 +360,8 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			text = string(utf16.Decode(units[q.Offset:end]))
 			a.Fingerprint = p.Version
 		default:
-			part, e := s.Lib.MaterialPassage(ctx, canvas, q.Path, q.Offset, q.Limit, s.deskParser())
-			if errors.Is(e, library.ErrCoursewareUnparsed) {
+			part, e := s.Lib.Boards.MaterialPassage(ctx, canvas, q.Path, q.Offset, q.Limit, s.deskParser())
+			if errors.Is(e, board.ErrCoursewareUnparsed) {
 				return p, "", apiError{409, "资料尚未解析"}
 			}
 			if e != nil {
@@ -371,7 +371,7 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			a.Fingerprint = part.Fingerprint
 			text = part.Text
 		}
-		again, e := s.Lib.OpenFolderMaterial(ctx, canvas, q.Path)
+		again, e := s.Lib.Boards.OpenFolderMaterial(ctx, canvas, q.Path)
 		if e != nil {
 			return p, "", e
 		}
@@ -384,7 +384,7 @@ func (s *Server) readEvidence(ctx context.Context, canvas, name string, q catalo
 			return p, "", apiError{412, "资料已变更，请重新读取"}
 		}
 	default:
-		return p, "", library.ErrStudyInvalid
+		return p, "", board.ErrStudyInvalid
 	}
 	if strings.TrimSpace(text) == "" {
 		return p, "", apiError{404, "此区间没有可读内容"}

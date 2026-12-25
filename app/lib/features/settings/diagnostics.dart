@@ -288,7 +288,7 @@ class _DiagnosticsState extends State<Diagnostics> {
             Clipboard.setData(
               ClipboardData(text: _report(app, daemon, checks)),
             );
-            showSnack(context, l10n.diagCopied);
+            showToast(context, l10n.diagCopied, kind: ToastKind.success);
           },
         ),
         _Heading(l10n.diagStatus),
@@ -627,7 +627,11 @@ class _PathTile extends StatelessWidget {
             icon: const Icon(Icons.content_copy_outlined, size: 20),
             onPressed: () {
               Clipboard.setData(ClipboardData(text: path));
-              showSnack(context, l10n.commonPathCopied);
+              showToast(
+                context,
+                l10n.commonPathCopied,
+                kind: ToastKind.success,
+              );
             },
           ),
           if (canOpenFolders)
@@ -758,7 +762,11 @@ Future<void> showLogViewer(
                         Clipboard.setData(
                           ClipboardData(text: lines.join('\n')),
                         );
-                        showSnack(context, l10n.diagLogCopied);
+                        showToast(
+                          context,
+                          l10n.diagLogCopied,
+                          kind: ToastKind.success,
+                        );
                       },
               ),
               IconButton(

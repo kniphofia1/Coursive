@@ -91,7 +91,25 @@ final _regions = RegExp(
     r'((?<![\\$])\$[^$\n]+?\$(?!\$))', // 8 inline $
   ].join('|'),
 );
-final _fenceLine = RegExp(r'^\s*(```|~~~)');
+
+// Display only. A fence nested in a list item is indented by the item's
+// content offset, so its code keeps literal timestamps at any indentation.
+// Validation and block parsing keep the strict CommonMark rule.
+final _looseFence = RegExp(r'^[ \t]*(`{3,}|~{3,})([^\r\n]*)\r?$');
+String? _displayFence(String line) {
+  final match = _looseFence.firstMatch(line);
+  if (match == null || match[1]!.startsWith('`') && match[2]!.contains('`')) {
+    return null;
+  }
+  return match[1];
+}
+
+bool _closesDisplayFence(String line, String marker) {
+  final candidate = line.trim();
+  return candidate.startsWith(marker) &&
+      candidate.split('').every((c) => c == marker[0]);
+}
+
 final _mathy = RegExp(r'[\\^_=]');
 final _cjk = RegExp(r'[㐀-鿿]');
 
@@ -106,7 +124,7 @@ String prepareMarkdown(
 }) {
   final out = StringBuffer();
   final text = StringBuffer();
-  var fence = false;
+  String? fence;
   var offset = 0;
   void flushText() {
     if (text.isEmpty) return;
@@ -116,12 +134,16 @@ String prepareMarkdown(
   }
 
   for (final line in md.split('\n')) {
-    final isFence = _fenceLine.hasMatch(line);
-    if (fence || isFence) {
+    final opening = fence == null ? _displayFence(line) : null;
+    if (fence != null || opening != null) {
       flushText();
       out.write('$line\n');
       offset += line.length + 1;
-      if (isFence) fence = !fence;
+      if (fence == null) {
+        fence = opening;
+      } else if (_closesDisplayFence(line, fence)) {
+        fence = null;
+      }
     } else {
       text.write('$line\n');
     }

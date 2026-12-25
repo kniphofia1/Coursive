@@ -30,7 +30,7 @@ A metadata merge after download leaves a cross-file commit gap and puts historic
 
 ## Links
 
-- [Library download publication](../../daemon/internal/library/courseware_download.go)
+- [Library download publication](../../daemon/internal/courses/courseware_download.go)
 - [Shared download engine](../../daemon/internal/dl/engine.go)
 - [Course material transactions](0044-course-material-tools-use-daemon-transactions.md)
 - [Courseware version binding](0052-bind-courseware-parses-to-input-versions.md)

@@ -1,4 +1,11 @@
-part of 'study_canvas.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
+
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import 'reading_glow.dart';
 
 IconData _sourceIcon(Map source) => switch ('${source['kind']}') {
   'video' => Icons.smart_display_outlined,
@@ -9,15 +16,12 @@ IconData _sourceIcon(Map source) => switch ('${source['kind']}') {
 };
 
 /// What the agent is doing now, from the last step of its trace.
-String _stepLabel(Map? live, List sources) {
+String stepLabel(Map? live, List sources) {
   final trace = live?['trace'] as List? ?? const [];
   if (trace.isEmpty) return l10n.studyAgentPreparing;
   final step = trace.last as Map;
   final id = '${step['source_id'] ?? ''}';
-  final source = sources
-      .cast<Map>()
-      .where((s) => '${s['id']}' == id)
-      .firstOrNull;
+  final source = sources.cast<Map>().where((s) => '${s['id']}' == id).firstOrNull;
   final label = '${source?['label'] ?? ''}';
   switch ('${step['tool']}') {
     case 'search_course_materials':
@@ -30,9 +34,7 @@ String _stepLabel(Map? live, List sources) {
       return l10n.studyAgentCheckingQuotes;
   }
   if (label.isEmpty) {
-    return step['tool'] == 'get_canvas_context'
-        ? l10n.studyAgentLookingAround
-        : l10n.studyAgentThinking;
+    return step['tool'] == 'get_canvas_context' ? l10n.studyAgentLookingAround : l10n.studyAgentThinking;
   }
   return switch ('${step['tool']}') {
     'get_video_context' => l10n.studyAgentListening(label),
@@ -43,7 +45,7 @@ String _stepLabel(Map? live, List sources) {
 }
 
 /// The card ids the agent is reading right now.
-Set<String> _readingNow(Map? live, List sources) {
+Set<String> readingNow(Map? live, List sources) {
   final trace = live?['trace'] as List? ?? const [];
   if (trace.isEmpty || '${(trace.last as Map)['status']}' != 'running') {
     return const {};
@@ -51,15 +53,16 @@ Set<String> _readingNow(Map? live, List sources) {
   final id = '${(trace.last as Map)['source_id'] ?? ''}';
   return {
     for (final s in sources.cast<Map>())
-      if ('${s['id']}' == id && (s['anchor'] as Map?)?['object_id'] != null)
-        '${(s['anchor'] as Map)['object_id']}',
+      if ('${s['id']}' == id && (s['anchor'] as Map?)?['objectId'] != null)
+        '${(s['anchor'] as Map)['objectId']}',
   };
 }
 
 /// The stage: header, conversation and composer at the bottom centre, with
 /// the threads to bound cards painted behind them.
-class _SourceTray extends StatefulWidget {
-  const _SourceTray({
+class CanvasSourceTray extends StatefulWidget {
+  const CanvasSourceTray({
+    super.key,
     required this.sources,
     required this.loading,
     required this.reading,
@@ -76,15 +79,14 @@ class _SourceTray extends StatefulWidget {
   final List<Widget> trailing;
 
   @override
-  State<_SourceTray> createState() => _SourceTrayState();
+  State<CanvasSourceTray> createState() => _SourceTrayState();
 }
 
-class _SourceTrayState extends State<_SourceTray> {
+class _SourceTrayState extends State<CanvasSourceTray> {
   bool _open = false;
   bool _folded = false;
 
-  bool _isReading(Map s) =>
-      widget.reading.contains('${(s['anchor'] as Map?)?['object_id']}');
+  bool _isReading(Map s) => widget.reading.contains('${(s['anchor'] as Map?)?['objectId']}');
 
   @override
   Widget build(BuildContext context) {
@@ -105,12 +107,10 @@ class _SourceTrayState extends State<_SourceTray> {
                     final tt = Theme.of(context).textTheme;
                     final needed = sources.fold<double>(
                       0,
-                      (w, s) => w + _SourcePill.width(s, tt, scaler) + Space.xs,
+                      (w, s) => w + CanvasSourcePill.width(s, tt, scaler) + Space.xs,
                     );
                     // One material never folds; its name gives way instead.
-                    final folded =
-                        sources.length > 1 &&
-                        needed > box.maxWidth - Space.xs * 2;
+                    final folded = sources.length > 1 && needed > box.maxWidth - Space.xs * 2;
                     if (folded != _folded) {
                       // Layout decides; the list follows on the next frame.
                       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -138,22 +138,16 @@ class _SourceTrayState extends State<_SourceTray> {
                             for (final s in sources)
                               Flexible(
                                 child: Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                    end: Space.xs,
-                                  ),
+                                  padding: const EdgeInsetsDirectional.only(end: Space.xs),
                                   child: widget.build(s, row: false),
                                 ),
                               ),
                           if (widget.loading)
                             const Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: Space.xs,
-                              ),
+                              padding: EdgeInsets.symmetric(horizontal: Space.xs),
                               child: SizedBox.square(
                                 dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
+                                child: CircularProgressIndicator(strokeWidth: 2),
                               ),
                             ),
                         ],
@@ -183,9 +177,7 @@ class _SourceTrayState extends State<_SourceTray> {
                     child: ListView(
                       shrinkWrap: true,
                       padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                      children: [
-                        for (final s in sources) widget.build(s, row: true),
-                      ],
+                      children: [for (final s in sources) widget.build(s, row: true)],
                     ),
                   ),
                 )
@@ -199,12 +191,7 @@ class _SourceTrayState extends State<_SourceTray> {
 /// The folded tray: the first materials' icons, how many there are, or
 /// the one being read, and a chevron for the list.
 class _TraySummary extends StatelessWidget {
-  const _TraySummary({
-    required this.sources,
-    required this.reading,
-    required this.open,
-    required this.onTap,
-  });
+  const _TraySummary({required this.sources, required this.reading, required this.open, required this.onTap});
 
   final List<Map> sources;
   final Map? reading;
@@ -225,20 +212,13 @@ class _TraySummary extends StatelessWidget {
         active: reading != null,
         child: Material(
           key: const ValueKey('study-source-summary'),
-          color: open
-              ? cs.secondaryContainer
-              : cs.onSurface.withValues(alpha: .06),
+          color: open ? cs.secondaryContainer : cs.onSurface.withValues(alpha: .06),
           shape: const StadiumBorder(),
           child: InkWell(
             customBorder: const StadiumBorder(),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                Space.xs,
-                Space.xs,
-                Space.sm,
-                Space.xs,
-              ),
+              padding: const EdgeInsetsDirectional.fromSTEB(Space.xs, Space.xs, Space.sm, Space.xs),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -257,16 +237,9 @@ class _TraySummary extends StatelessWidget {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: cs.surfaceContainerHighest,
-                                border: Border.all(
-                                  color: cs.surface,
-                                  width: 1.5,
-                                ),
+                                border: Border.all(color: cs.surface, width: 1.5),
                               ),
-                              child: Icon(
-                                _sourceIcon(s),
-                                size: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
+                              child: Icon(_sourceIcon(s), size: 12, color: cs.onSurfaceVariant),
                             ),
                           ),
                       ],
@@ -290,11 +263,7 @@ class _TraySummary extends StatelessWidget {
                     turns: open ? .5 : 0,
                     duration: Motion.durationOf(context, Motion.short4),
                     curve: Motion.standard,
-                    child: Icon(
-                      Icons.expand_more_rounded,
-                      size: 18,
-                      color: cs.onSurfaceVariant,
-                    ),
+                    child: Icon(Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -308,8 +277,9 @@ class _TraySummary extends StatelessWidget {
 
 /// A bound material in the opened list: the whole name, its range, whether
 /// it is being read, and a remove button that is always reachable.
-class _SourceRow extends StatelessWidget {
-  const _SourceRow({
+class CanvasSourceRow extends StatelessWidget {
+  const CanvasSourceRow({
+    super.key,
     required this.source,
     required this.reading,
     required this.onFocus,
@@ -328,12 +298,9 @@ class _SourceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final detail = _SourcePill.detail(source);
+    final detail = CanvasSourcePill.detail(source);
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Space.xs,
-        vertical: Space.xxs,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.xxs),
       child: ReadingGlow(
         active: reading,
         radius: Corners.sm,
@@ -352,11 +319,7 @@ class _SourceRow extends StatelessWidget {
                 child: Row(
                   children: [
                     const SizedBox(width: Space.sm),
-                    Icon(
-                      _sourceIcon(source),
-                      size: 16,
-                      color: cs.onSurfaceVariant,
-                    ),
+                    Icon(_sourceIcon(source), size: 16, color: cs.onSurfaceVariant),
                     const SizedBox(width: Space.sm),
                     Expanded(
                       child: Text(
@@ -374,17 +337,12 @@ class _SourceRow extends StatelessWidget {
                           style: tt.labelSmall?.copyWith(
                             color: cs.onSurfaceVariant,
                             fontFeatures: const [FontFeature.tabularFigures()],
-                            decoration: onEditTime == null
-                                ? null
-                                : TextDecoration.underline,
+                            decoration: onEditTime == null ? null : TextDecoration.underline,
                             decorationStyle: TextDecorationStyle.dotted,
                           ),
                         ),
                       ),
-                    if (reading) ...[
-                      const SizedBox(width: Space.sm),
-                      const ReadingOrb(size: 8),
-                    ],
+                    if (reading) ...[const SizedBox(width: Space.sm), const ReadingOrb(size: 8)],
                     if (onRemove != null)
                       IconButton(
                         tooltip: l10n.studyRemoveSource,
@@ -407,8 +365,9 @@ class _SourceRow extends StatelessWidget {
 }
 
 /// A bound material in the composer: tap to find it on the canvas.
-class _SourcePill extends StatelessWidget {
-  const _SourcePill({
+class CanvasSourcePill extends StatelessWidget {
+  const CanvasSourcePill({
+    super.key,
     required this.source,
     required this.reading,
     required this.onFocus,
@@ -461,7 +420,7 @@ class _SourcePill extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final label = '${source['label']}';
-    final detail = _SourcePill.detail(source);
+    final detail = CanvasSourcePill.detail(source);
     return MouseRegion(
       onEnter: (_) => onHover(true),
       onExit: (_) => onHover(false),
@@ -471,9 +430,7 @@ class _SourcePill extends StatelessWidget {
           duration: Motion.durationOf(context, Motion.short4),
           decoration: ShapeDecoration(
             shape: const StadiumBorder(),
-            color: reading
-                ? cs.surfaceContainerHighest
-                : cs.onSurface.withValues(alpha: .06),
+            color: reading ? cs.surfaceContainerHighest : cs.onSurface.withValues(alpha: .06),
           ),
           child: Material(
             type: MaterialType.transparency,
@@ -481,20 +438,11 @@ class _SourcePill extends StatelessWidget {
               customBorder: const StadiumBorder(),
               onTap: onFocus,
               child: Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  Space.sm + 2,
-                  0,
-                  onRemove == null ? Space.md : 0,
-                  0,
-                ),
+                padding: EdgeInsetsDirectional.fromSTEB(Space.sm + 2, 0, onRemove == null ? Space.md : 0, 0),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      _sourceIcon(source),
-                      size: 16,
-                      color: reading ? cs.onSurface : cs.onSurfaceVariant,
-                    ),
+                    Icon(_sourceIcon(source), size: 16, color: reading ? cs.onSurface : cs.onSurfaceVariant),
                     const SizedBox(width: Space.xs + 2),
                     Flexible(
                       child: Tooltip(
@@ -505,9 +453,7 @@ class _SourcePill extends StatelessWidget {
                             label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: tt.labelMedium?.copyWith(
-                              color: cs.onSurface,
-                            ),
+                            style: tt.labelMedium?.copyWith(color: cs.onSurface),
                           ),
                         ),
                       ),
@@ -521,9 +467,7 @@ class _SourcePill extends StatelessWidget {
                           style: tt.labelSmall?.copyWith(
                             color: cs.onSurfaceVariant,
                             fontFeatures: const [FontFeature.tabularFigures()],
-                            decoration: onEditTime == null
-                                ? null
-                                : TextDecoration.underline,
+                            decoration: onEditTime == null ? null : TextDecoration.underline,
                             decorationStyle: TextDecorationStyle.dotted,
                           ),
                         ),
@@ -534,10 +478,7 @@ class _SourcePill extends StatelessWidget {
                         tooltip: l10n.studyRemoveSource,
                         visualDensity: VisualDensity.compact,
                         iconSize: 14,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 28,
-                          height: 28,
-                        ),
+                        constraints: const BoxConstraints.tightFor(width: 28, height: 28),
                         padding: EdgeInsets.zero,
                         onPressed: onRemove,
                         icon: const Icon(Icons.close_rounded),
@@ -552,7 +493,3 @@ class _SourcePill extends StatelessWidget {
     );
   }
 }
-
-/// Threads from bound cards to the composer. A thread at rest is a faint
-/// dotted line; the one being read flows toward the composer and its card
-/// glows; after an answer, a light travels the cited threads once.

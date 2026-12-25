@@ -25,6 +25,17 @@ class _SessionApi extends FakeApi {
 }
 
 void main() {
+  test("retry reuses the question instead of adding a second bubble", () async {
+    final app = FakeApp(_RetryApi());
+    final a = AssistantController(app, ScreenContext(), PlayerHub());
+    addTearDown(app.dispose);
+    addTearDown(a.dispose);
+    await a.send("first");
+    final original = a.messages.first;
+    await a.retryLast();
+    expect(a.messages.length, 2);
+    expect(a.messages.first, same(original));
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   late _SessionApi api;
   late AssistantController agent;
@@ -34,6 +45,23 @@ void main() {
     agent = AssistantController(app, ScreenContext(), PlayerHub());
     addTearDown(app.dispose);
     addTearDown(agent.dispose);
+  });
+
+  test('opening a native conversation preserves its opaque identity', () async {
+    const id = 'device:A/turn?#';
+    final row = ChatSession({
+      'id': id,
+      'spaceId': 'space/one',
+      'canvasId': 'board:one',
+    });
+    expect(row.spaceId, 'space/one');
+    expect(row.canvasId, 'board:one');
+    final opened = agent.openSession(row.id);
+    const encoded = 'device%3AA%2Fturn%3F%23';
+    expect(api.reads.keys, ['/agent/sessions/$encoded']);
+    api.finish(encoded);
+    await opened;
+    expect(agent.sessionId, id);
   });
 
   for (final fails in [false, true]) {
@@ -56,5 +84,17 @@ void main() {
         expect(agent.stats?['topic'], 'b');
       },
     );
+  }
+}
+
+class _RetryApi extends FakeApi {
+  @override
+  Stream<Map<String, dynamic>> sse(
+    String path, {
+    String method = 'GET',
+    Object? body,
+  }) async* {
+    yield {'type': 'start', 'session_id': 'one'};
+    yield {'type': 'message_end', 'error': 'offline'};
   }
 }

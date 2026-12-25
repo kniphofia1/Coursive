@@ -32,7 +32,7 @@ Direct deletion cannot recover an original after a rejected commit. A new queue 
 
 ## Links
 
-- [Shared removal settlement](../../daemon/internal/library/asset_removal.go)
+- [Shared removal settlement](../../daemon/internal/courses/asset_removal.go)
 - [Media removal regression](../../daemon/internal/library/lecture_media_remove_test.go)
 - [Job removal reservation](../../daemon/internal/jobs/remove.go)
 - [Download cancellation regression](../../daemon/internal/jobs/remove_test.go)

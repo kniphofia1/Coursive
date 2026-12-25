@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -22,13 +24,13 @@ func TestMirrorFileBytesDistinguishesMissingEmptyAndOccupied(t *testing.T) {
 	}
 	defer root.Close()
 	const name = "schedule.json"
-	if b, err := mirrorFileBytes(root, name); b != nil || err != nil {
+	if b, err := courses.MirrorFileBytes(root, name); b != nil || err != nil {
 		t.Fatalf("missing image = %v, %v", b, err)
 	}
 	if err := root.WriteFile(name, []byte{}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := mirrorFileBytes(root, name); b == nil || len(b) != 0 || err != nil {
+	if b, err := courses.MirrorFileBytes(root, name); b == nil || len(b) != 0 || err != nil {
 		t.Fatalf("empty image = %#v, %v", b, err)
 	}
 	if err := root.Remove(name); err != nil {
@@ -37,7 +39,7 @@ func TestMirrorFileBytesDistinguishesMissingEmptyAndOccupied(t *testing.T) {
 	if err := root.Mkdir(name, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mirrorFileBytes(root, name); !errors.Is(err, ErrStudyConflict) {
+	if _, err := courses.MirrorFileBytes(root, name); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("occupied image = %v", err)
 	}
 }
@@ -46,10 +48,10 @@ func TestMirrorJournalRejectsLinkedPaths(t *testing.T) {
 	t.Run("directory", func(t *testing.T) {
 		l, _ := openLib(t)
 		outside := t.TempDir()
-		if err := os.Symlink(outside, l.Abs(journalDir)); err != nil {
+		if err := os.Symlink(outside, l.Abs(courses.JournalDir)); err != nil {
 			t.Skipf("cannot create symlink for fixture: %v", err)
 		}
-		if err := l.AddActivity(t.Context(), "report", "2026-10-13", "read", "", "", 60, 0); !errors.Is(err, ErrStudyInvalid) {
+		if err := l.AddActivity(t.Context(), "report", "2026-10-13", "read", "", "", 60, 0); !errors.Is(err, canvas.ErrStudyInvalid) {
 			t.Fatalf("activity used a linked journal directory: %v", err)
 		}
 		if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
@@ -58,12 +60,12 @@ func TestMirrorJournalRejectsLinkedPaths(t *testing.T) {
 	})
 	t.Run("file", func(t *testing.T) {
 		l, _ := openLib(t)
-		token := NewID()
-		if err := os.Mkdir(l.Abs(journalDir), 0o700); err != nil {
+		token := canvas.NewID()
+		if err := os.Mkdir(l.Abs(courses.JournalDir), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		outside := filepath.Join(t.TempDir(), token+".json")
-		body, err := json.Marshal(journal{Token: token})
+		body, err := json.Marshal(courses.Journal{Token: token})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +76,7 @@ func TestMirrorJournalRejectsLinkedPaths(t *testing.T) {
 		if err := os.Symlink(outside, link); err != nil {
 			t.Skipf("cannot create symlink for fixture: %v", err)
 		}
-		if _, err := l.Reindex(t.Context()); !errors.Is(err, ErrStudyInvalid) {
+		if _, err := l.Reindex(t.Context()); !errors.Is(err, canvas.ErrStudyInvalid) {
 			t.Fatalf("reindex used a linked journal: %v", err)
 		}
 		if target, err := os.Readlink(link); err != nil || target != outside {
@@ -88,22 +90,22 @@ func TestMirrorJournalRejectsLinkedPaths(t *testing.T) {
 
 // pendingActivity starts a mirrored write of activity.json and stops before
 // the index commits, as a crash would.
-func pendingActivity(t *testing.T, l *Library, seconds int64) *mirrorTx {
+func pendingActivity(t *testing.T, l *Library, seconds int64) *courses.MirrorTx {
 	t.Helper()
-	m := l.beginMirror()
-	if err := m.publishJSON("activity.json", map[string]any{"rows": []store.ActivityRow{{Day: "2026-10-13", Kind: "watch", Seconds: seconds}}}); err != nil {
+	m := l.BeginMirror()
+	if err := m.PublishJSON(l.ActivityDir()+".json", map[string]any{"rows": []store.ActivityRow{{Day: "2026-10-13", Kind: "watch", Seconds: seconds}}}); err != nil {
 		t.Fatal(err)
 	}
 	return m
 }
 
 func (l *Library) journalPath(token string) string {
-	return filepath.Join(l.Root, journalDir, token+".json")
+	return filepath.Join(l.Root, courses.JournalDir, token+".json")
 }
 
 func journals(t *testing.T, l *Library) int {
 	t.Helper()
-	ents, _ := os.ReadDir(filepath.Join(l.Root, journalDir))
+	ents, _ := os.ReadDir(filepath.Join(l.Root, courses.JournalDir))
 	count := 0
 	for _, entry := range ents {
 		if strings.HasSuffix(entry.Name(), ".json") || strings.HasSuffix(entry.Name(), ".conflict") {
@@ -115,7 +117,7 @@ func journals(t *testing.T, l *Library) int {
 
 func TestJournalRecoveryPrunesOnlyAbandonedPublicationTemps(t *testing.T) {
 	l, _ := openLib(t)
-	dir, err := l.openMirrorJournal(true)
+	dir, err := l.OpenMirrorJournal(true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,12 +128,12 @@ func TestJournalRecoveryPrunesOnlyAbandonedPublicationTemps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	lease, err := acquireLibraryLease(dir, journalPublicationLease)
+	lease, err := courses.AcquireLibraryLease(dir, courses.JournalPublicationLease)
 	if err != nil || lease == nil {
 		t.Fatalf("take publication lease: %v", err)
 	}
 	defer lease.Close()
-	if err := l.recoverMirrors(t.Context()); err != nil {
+	if err := l.RecoverMirrors(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dir.Lstat(temp); err != nil {
@@ -140,7 +142,7 @@ func TestJournalRecoveryPrunesOnlyAbandonedPublicationTemps(t *testing.T) {
 	if err := lease.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(t.Context()); err != nil {
+	if err := l.RecoverMirrors(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dir.Lstat(temp); !errors.Is(err, os.ErrNotExist) {
@@ -156,7 +158,7 @@ func TestJournalRecoveryPrunesOnlyAbandonedPublicationTemps(t *testing.T) {
 func TestMirrorFailedCommitRestoresFile(t *testing.T) {
 	ctx := context.Background()
 	l, _ := openLib(t)
-	path := filepath.Join(l.Root, "activity.json")
+	path := filepath.Join(l.Root, l.ActivityDir()+".json")
 	if err := l.AddActivity(ctx, "", "2026-10-13", "watch", "", "", 300, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +166,7 @@ func TestMirrorFailedCommitRestoresFile(t *testing.T) {
 	m := pendingActivity(t, l, 999)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	m.finish(canceled, context.Canceled) // publication happened, but its token never committed
+	m.Finish(canceled, context.Canceled) // publication happened, but its token never committed
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatalf("previous file not restored:\n%s", after)
 	}
@@ -176,7 +178,7 @@ func TestMirrorFailedCommitRestoresFile(t *testing.T) {
 func TestMirrorRecoveryAfterCrash(t *testing.T) {
 	ctx := context.Background()
 	l, st := openLib(t)
-	path := filepath.Join(l.Root, "activity.json")
+	path := filepath.Join(l.Root, l.ActivityDir()+".json")
 	if err := l.AddActivity(ctx, "", "2026-10-13", "watch", "", "", 300, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +195,7 @@ func TestMirrorRecoveryAfterCrash(t *testing.T) {
 
 	// Crash after the commit: the new file stays and the token is dropped.
 	m := pendingActivity(t, l, 777)
-	if _, err := st.DB.Exec(`INSERT INTO mirror_commits(token, at) VALUES(?, ?)`, m.token(), time.Now().Unix()); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO mirror_commits(token, at) VALUES(?, ?)`, m.Token(), time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	committed, _ := os.ReadFile(path)
@@ -203,7 +205,7 @@ func TestMirrorRecoveryAfterCrash(t *testing.T) {
 	if after, _ := os.ReadFile(path); string(after) != string(committed) {
 		t.Fatalf("committed file replaced:\n%s", after)
 	}
-	if ok, _ := st.MirrorCommitted(ctx, m.token()); ok || journals(t, l) != 0 {
+	if ok, _ := st.MirrorCommitted(ctx, m.Token()); ok || journals(t, l) != 0 {
 		t.Fatalf("journal or token left after recovery")
 	}
 }
@@ -219,12 +221,12 @@ func TestLegacyMirrorRestoresTopLevelAndNestedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m := l.beginMirror()
-	m.j.Entries = []journalEntry{{Path: "schedule.json", Existed: true, Old: []byte("previous")}, {Path: "quizzes/new.json"}}
-	if err := m.save(); err != nil {
+	m := l.BeginMirror()
+	m.J.Entries = []courses.JournalEntry{{Path: "schedule.json", Existed: true, Old: []byte("previous")}, {Path: "quizzes/new.json"}}
+	if err := m.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(ctx); err != nil {
+	if err := l.RecoverMirrors(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(l.Abs("schedule.json")); string(data) != "previous" || err != nil {
@@ -237,11 +239,11 @@ func TestLegacyMirrorRestoresTopLevelAndNestedFiles(t *testing.T) {
 
 func TestJournalPathValidation(t *testing.T) {
 	for _, name := range []string{"", ".", "courses//lesson/notes.md", "courses\\lesson\\notes.md"} {
-		if journalPathValid(name) {
+		if courses.JournalPathValid(name) {
 			t.Errorf("accepted nonportable journal name %q", name)
 		}
 	}
-	if !journalPathValid("courses/lesson/week..1.md") {
+	if !courses.JournalPathValid("courses/lesson/week..1.md") {
 		t.Fatal("portable name containing dots rejected")
 	}
 }
@@ -265,7 +267,7 @@ func TestReindexIgnoresUnfinishedMirror(t *testing.T) {
 func TestReindexWaitsForMirroredWrites(t *testing.T) {
 	ctx := context.Background()
 	l, _ := openLib(t)
-	l.mirrorMu.Lock() // a write in progress
+	l.Commits.Lock() // a write in progress
 	done := make(chan struct{})
 	go func() {
 		l.Reindex(ctx)
@@ -276,7 +278,7 @@ func TestReindexWaitsForMirroredWrites(t *testing.T) {
 		t.Fatal("Reindex ran during a mirrored write")
 	case <-time.After(50 * time.Millisecond):
 	}
-	l.mirrorMu.Unlock()
+	l.Commits.Unlock()
 	<-done
 }
 
@@ -294,20 +296,20 @@ func TestAmbiguousMoveRetainsBothFilesAndRecoversOtherWrites(t *testing.T) {
 	if err := root.WriteFile("courses/c/courseware/old.pdf", []byte("classroom"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := l.beginMirror()
-	m.j.BatchID = NewID()
-	if err := m.move(root, "courses/c/courseware/old.pdf", "courses/c/courseware/new.pdf"); err != nil {
+	m := l.BeginMirror()
+	m.J.BatchID = canvas.NewID()
+	if err := m.Move(root, "courses/c/courseware/old.pdf", "courses/c/courseware/new.pdf"); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.WriteFile("courses/c/courseware/old.pdf", []byte("peer edit"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	separate := l.beginMirror()
-	if err := separate.replaceRooted(root, "courses/c/temporary.md", nil, []byte("pending")); err != nil {
+	separate := l.BeginMirror()
+	if err := separate.ReplaceRooted(root, "courses/c/temporary.md", nil, []byte("pending")); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := l.recoverMirrors(ctx); err != nil {
+		if err := l.RecoverMirrors(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -319,10 +321,10 @@ func TestAmbiguousMoveRetainsBothFilesAndRecoversOtherWrites(t *testing.T) {
 	if _, err := root.Stat("courses/c/temporary.md"); !os.IsNotExist(err) {
 		t.Fatal("unrelated rollback", err)
 	}
-	if _, err := root.Stat(journalDir + "/" + m.j.BatchID + "." + m.token() + ".conflict"); err != nil {
+	if _, err := root.Stat(courses.JournalDir + "/" + m.J.BatchID + "." + m.Token() + ".conflict"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.CommitCourseFileBatch(ctx, m.j.BatchID, false); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.CommitCourseFileBatch(ctx, m.J.BatchID, false); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatal(err)
 	}
 }
@@ -341,17 +343,17 @@ func TestRootedRollbackAfterPartialLink(t *testing.T) {
 	if err := root.WriteFile(oldName, []byte("before"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := l.beginMirror()
-	if err := m.replaceRooted(root, oldName, []byte("before"), []byte("updated")); err != nil {
+	m := l.BeginMirror()
+	if err := m.ReplaceRooted(root, oldName, []byte("before"), []byte("updated")); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.record(journalEntry{Path: oldName, MoveTo: newName}); err != nil {
+	if err := m.Record(courses.JournalEntry{Path: oldName, MoveTo: newName}); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.Link(oldName, newName); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(context.Background()); err != nil {
+	if err := l.RecoverMirrors(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := root.ReadFile(oldName); err != nil || string(b) != "before" {
@@ -369,12 +371,12 @@ func TestRootedRollbackKeepsAnIndependentEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	const rel = "courses/source.md"
+	const rel = "spaces/.source.md"
 	if err := root.WriteFile(rel, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	m := l.beginMirror()
-	if err := m.replaceRooted(root, rel, []byte("original"), []byte("uncommitted")); err != nil {
+	m := l.BeginMirror()
+	if err := m.ReplaceRooted(root, rel, []byte("original"), []byte("uncommitted")); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.WriteFile(rel, []byte("peer edit"), 0600); err != nil {
@@ -387,7 +389,7 @@ func TestRootedRollbackKeepsAnIndependentEdit(t *testing.T) {
 	if err != nil || string(got) != "peer edit" {
 		t.Fatalf("recovery replaced peer text: %q, %v", got, err)
 	}
-	if _, err := root.Stat(journalDir + "/" + m.token() + ".conflict"); err != nil {
+	if _, err := root.Stat(courses.JournalDir + "/" + m.Token() + ".conflict"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -399,39 +401,39 @@ func TestRootedRecoveryReadsEarlierJournalAndDistinguishesEmptyFiles(t *testing.
 		t.Fatal(err)
 	}
 	defer root.Close()
-	const rel = "courses/empty.md"
+	const rel = "spaces/.empty.md"
 	if err := root.WriteFile(rel, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Pre-fingerprint journals can contain an empty pre-image with no Old field.
-	old := l.beginMirror()
-	if err := old.record(journalEntry{Path: rel, Existed: true, Rooted: true}); err != nil {
+	old := l.BeginMirror()
+	if err := old.Record(courses.JournalEntry{Path: rel, Existed: true, Rooted: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.WriteFile(rel, []byte("interrupted"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(context.Background()); err != nil {
+	if err := l.RecoverMirrors(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	empty, err := root.ReadFile(rel)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("lost empty file: %q %v", empty, err)
 	}
-	m := l.beginMirror()
-	if err := m.replaceRooted(root, rel, empty, []byte("draft")); err != nil {
+	m := l.BeginMirror()
+	if err := m.ReplaceRooted(root, rel, empty, []byte("draft")); err != nil {
 		t.Fatal(err)
 	}
 	if err := root.Remove(rel); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.recoverMirrors(context.Background()); err != nil {
+	if err := l.RecoverMirrors(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.Stat(rel); !os.IsNotExist(err) {
 		t.Fatalf("recreated independently deleted file: %v", err)
 	}
-	if _, err := root.Stat(journalDir + "/" + m.token() + ".conflict"); err != nil {
+	if _, err := root.Stat(courses.JournalDir + "/" + m.Token() + ".conflict"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -464,10 +466,10 @@ func TestUnsettledCommittedJournalKeepsItsOldMarker(t *testing.T) {
 	ctx := context.Background()
 	l, st := openLib(t)
 	m := pendingActivity(t, l, 777)
-	if _, err := st.DB.Exec("INSERT INTO mirror_commits(token, at) VALUES(?, ?)", m.token(), time.Now().Add(-8*24*time.Hour).Unix()); err != nil {
+	if _, err := st.DB.Exec("INSERT INTO mirror_commits(token, at) VALUES(?, ?)", m.Token(), time.Now().Add(-8*24*time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	path := l.Abs("activity.json")
+	path := l.Abs(l.ActivityDir() + ".json")
 	committed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -483,7 +485,7 @@ func TestUnsettledCommittedJournalKeepsItsOldMarker(t *testing.T) {
 	if err != nil || string(got) != string(committed) {
 		t.Fatalf("committed file was rolled back: %q, %v", got, err)
 	}
-	if kept, err := st.MirrorCommitted(ctx, m.token()); err != nil || kept || journals(t, l) != 0 {
+	if kept, err := st.MirrorCommitted(ctx, m.Token()); err != nil || kept || journals(t, l) != 0 {
 		t.Fatalf("recovered journal or marker remains: %t, %v", kept, err)
 	}
 }
@@ -494,7 +496,7 @@ func TestReopeningPrunesOldOrphanMarkersAfterRecovery(t *testing.T) {
 	if _, err := st.DB.Exec("INSERT INTO mirror_commits(token, at) VALUES(?, ?), (?, ?)", "old", time.Now().Add(-8*24*time.Hour).Unix(), "recent", time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	dir := l.Abs(journalDir)
+	dir := l.Abs(courses.JournalDir)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +534,7 @@ func TestFailedJournalRemovalRetainsCommitMarker(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(l.journalPath(token), "child"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.settleMirror(ctx, journal{Token: token}, true); err == nil {
+	if err := l.SettleMirror(ctx, courses.Journal{Token: token}, true); err == nil {
 		t.Fatal("cleanup unexpectedly succeeded")
 	}
 	if committed, err := st.MirrorCommitted(ctx, token); err != nil || !committed {
@@ -546,13 +548,13 @@ func TestLegacyJournalRecoveryFollowedByActivityPublication(t *testing.T) {
 	if err := l.AddActivity(ctx, "r1", "2026-10-13", "watch", "", "", 120, 0); err != nil {
 		t.Fatal(err)
 	}
-	const rel = "activity/2026.json"
+	rel := l.ActivityDir() + "/2026.json"
 	before, err := os.ReadFile(l.Abs(rel))
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := l.beginMirror()
-	if err := old.record(journalEntry{Path: rel, Existed: true, Old: before}); err != nil {
+	old := l.BeginMirror()
+	if err := old.Record(courses.JournalEntry{Path: rel, Existed: true, Old: before}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(l.Abs(rel), []byte(`{"rows":[]}`), 0600); err != nil {

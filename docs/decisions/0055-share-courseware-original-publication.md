@@ -32,7 +32,7 @@ Ad hoc deletion cannot establish file ownership after a crash. Independent regis
 
 ## Links
 
-- [Original publisher](../../daemon/internal/library/courseware_original.go)
-- [Upload staging](../../daemon/internal/library/courseware_upload.go)
+- [Original publisher](../../daemon/internal/courses/courseware_original.go)
+- [Upload staging](../../daemon/internal/courses/courseware_upload.go)
 - [Journal-owned courseware staging](0053-recover-journal-owned-courseware-staging.md)
 - [Downloaded originals](0054-publish-courseware-downloads-through-the-library.md)

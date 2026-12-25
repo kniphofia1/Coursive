@@ -1,0 +1,7 @@
+{
+  "name": "coursive",
+  "version": "1.0.0",
+  "description": "Read authorized lecture sources, prepare cited study cards and review a Coursive canvas.",
+  "author": {"name": "Coursive contributors"},
+  "license": "AGPL-3.0-only"
+}

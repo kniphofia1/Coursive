@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -104,9 +105,9 @@ func TestLectureNoteEditsSurviveAnUnreadableManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(manifest)
-	var created lectureManifest
+	var created courses.LectureManifest
 	if err != nil || json.Unmarshal(data, &created) != nil || created.ID != "one" ||
-		created.Schema != lectureManifestSchema || !slices.Equal(created.Notes, []string{strings.TrimPrefix(note.Path, dir+"/")}) {
+		created.Schema != courses.LectureManifestSchema || !slices.Equal(created.Notes, []string{strings.TrimPrefix(note.Path, dir+"/")}) {
 		t.Fatalf("first note did not initialize a portable manifest: %s, %v", data, err)
 	}
 	const damaged = `{"partial"`
@@ -177,7 +178,7 @@ func TestNoteCommitFailureKeepsDiskAndIndex(t *testing.T) {
 			}
 			requireMirrorCommitFailure(t, err)
 			got, err := st.Note(ctx, n.ID)
-			files, globErr := filepath.Glob(l.Abs("notes/*.md"))
+			files, globErr := filepath.Glob(l.Abs(l.Native.Snapshot().Personal().Dir() + "/materials/notes/*.md"))
 			if globErr != nil {
 				t.Fatal(globErr)
 			}
@@ -246,7 +247,7 @@ func TestReindexedNestedNoteCanBeMovedAndDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const nested = "notes/user-folder/old.md"
+	nested := l.Native.Snapshot().Personal().Dir() + "/materials/notes/user-folder/old.md"
 	if err := os.MkdirAll(filepath.Dir(l.Abs(nested)), 0700); err != nil {
 		t.Fatal(err)
 	}

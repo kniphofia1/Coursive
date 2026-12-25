@@ -35,7 +35,13 @@ func (h *WebHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var form map[string]json.RawMessage
 	if r.Method != http.MethodDelete {
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&form) != nil || form == nil {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			fail(http.StatusRequestEntityTooLarge, "provider settings too large")
+			return
+		}
+		if err != nil || json.Unmarshal(body, &form) != nil || form == nil {
 			fail(400, "invalid provider settings")
 			return
 		}
@@ -45,8 +51,11 @@ func (h *WebHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id = match[1]
 	}
 	g := h.Grants
-	g.edit.Lock()
-	defer g.edit.Unlock()
+	release, err := g.beginEdit(r.Context())
+	if err != nil {
+		return
+	}
+	defer release()
 	var grant providerGrant
 	if r.Method == http.MethodDelete {
 		if err := g.store(id, grant); err != nil {
@@ -68,7 +77,11 @@ func (h *WebHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	body, _ := json.Marshal(form)
+	body, err := json.Marshal(form)
+	if err != nil {
+		fail(400, "invalid provider settings")
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, h.Origin+path, bytes.NewReader(body))
 	if err != nil {
 		fail(400, "invalid provider request")
@@ -87,7 +100,9 @@ func (h *WebHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	// A downstream write failure can only end this committed response.
+	// Closing its body above cancels any still-running host request.
+	io.Copy(w, resp.Body)
 }
 
 func (h *WebHost) prepareGrant(id string, form map[string]json.RawMessage, discover, custom bool) (providerGrant, error) {
@@ -110,7 +125,7 @@ func (h *WebHost) prepareGrant(id string, form map[string]json.RawMessage, disco
 		}
 		grant.BaseURL = rawBase
 		if discover {
-			form["base_url"], _ = json.Marshal(rawBase)
+			form["base_url"], _ = json.Marshal(rawBase) // Strings are always JSON-encodable.
 			prefix := strings.TrimRight(origin+base.EscapedPath(), "/")
 			grant.ListURLs = []string{prefix + "/models", prefix + "/v1/models"}
 		}
@@ -151,7 +166,7 @@ func (h *WebHost) prepareGrant(id string, form map[string]json.RawMessage, disco
 	if grant.Reference == "" || discover {
 		grant.Reference = freshReference(grant.Secret)
 	}
-	form["api_key"], _ = json.Marshal(grant.Reference)
+	form["api_key"], _ = json.Marshal(grant.Reference) // The reference is a string.
 	if !discover && !custom && grant.Secret == "" {
 		form["api_key"] = json.RawMessage(`""`)
 		// Clearing an API key also retires its reference.
@@ -162,6 +177,9 @@ func (h *WebHost) prepareGrant(id string, form map[string]json.RawMessage, disco
 
 func rawString(m map[string]json.RawMessage, key string) string {
 	var s string
-	_ = json.Unmarshal(m[key], &s)
+	// Missing or non-string selectors never identify a saved provider.
+	if json.Unmarshal(m[key], &s) != nil {
+		return ""
+	}
 	return s
 }

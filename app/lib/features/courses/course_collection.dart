@@ -12,7 +12,9 @@ import '../../theme/prefs.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/course_visuals.dart';
 import '../../widgets/states.dart';
+import '../../widgets/fold_chevron.dart';
 import '../sources/sources_page.dart';
+import '../materials/import_materials.dart';
 import 'course_card.dart';
 import 'course_page.dart';
 import 'course_menu.dart';
@@ -53,7 +55,9 @@ enum CourseSort {
 /// around when reversed, pinned ones first when asked.
 List<Course> sortCourses(Iterable<Course> courses, UiPrefs p) {
   final sort = CourseSort.of(p);
-  final order = {for (final (i, id) in (p.courseOrder ?? const <String>[]).indexed) id: i};
+  final order = {
+    for (final (i, id) in (p.courseOrder ?? const <String>[]).indexed) id: i,
+  };
   int recent(Course a, Course b) => b.lastLearnAt.compareTo(a.lastLearnAt);
   int key(Course a, Course b) => switch (sort) {
     CourseSort.recent => recent(a, b),
@@ -61,19 +65,22 @@ List<Course> sortCourses(Iterable<Course> courses, UiPrefs p) {
     CourseSort.progress => b.progress.compareTo(a.progress),
     CourseSort.lectures => b.lectureTotal.compareTo(a.lectureTotal),
     CourseSort.term => b.term.compareTo(a.term),
-    CourseSort.custom => (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30),
+    CourseSort.custom => (order[a.id] ?? 1 << 30).compareTo(
+      order[b.id] ?? 1 << 30,
+    ),
   };
   final reverse = p.courseReverse && sort != CourseSort.custom;
-  return courses.toList()
-    ..sort((a, b) {
-      if (p.coursePinnedFirst && a.pinned != b.pinned) return a.pinned ? -1 : 1;
-      final k = reverse ? key(b, a) : key(a, b);
-      return k != 0 ? k : recent(a, b);
-    });
+  return courses.toList()..sort((a, b) {
+    if (p.coursePinnedFirst && a.pinned != b.pinned) return a.pinned ? -1 : 1;
+    final k = reverse ? key(b, a) : key(a, b);
+    return k != 0 ? k : recent(a, b);
+  });
 }
 
 bool get _mouseFirst => switch (defaultTargetPlatform) {
-  TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows => true,
+  TargetPlatform.linux ||
+  TargetPlatform.macOS ||
+  TargetPlatform.windows => true,
   _ => false,
 };
 
@@ -84,7 +91,15 @@ bool get _mouseFirst => switch (defaultTargetPlatform) {
 /// mouse at any time, by holding it on touch in the custom order) puts it
 /// in place and keeps that order.
 class CourseCollection extends StatefulWidget {
-  const CourseCollection({super.key, this.query = '', this.onOpen});
+  const CourseCollection({
+    super.key,
+    this.query = '',
+    this.onOpen,
+    this.visibleIds,
+    this.embedded = false,
+  });
+  final Set<String>? visibleIds;
+  final bool embedded;
   final ValueChanged<Course>? onOpen;
   final String query;
 
@@ -106,10 +121,17 @@ class _CourseCollectionState extends State<CourseCollection> {
 
   List<_Section> _sections(List<Course> sorted, UiPrefs p) {
     if (!p.courseGroup) return [_Section('all', null, sorted)];
-    final terms = sorted.where((c) => !c.isLocal && c.term.isNotEmpty).map((c) => c.term).toSet();
-    final latest = terms.isEmpty ? null : terms.reduce((a, b) => a.compareTo(b) > 0 ? a : b);
+    final terms = sorted
+        .where((c) => !c.isLocal && c.term.isNotEmpty)
+        .map((c) => c.term)
+        .toSet();
+    final latest = terms.isEmpty
+        ? null
+        : terms.reduce((a, b) => a.compareTo(b) > 0 ? a : b);
     final recent = DateTime.now().subtract(const Duration(days: 30));
-    final pinned = p.coursePinnedFirst ? sorted.where((c) => c.pinned).toList() : <Course>[];
+    final pinned = p.coursePinnedFirst
+        ? sorted.where((c) => c.pinned).toList()
+        : <Course>[];
     final byTerm = <String, List<Course>>{};
     for (final c in sorted) {
       if (pinned.contains(c)) continue;
@@ -118,20 +140,30 @@ class _CourseCollectionState extends State<CourseCollection> {
     final keys = byTerm.keys.toList()
       ..sort((a, b) {
         // The current term, then local courses, then the rest newest first.
-        int rank(String k) => k == latest ? 0 : k == 'local' ? 1 : 2;
+        int rank(String k) => k == latest
+            ? 0
+            : k == 'local'
+            ? 1
+            : 2;
         final r = rank(a).compareTo(rank(b));
         return r != 0 ? r : b.compareTo(a);
       });
     return [
-      if (pinned.isNotEmpty) _Section('pinned', l10n.coursesPinnedSection, pinned),
+      if (pinned.isNotEmpty)
+        _Section('pinned', l10n.coursesPinnedSection, pinned),
       for (final k in keys)
         _Section(
           k,
           byTerm[k]!.first.termLabel,
           byTerm[k]!,
-          folds: k != latest &&
+          folds:
+              k.isNotEmpty &&
+              k != latest &&
               k != 'local' &&
-              !byTerm[k]!.any((c) => DateTime.tryParse(c.lastLearnAt)?.isAfter(recent) == true),
+              !byTerm[k]!.any(
+                (c) =>
+                    DateTime.tryParse(c.lastLearnAt)?.isAfter(recent) == true,
+              ),
         ),
     ];
   }
@@ -140,13 +172,21 @@ class _CourseCollectionState extends State<CourseCollection> {
   /// the courses keep their places around them.
   void _reorder(List<String> ids, List<Course> shown) {
     final prefs = context.read<UiPrefs>();
-    final all = sortCourses(context.read<AppState>().courses, prefs).map((c) => c.id).toList();
+    final all = sortCourses(
+      context.read<AppState>().courses,
+      prefs,
+    ).map((c) => c.id).toList();
     // The courses as shown first (they may be grouped), then the others.
-    final flat = [...shown.map((c) => c.id), ...all.where((id) => !shown.any((c) => c.id == id))];
+    final flat = [
+      ...shown.map((c) => c.id),
+      ...all.where((id) => !shown.any((c) => c.id == id)),
+    ];
     // The dragged section's places, filled in its new order.
     final moved = ids.toSet();
     final it = ids.iterator;
-    final next = [for (final id in flat) moved.contains(id) ? (it..moveNext()).current : id];
+    final next = [
+      for (final id in flat) moved.contains(id) ? (it..moveNext()).current : id,
+    ];
     HapticFeedback.selectionClick();
     prefs.update((p) {
       p.courseOrder = next;
@@ -163,6 +203,7 @@ class _CourseCollectionState extends State<CourseCollection> {
     final q = widget.query.trim().toLowerCase();
     final hidden = app.courses.where((c) => c.hidden).length;
     final courses = app.courses.where((c) {
+      if (widget.visibleIds?.contains(c.id) == false) return false;
       if (c.hidden && !prefs.courseShowHidden) return false;
       if (q.isEmpty) return true;
       return c.title.toLowerCase().contains(q) ||
@@ -176,59 +217,79 @@ class _CourseCollectionState extends State<CourseCollection> {
     final custom = CourseSort.of(prefs) == CourseSort.custom;
     final pad = context.isCompact ? Space.md : Space.lg;
 
-    if (app.courses.isEmpty) {
+    if (app.courses.isEmpty && !widget.embedded) {
       return EmptyState(
-        icon: Icons.video_library_outlined,
+        icon: Icons.folder_outlined,
         title: l10n.coursesEmptyTitle,
         body: l10n.coursesEmptyBody,
-        action: FilledButton.icon(
-          onPressed: app.connected ? () => startLocalCourse(context) : null,
-          icon: const Icon(Icons.add_rounded),
-          label: Text(l10n.localCourseCreate),
+        action: Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            FilledButton.icon(
+              onPressed: app.connected ? () => importMaterials(context) : null,
+              icon: const Icon(Icons.add_rounded),
+              label: Text(l10n.spaceImport),
+            ),
+            TextButton(
+              onPressed: app.connected ? () => startLocalCourse(context) : null,
+              child: Text(l10n.localCourseCreate),
+            ),
+          ],
         ),
       );
     }
-    return ListView(
-      padding: EdgeInsets.fromLTRB(0, Space.sm, 0, Space.huge + MediaQuery.paddingOf(context).bottom),
-      children: [
-        ContentWidth(
-          max: 1280,
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: pad),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _Toolbar(count: sorted.length, hidden: hidden, custom: custom),
-                if (sorted.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: Space.huge),
-                    child: Text(
-                      q.isEmpty ? l10n.coursesAllHidden : l10n.coursesNoMatch(widget.query),
-                      textAlign: TextAlign.center,
-                      style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
-                    ),
-                  ),
-                for (final s in sections)
-                  _SectionView(
-                    key: ValueKey('section-${s.key}'),
-                    section: s,
-                    // A search shows every match.
-                    open: q.isNotEmpty || s.folds == _toggled.contains(s.key),
-                    onToggle: () => setState(() => _toggled.contains(s.key) ? _toggled.remove(s.key) : _toggled.add(s.key)),
-                    grid: _CourseGrid(
-                      courses: s.courses,
-                      onOpen: widget.onOpen,
-                      list: prefs.courseView == 'list',
-                      size: prefs.courseSize,
-                      custom: custom,
-                      onReorder: (ids) => _reorder(ids, shown),
-                    ),
-                  ),
-              ],
-            ),
+    final body = Padding(
+      padding: EdgeInsets.symmetric(horizontal: pad),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Toolbar(
+            count: sorted.length,
+            hidden: hidden,
+            custom: custom,
+            embedded: widget.embedded,
           ),
-        ),
-      ],
+          if (sorted.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.huge),
+              child: Text(
+                q.isEmpty
+                    ? l10n.coursesAllHidden
+                    : l10n.coursesNoMatch(widget.query),
+                textAlign: TextAlign.center,
+                style: tt.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+          for (final s in sections)
+            _SectionView(
+              key: ValueKey('section-${s.key}'),
+              section: s,
+              // A search shows every match.
+              open: q.isNotEmpty || s.folds == _toggled.contains(s.key),
+              onToggle: () => setState(
+                () => _toggled.contains(s.key)
+                    ? _toggled.remove(s.key)
+                    : _toggled.add(s.key),
+              ),
+              grid: _CourseGrid(
+                courses: s.courses,
+                onOpen: widget.onOpen,
+                list: prefs.courseView == 'list',
+                size: prefs.courseSize,
+                custom: custom,
+                onReorder: (ids) => _reorder(ids, shown),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (widget.embedded) return body;
+    return ListView(
+      padding: EdgeInsets.only(
+        top: Space.sm,
+        bottom: Space.huge + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [ContentWidth(max: 1280, child: body)],
     );
   }
 }
@@ -236,9 +297,14 @@ class _CourseCollectionState extends State<CourseCollection> {
 /// The count, a hint while the order is the user's own, and the sort and
 /// view menus.
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.count, required this.hidden, required this.custom});
+  const _Toolbar({
+    required this.count,
+    required this.hidden,
+    required this.custom,
+    required this.embedded,
+  });
   final int count, hidden;
-  final bool custom;
+  final bool custom, embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -253,7 +319,12 @@ class _Toolbar extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Space.sm),
       child: Row(
         children: [
-          Text(l10n.coursesCount(count), style: tt.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
+          Text(
+            embedded ? l10n.commonCourses : l10n.coursesCount(count),
+            style: embedded
+                ? tt.titleMedium?.copyWith(fontWeight: FontWeight.w600)
+                : tt.titleSmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
           const SizedBox(width: Space.md),
           Expanded(
             child: AnimatedSwitcher(
@@ -262,11 +333,17 @@ class _Toolbar extends StatelessWidget {
                   ? Row(
                       key: const ValueKey('hint'),
                       children: [
-                        Icon(Icons.drag_indicator_rounded, size: 16, color: cs.outline),
+                        Icon(
+                          Icons.drag_indicator_rounded,
+                          size: 16,
+                          color: cs.outline,
+                        ),
                         const SizedBox(width: Space.xxs),
                         Flexible(
                           child: Text(
-                            _mouseFirst ? l10n.coursesDragHint : l10n.coursesHoldHint,
+                            _mouseFirst
+                                ? l10n.coursesDragHint
+                                : l10n.coursesHoldHint,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: tt.bodySmall?.copyWith(color: cs.outline),
@@ -306,7 +383,9 @@ class _Toolbar extends StatelessWidget {
               const Divider(),
               CheckboxMenuButton(
                 value: prefs.courseReverse,
-                onChanged: sort == CourseSort.custom ? null : (v) => set((p) => p.courseReverse = v ?? false),
+                onChanged: sort == CourseSort.custom
+                    ? null
+                    : (v) => set((p) => p.courseReverse = v ?? false),
                 closeOnActivate: false,
                 child: Text(l10n.coursesSortReverse),
               ),
@@ -322,7 +401,11 @@ class _Toolbar extends StatelessWidget {
             builder: (context, menu, _) => IconButton(
               tooltip: l10n.coursesView,
               onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-              icon: Icon(prefs.courseView == 'list' ? Icons.view_agenda_outlined : Icons.grid_view_rounded),
+              icon: Icon(
+                prefs.courseView == 'list'
+                    ? Icons.view_agenda_outlined
+                    : Icons.grid_view_rounded,
+              ),
             ),
             menuChildren: [
               MenuItemButton(
@@ -338,11 +421,22 @@ class _Toolbar extends StatelessWidget {
                 child: Text(l10n.coursesViewList),
               ),
               const Divider(),
-              for (final (i, label) in [l10n.coursesSizeSmall, l10n.coursesSizeMedium, l10n.coursesSizeLarge].indexed)
+              for (final (i, label) in [
+                l10n.coursesSizeSmall,
+                l10n.coursesSizeMedium,
+                l10n.coursesSizeLarge,
+              ].indexed)
                 MenuItemButton(
-                  leadingIcon: Icon(Icons.crop_square_rounded, size: 14.0 + i * 4),
-                  trailingIcon: check(prefs.courseView == 'cards' && prefs.courseSize == i),
-                  onPressed: prefs.courseView == 'cards' ? () => set((p) => p.courseSize = i) : null,
+                  leadingIcon: Icon(
+                    Icons.crop_square_rounded,
+                    size: 14.0 + i * 4,
+                  ),
+                  trailingIcon: check(
+                    prefs.courseView == 'cards' && prefs.courseSize == i,
+                  ),
+                  onPressed: prefs.courseView == 'cards'
+                      ? () => set((p) => p.courseSize = i)
+                      : null,
                   child: Text(label),
                 ),
               const Divider(),
@@ -354,25 +448,38 @@ class _Toolbar extends StatelessWidget {
               ),
               CheckboxMenuButton(
                 value: prefs.courseShowHidden,
-                onChanged: hidden == 0 && !prefs.courseShowHidden ? null : (v) => set((p) => p.courseShowHidden = v ?? false),
+                onChanged: hidden == 0 && !prefs.courseShowHidden
+                    ? null
+                    : (v) => set((p) => p.courseShowHidden = v ?? false),
                 closeOnActivate: false,
-                child: Text(hidden == 0 ? l10n.coursesShowHidden : '${l10n.coursesShowHidden} · $hidden'),
+                child: Text(
+                  hidden == 0
+                      ? l10n.coursesShowHidden
+                      : '${l10n.coursesShowHidden} · $hidden',
+                ),
               ),
               const Divider(),
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.add_rounded, size: 20),
-                onPressed: app.connected ? () => startLocalCourse(context) : null,
-                child: Text(l10n.localCourseCreate),
-              ),
+              if (!embedded)
+                MenuItemButton(
+                  leadingIcon: const Icon(Icons.add_rounded, size: 20),
+                  onPressed: app.connected
+                      ? () => startLocalCourse(context)
+                      : null,
+                  child: Text(l10n.localCourseCreate),
+                ),
               if (app.anySignedIn)
                 MenuItemButton(
                   leadingIcon: const Icon(Icons.sync_rounded, size: 20),
-                  onPressed: app.coursesLoading ? null : () => app.loadCourses(sync: true),
+                  onPressed: app.coursesLoading
+                      ? null
+                      : () => app.loadCourses(sync: true),
                   child: Text(l10n.coursesSync),
                 ),
               MenuItemButton(
                 leadingIcon: const Icon(Icons.extension_outlined, size: 20),
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SourcesPage())),
+                onPressed: () => Navigator.of(
+                  context,
+                ).push(MaterialPageRoute(builder: (_) => const SourcesPage())),
                 child: Text(l10n.sourcesTitle),
               ),
             ],
@@ -386,7 +493,13 @@ class _Toolbar extends StatelessWidget {
 /// A section's header — its title and count, with a chevron when it folds —
 /// over its grid.
 class _SectionView extends StatelessWidget {
-  const _SectionView({super.key, required this.section, required this.open, required this.onToggle, required this.grid});
+  const _SectionView({
+    super.key,
+    required this.section,
+    required this.open,
+    required this.onToggle,
+    required this.grid,
+  });
   final _Section section;
   final bool open;
   final VoidCallback onToggle;
@@ -402,26 +515,44 @@ class _SectionView extends StatelessWidget {
       curve: Motion.emphasized,
       alignment: Alignment.topCenter,
       child: open
-          ? Padding(padding: const EdgeInsets.only(bottom: Space.lg), child: grid)
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: Space.lg),
+              child: grid,
+            )
           : const SizedBox(width: double.infinity),
     );
     if (title == null) return body;
+    // The title and count share one Expanded, so the chevron always sits at
+    // the row's end, under the toolbar's last icon button.
     final header = Row(
       children: [
-        Text(title, style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-        const SizedBox(width: Space.sm),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 1),
-          decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(Corners.full)),
-          child: Text('${section.courses.length}', style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer)),
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 1),
+                decoration: BoxDecoration(
+                  color: cs.secondaryContainer,
+                  borderRadius: BorderRadius.circular(Corners.full),
+                ),
+                child: Text(
+                  '${section.courses.length}',
+                  style: tt.labelMedium?.copyWith(color: cs.onSecondaryContainer),
+                ),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
-        AnimatedRotation(
-          turns: open ? 0 : -0.25,
-          duration: Motion.medium2,
-          curve: Motion.emphasized,
-          child: Icon(Icons.expand_more_rounded, color: cs.onSurfaceVariant),
-        ),
+        FoldChevron(open: open),
       ],
     );
     return Column(
@@ -431,8 +562,11 @@ class _SectionView extends StatelessWidget {
           borderRadius: BorderRadius.circular(Corners.md),
           onTap: onToggle,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.sm),
-            child: header,
+            padding: const EdgeInsetsDirectional.only(start: Space.xs),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: header,
+            ),
           ),
         ),
         body,
@@ -475,19 +609,33 @@ class _CourseGridState extends State<_CourseGrid> {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final byId = {for (final c in widget.courses) c.id: c};
     final order = [
-      for (final id in _preview ?? const <String>[]) if (byId.containsKey(id)) id,
-      for (final c in widget.courses) if (!(_preview?.contains(c.id) ?? false)) c.id,
+      for (final id in _preview ?? const <String>[])
+        if (byId.containsKey(id)) id,
+      for (final c in widget.courses)
+        if (!(_preview?.contains(c.id) ?? false)) c.id,
     ];
     // Touch drags need a hold, which then can't open the course menu.
     final draggable = _mouseFirst || widget.custom;
     return LayoutBuilder(
       builder: (context, c) {
-        final target = widget.list ? 360.0 : const [208.0, 264.0, 352.0][widget.size];
-        final cols = math.max(1, ((c.maxWidth + _gap) / (target + _gap)).floor());
+        final target = widget.list
+            ? 360.0
+            : const [208.0, 264.0, 352.0][widget.size];
+        final cols = math.max(
+          1,
+          ((c.maxWidth + _gap) / (target + _gap)).floor(),
+        );
         final w = (c.maxWidth - _gap * (cols - 1)) / cols;
-        final h = widget.list ? 72 + (scale - 1) * 40 : const [204.0, 236.0, 300.0][widget.size] + (scale - 1) * 64;
+        final h = widget.list
+            ? 72 + (scale - 1) * 40
+            : const [204.0, 236.0, 300.0][widget.size] + (scale - 1) * 64;
         final rows = (order.length / cols).ceil();
-        Rect rect(int i) => Rect.fromLTWH((i % cols) * (w + _gap), (i ~/ cols) * (h + _gap), w, h);
+        Rect rect(int i) => Rect.fromLTWH(
+          (i % cols) * (w + _gap),
+          (i ~/ cols) * (h + _gap),
+          w,
+          h,
+        );
         final reduce = MediaQuery.disableAnimationsOf(context);
         return DragTarget<String>(
           onWillAcceptWithDetails: (d) => byId.containsKey(d.data),
@@ -496,11 +644,18 @@ class _CourseGridState extends State<_CourseGrid> {
             if (box == null) return;
             final p = box.globalToLocal(d.offset + Offset(w / 2, h / 2));
             final col = (p.dx / (w + _gap)).floor().clamp(0, cols - 1);
-            final row = (p.dy / (h + _gap)).floor().clamp(0, math.max(0, rows - 1));
+            final row = (p.dy / (h + _gap)).floor().clamp(
+              0,
+              math.max(0, rows - 1),
+            );
             final to = (row * cols + col).clamp(0, order.length - 1).toInt();
             final from = order.indexOf(d.data);
             if (from < 0 || from == to) return;
-            setState(() => _preview = [...order]..removeAt(from)..insert(to, d.data));
+            setState(
+              () => _preview = [...order]
+                ..removeAt(from)
+                ..insert(to, d.data),
+            );
             HapticFeedback.selectionClick();
           },
           onAcceptWithDetails: (_) {
@@ -509,7 +664,10 @@ class _CourseGridState extends State<_CourseGrid> {
               _preview = null;
               _dragging = null;
             });
-            if (next != null && !listEquals(next, widget.courses.map((c) => c.id).toList())) widget.onReorder(next);
+            if (next != null &&
+                !listEquals(next, widget.courses.map((c) => c.id).toList())) {
+              widget.onReorder(next);
+            }
           },
           builder: (context, _, _) => SizedBox(
             key: _box,
@@ -549,11 +707,16 @@ class _CourseGridState extends State<_CourseGrid> {
       if (onOpen != null) {
         onOpen(course);
       } else {
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => CoursePage(courseId: course.id)));
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => CoursePage(courseId: course.id)),
+        );
       }
     }
+
     final touchDrag = draggable && !_mouseFirst;
-    void Function(Offset)? menu = touchDrag ? null : (pos) => showCourseMenu(context, course, pos);
+    void Function(Offset)? menu = touchDrag
+        ? null
+        : (pos) => showCourseMenu(context, course, pos);
     Widget card() => widget.list
         ? CourseRow(course: course, onTap: open, onMenu: menu)
         : CourseCard(course: course, fill: true, onTap: open, onMenu: menu);
@@ -584,7 +747,10 @@ class _CourseGridState extends State<_CourseGrid> {
       decoration: BoxDecoration(
         color: cs.primary.withValues(alpha: 0.06),
         borderRadius: BorderRadius.circular(Corners.xl),
-        border: Border.all(color: cs.primary.withValues(alpha: 0.45), width: 1.5),
+        border: Border.all(
+          color: cs.primary.withValues(alpha: 0.45),
+          width: 1.5,
+        ),
       ),
     );
     void start() {
@@ -601,7 +767,9 @@ class _CourseGridState extends State<_CourseGrid> {
     }
 
     final region = MouseRegion(
-      cursor: _dragging == course.id ? SystemMouseCursors.grabbing : SystemMouseCursors.click,
+      cursor: _dragging == course.id
+          ? SystemMouseCursors.grabbing
+          : SystemMouseCursors.click,
       child: child,
     );
     return _mouseFirst
@@ -627,7 +795,12 @@ class _CourseGridState extends State<_CourseGrid> {
 
 /// A course in a row: its glyph, title, teachers and term, and progress.
 class CourseRow extends StatefulWidget {
-  const CourseRow({super.key, required this.course, required this.onTap, this.onMenu});
+  const CourseRow({
+    super.key,
+    required this.course,
+    required this.onTap,
+    this.onMenu,
+  });
   final Course course;
   final VoidCallback onTap;
   final void Function(Offset globalPos)? onMenu;
@@ -644,7 +817,9 @@ class CourseRowState extends State<CourseRow> {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final s = courseScheme(context, c);
-    final teachers = c.teachers.isNotEmpty ? c.teachers.join(l10n.listSeparator) : c.teacher;
+    final teachers = c.teachers.isNotEmpty
+        ? c.teachers.join(l10n.listSeparator)
+        : c.teacher;
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
@@ -652,7 +827,12 @@ class CourseRowState extends State<CourseRow> {
         duration: Motion.medium1,
         curve: Motion.emphasized,
         decoration: BoxDecoration(
-          color: _hover ? Color.alphaBlend(s.primary.withValues(alpha: 0.06), cs.surfaceContainer) : cs.surfaceContainer,
+          color: _hover
+              ? Color.alphaBlend(
+                  s.primary.withValues(alpha: 0.06),
+                  cs.surfaceContainer,
+                )
+              : cs.surfaceContainer,
           borderRadius: BorderRadius.circular(_hover ? Corners.xl : Corners.lg),
         ),
         child: Material(
@@ -660,12 +840,16 @@ class CourseRowState extends State<CourseRow> {
           child: InkWell(
             borderRadius: BorderRadius.circular(Corners.lg),
             onTap: widget.onTap,
-            onSecondaryTapUp: widget.onMenu == null ? null : (d) => widget.onMenu!(d.globalPosition),
+            onSecondaryTapUp: widget.onMenu == null
+                ? null
+                : (d) => widget.onMenu!(d.globalPosition),
             onLongPress: widget.onMenu == null
                 ? null
                 : () {
                     final box = context.findRenderObject() as RenderBox;
-                    widget.onMenu!(box.localToGlobal(box.size.center(Offset.zero)));
+                    widget.onMenu!(
+                      box.localToGlobal(box.size.center(Offset.zero)),
+                    );
                   },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: Space.md),
@@ -681,19 +865,33 @@ class CourseRowState extends State<CourseRow> {
                         Row(
                           children: [
                             if (c.pinned) ...[
-                              Icon(Icons.push_pin_rounded, size: 14, color: s.primary),
+                              Icon(
+                                Icons.push_pin_rounded,
+                                size: 14,
+                                color: s.primary,
+                              ),
                               const SizedBox(width: Space.xxs),
                             ],
                             Flexible(
-                              child: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: tt.titleSmall),
+                              child: Text(
+                                c.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tt.titleSmall,
+                              ),
                             ),
                           ],
                         ),
                         Text(
-                          [if (teachers.isNotEmpty) teachers, c.termLabel].join(' · '),
+                          [
+                            if (teachers.isNotEmpty) teachers,
+                            c.termLabel,
+                          ].join(' · '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                          style: tt.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
                         ),
                         const SizedBox(height: Space.xs),
                         Row(
@@ -702,13 +900,20 @@ class CourseRowState extends State<CourseRow> {
                               child: LinearProgressIndicator(
                                 value: c.progress.clamp(0.0, 1.0),
                                 color: s.primary,
-                                backgroundColor: s.primaryContainer.withValues(alpha: 0.5),
+                                backgroundColor: s.primaryContainer.withValues(
+                                  alpha: 0.5,
+                                ),
                                 minHeight: 3,
                                 borderRadius: BorderRadius.circular(2),
                               ),
                             ),
                             const SizedBox(width: Space.sm),
-                            Text(l10n.courseLectureCount(c.lectureTotal), style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+                            Text(
+                              l10n.courseLectureCount(c.lectureTotal),
+                              style: tt.labelSmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
                           ],
                         ),
                       ],

@@ -1,7 +1,7 @@
 # Full-library exchange
 
 Artifact-Version: 1
-Spec-Revision: 4
+Spec-Revision: 5
 Status: Approved
 
 ## Intent
@@ -10,13 +10,21 @@ One personal library is the replication unit across desktop and mobile. The [dat
 
 ## Contract
 
-- Local directories, Android persisted SAF trees and WebDAV collections implement the same object and device-manifest operations. The exchange contains library.json, immutable objects/<sha256> and devices/<device_id>.json. Each replica writes its own manifest after uploading its objects. Validate lengths, hashes, root identity and destination paths before applying a batch. A missing or damaged object leaves its working file and baseline intact while healthy paths advance. Report the path and digest and retry on the next round. Devices with verified source bytes repair missing and damaged exchange objects. An empty library mount cannot publish the removal of its known files.
-- Exchange format 4 includes display profiles. Readers accept formats 2 and 3, preserve library and device identities, and write the upgraded marker before publishing a format 4 manifest. All devices sharing the exchange must support format 4 to resume syncing. See the [upgrade note](../release-notes.md).
+- Local directories, Android persisted SAF trees, capable WebDAV collections and the [cloud transport](0051-replication-v5.md#single-owner-cloud-transport) implement the same object and device-manifest operations. The exchange contains library.json, immutable objects/<sha256> and devices/<device_id>.json. Each replica writes its own manifest after uploading its objects. Validate lengths, hashes, root identity and destination paths before applying a batch. A missing or damaged object leaves its working file and baseline intact while healthy paths advance. Report the path and digest and retry on the next round. Devices with verified source bytes repair missing and damaged exchange objects. An empty library mount cannot publish the removal of its known files.
+- The [v5 publication contract](0051-replication-v5.md) governs marker validation, migration and joining. An existing format 4 exchange needs a verified upgrade mapping. A missing marker at a known destination pauses publication. An empty new destination cannot erase offline edits.
 - Logical paths use NFC and forward slashes. Reject traversal, Windows reserved characters, device names, trailing dots or spaces, and case-equivalent aliases before installation. Skip hidden metadata and partial downloads. Close file handles before atomic replacement.
 - For each ordinary file, retain causally maximal operations. Across concurrent operations choose descending (effective Unix milliseconds, delete over edit at equal time, content hash). Observing a merge does not create a new edit. A new local edit observes all versions previously installed. The displaced local version of a concurrent edit or peer deletion is recoverable under `.sync-trash` in the library.
 - Concurrent append logs merge deterministically by stable record identity and preserve sequence. Canvas changes retain their existing hashes. Newly saved changes may include updated_at in Unix milliseconds. For each part, discard ancestor writes, then compare concurrent writes by (updated_at, change ID), including deletions. Legacy timestamps default to zero.
 - Keep device identity, connection address, directory grant, sealed credentials and automatic settings through upgrade. Use the saved explicit video flag before a legacy media flag. Old course selections do not restrict the upgraded library. Import existing content as a union. A missing path outside the former selection conveys no deletion. Snapshot a single-manifest WebDAV inventory when initializing the exchange and import its live files with verified bytes. Legacy automatic connections wait for manual sync or explicit confirmation of the full scope. The exchange stores course files, canvases, notebooks, assistant sessions and learning memory unencrypted.
 - Backup restore retains its own preview and recovery contract. Removing an exchange connection leaves both local and remote files available.
+
+### Local directory discovery
+
+Automatic checks may skip a transfer only after a complete round with no pending save or reader refresh. A private checksummed receipt binds the device, destination, directory identities, format, selected media, local baseline, working files including the selected avatar, and observed control files including this device’s verified manifest. A restart checks every expected object version before resuming idle discovery. Unsupported identities, coarse change timestamps, incomplete rounds and invalid receipts fall back to synchronization. A foreground request without an idle baseline has a 20-second cooldown unless local work is pending.
+
+Each warm check compares local files, control files, bootstrap objects and the object directory, then rotates through at most 128 content objects. Directory changes trigger a round immediately. In-place damage can take one sweep to detect. Every transfer checks all locally required objects and repairs damage from verified bytes. A cached digest never authorizes replacing a working file.
+
+Snapshot and transfer directories hold exclusive leases during use. Cleanup skips links and active leases, and retains unleased legacy snapshots, staging directories and publication files for at least 24 hours.
 
 ## Plan
 
@@ -27,6 +35,8 @@ Upgrade saved connections, enumerate portable files, verify peer objects, apply 
 Use three isolated replicas on directory and WebDAV exchanges and exercise the Android bridge. Verify clock skew, reordered delivery, missing objects, record and canvas convergence, opt-out, path portability and legacy upgrade. Track native Windows, macOS and Android evidence separately from simulation.
 
 ## Evidence
+
+[Discovery and recovery tests](../../daemon/internal/datasync/folder_recovery_test.go) exercise timestamp precision, cold admission, profile recovery, rolling repair, foreground cooldown and temporary ownership. [Transfer tests](../../daemon/internal/datasync/folder_cache_test.go) verify repair and digest reuse across restarts.
 
 On 2026-12-09, `TestThreePlatformLibraryExchange` passed all six replica orders on both the shared directory (including the SAF HTTP client) and WebDAV in temporary macOS libraries. `TestLegacyExchangeUpgradeUnion` also passed for both transports. The platform workflow repeats these fixtures on native Windows and macOS and on an Android tablet emulator, and exercises the Android system picker and restart against its document provider.
 

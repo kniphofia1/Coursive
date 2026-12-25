@@ -88,7 +88,7 @@ void main() {
         ..zoom = 1
         ..cards.addAll(List.generate(12, (i) => _reader(i, text)));
       final api = fixture.FixtureApi(doc.json());
-      api.responses['${api.lectureCanvasPath('fixture')}/reading/card/card-0'] =
+      api.responses['${api.canvasPath('lec:fixture')}/reading/card/card-0'] =
           {'bookmark': null};
       final key = await fixture.open(t, api);
       final live = key.currentState!.document!;

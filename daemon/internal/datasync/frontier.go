@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 )
@@ -36,7 +37,47 @@ func operations(e folderEntry) []operation {
 	return []operation{{e.Entry, e.Clock}}
 }
 
+func dominates(a, b map[string]uint64) bool {
+	for k, n := range b {
+		if a[k] < n {
+			return false
+		}
+	}
+	return true
+}
+func joinClock(a, b map[string]uint64) map[string]uint64 {
+	out := map[string]uint64{}
+	for k, n := range a {
+		out[k] = n
+	}
+	for k, n := range b {
+		if n > out[k] {
+			out[k] = n
+		}
+	}
+	return out
+}
+
 func combine(a, b folderEntry) folderEntry {
+	// Most paths have a single causal winner. Keep the returned clock private
+	// because the next local edit may increment it in place.
+	if len(a.Frontier) == 0 && len(b.Frontier) == 0 {
+		switch {
+		case len(a.Clock) == 0 && len(b.Clock) == 0:
+			return folderEntry{}
+		case len(b.Clock) == 0:
+			return folderEntry{Entry: a.Entry, Clock: maps.Clone(a.Clock)}
+		case len(a.Clock) == 0:
+			return folderEntry{Entry: b.Entry, Clock: maps.Clone(b.Clock)}
+		}
+		ab, ba := dominates(a.Clock, b.Clock), dominates(b.Clock, a.Clock)
+		if ab && (!ba || compareOperation(operation{a.Entry, a.Clock}, operation{b.Entry, b.Clock}) >= 0) {
+			return folderEntry{Entry: a.Entry, Clock: maps.Clone(a.Clock)}
+		}
+		if ba {
+			return folderEntry{Entry: b.Entry, Clock: maps.Clone(b.Clock)}
+		}
+	}
 	candidates := append(slices.Clone(operations(a)), operations(b)...)
 	frontier := make([]operation, 0, len(candidates))
 	for i, v := range candidates {

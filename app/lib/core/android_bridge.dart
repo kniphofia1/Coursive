@@ -30,6 +30,11 @@ abstract final class AndroidBridge {
   static Future<bool> openFile(String path) async =>
       await _ch.invokeMethod<bool>('openFile', {'path': path}) ?? false;
 
+  /// Opens the system installer for a downloaded APK; false when the user
+  /// has first to let Coursive install apps (the settings screen opens).
+  static Future<bool> installPackage(String path) async =>
+      await _ch.invokeMethod<bool>('installPackage', {'path': path}) ?? false;
+
   /// Offers a file to other apps (save to Files, send to a drive…).
   static Future<void> share(String path, {String? title}) =>
       _ch.invokeMethod('share', {'path': path, 'title': title});
@@ -61,12 +66,19 @@ abstract final class AndroidBridge {
     }
   }
 
+  static Future<String?> pickLegacyLibrary()=>_ch.invokeMethod<String>('pickLegacyLibrary');
+  static Future<bool> releaseLegacyLibrary(String path) async =>
+      await _ch.invokeMethod<bool>('releaseLegacyLibrary', {'path': path}) ?? false;
+
+  static Future<bool> recoverLegacyImports() async =>
+      await _ch.invokeMethod<bool>('recoverLegacyImports') ?? false;
+
   static Future<Map<String, dynamic>?> pickSyncFolder(String? configuredTree) =>
       _ch.invokeMapMethod<String, dynamic>('pickSyncFolder', {
         'configuredTree': configuredTree,
       });
-  static Future<Map<String, dynamic>?> syncFolderBridge(String tree) =>
-      _ch.invokeMapMethod<String, dynamic>('syncFolderBridge', {'tree': tree});
+  static Future<Map<String, dynamic>?> syncFolderBridge(String tree, {bool renew = false}) =>
+      _ch.invokeMapMethod<String, dynamic>('syncFolderBridge', {'tree': tree, if (renew) 'renew': true});
 
   /// Keeps the app running in the background with a notification.
   static Future<void> keepAlive(bool on, {String? text}) =>

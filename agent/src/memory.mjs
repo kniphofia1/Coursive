@@ -34,7 +34,7 @@ export function courseMemoryPath(courseId) {
 }
 
 export function canvasMemoryPath(id) {
- if(typeof id!=="string" || !/^(?:lec|nb):.+$/u.test(id) || Buffer.byteLength(id)>516) return null;
+ if(typeof id!=="string" || !id || /[\x00-\x1f]/u.test(id) || Buffer.byteLength(id)>1024) return null;
  return "canvases/"+createHash("sha256").update(id).digest("hex")+".md";
 }
 
@@ -102,19 +102,15 @@ export class MemoryStore {
 
 	async init() {
 		await mkdir(this.dir, { recursive: true, mode: 0o700 });
-		await chmod(this.dir, 0o700).catch(() => {});
+		await chmod(this.dir, 0o700);
 	}
 
 	/** Every file with its index fields, pinned first, then routines, then by path. */
 	async list() {
 		const out = [];
 		const visit = async (rel) => {
-			let ents = [];
-			try {
-				ents = await readdir(join(this.dir, rel), { withFileTypes: true });
-			} catch {
-				return;
-			}
+			// Quota checks need a complete index, including each nested directory.
+			const ents = await readdir(join(this.dir, rel), { withFileTypes: true });
 			for (const e of ents) {
 				const path = rel ? `${rel}/${e.name}` : e.name;
 				if (e.isDirectory() && !rel && KINDS.includes(e.name)) await visit(e.name);

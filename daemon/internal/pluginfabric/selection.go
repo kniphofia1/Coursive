@@ -33,10 +33,45 @@ type SelectionContext struct {
 	Sentence string      `json:"sentence,omitempty"`
 }
 
+// JSON numbers such as 1.0 denote the same safe integer in all three hosts.
+func decodeSelection(raw []byte, s *SelectionContext) error {
+	type wire SelectionContext
+	var v struct {
+		*wire
+		Range []*float64 `json:"utf16_range"`
+		Page  *float64   `json:"page"`
+		Start *float64   `json:"start_ms"`
+		End   *float64   `json:"end_ms"`
+	}
+	v.wire = (*wire)(s)
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	integer := func(n *float64) *int64 {
+		if n == nil || *n < 0 || *n > maxSafeInteger || *n != float64(int64(*n)) {
+			return nil
+		}
+		i := int64(*n)
+		return &i
+	}
+	for _, n := range v.Range {
+		i := integer(n)
+		if i == nil {
+			return ErrSelection
+		}
+		s.Range = append(s.Range, *i)
+	}
+	if i := integer(v.Page); i != nil {
+		s.Page = *i
+	}
+	s.StartMS, s.EndMS = integer(v.Start), integer(v.End)
+	return nil
+}
+
 func ParseSelection(raw []byte) (*SelectionContext, error) {
 	var s SelectionContext
 	var fields map[string]json.RawMessage
-	if len(raw) > 256<<10 || json.Unmarshal(raw, &s) != nil || json.Unmarshal(raw, &fields) != nil ||
+	if len(raw) > 256<<10 || decodeSelection(raw, &s) != nil || json.Unmarshal(raw, &fields) != nil ||
 		!selectionID.MatchString(s.CardID) || strings.TrimSpace(s.Quote) == "" {
 		return nil, ErrSelection
 	}

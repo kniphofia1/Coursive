@@ -151,3 +151,38 @@ func TestEngineAndVersionOrder(t *testing.T) {
 		t.Fatal("version order")
 	}
 }
+
+func TestOfflinePreviewSignature(t *testing.T) {
+	r, root := newRegistry(t)
+	defer r.Stop()
+	m := &Market{OfflinePreview: true, Registry: r, Index: "../../../scripts/preview/offline-index.json"}
+	listings, notice, err := m.List(t.Context())
+	if err != nil || len(listings) != 3 || notice != "" {
+		t.Fatalf("offline listings %v, %q, %v", listings, notice, err)
+	}
+	for _, l := range listings {
+		if l.Available || !strings.Contains(l.Summary, "离线预览") {
+			t.Fatal(l)
+		}
+	}
+	dst := filepath.Join(root, "index.json")
+	for _, ext := range []string{"", ".sig"} {
+		b, e := os.ReadFile(m.Index + ext)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if ext == "" {
+			b = append(b, ' ')
+		}
+		if e = os.WriteFile(dst+ext, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	m.Index = dst
+	if _, _, e := m.List(t.Context()); e == nil {
+		t.Fatal("accepted tampered sample")
+	}
+	if _, e := parseIndex([]byte(`{"plugins":[]}`)); e == nil || e.Error() != "格式不受支持" {
+		t.Fatal(e)
+	}
+}

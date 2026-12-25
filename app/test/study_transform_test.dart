@@ -3,9 +3,11 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/features/study_canvas/study_document.dart';
-import '../lib/features/study_canvas/study_transform.dart';
-import '../lib/features/study_canvas/study_input_router.dart';
+import 'package:coursive/features/study_canvas/canvas_arrangement.dart';
+import 'package:coursive/features/study_canvas/study_arrangement.dart';
+import 'package:coursive/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_transform.dart';
+import 'package:coursive/features/study_canvas/study_input_router.dart';
 
 void main() {
   double rad(double n) => n * math.pi / 180;
@@ -24,6 +26,26 @@ void main() {
       expect(snap.locked, isNull);
     },
   );
+  test('visual bounds cache invalidates when card geometry changes', () {
+    final card = StudyCard(
+      id: 'card',
+      type: 'text',
+      layer: 'main',
+      rect: const Rect.fromLTWH(100, 100, 400, 200),
+      rotation: .6,
+    );
+    final rotated = card.visualBounds;
+    expect(card.visualBounds, rotated);
+
+    card.rect = const Rect.fromLTWH(300, 240, 400, 200);
+    expect(card.visualBounds, isNot(rotated));
+
+    card.rotation = 0;
+    expect(card.visualBounds, const Rect.fromLTWH(300, 240, 400, 200));
+
+    card.rect = const Rect.fromLTWH(0, 0, 80, 60);
+    expect(card.visualBounds, const Rect.fromLTWH(0, 0, 80, 60));
+  });
   StudyDocument fixture() {
     final d = StudyDocument();
     d.cards.add(
@@ -73,9 +95,15 @@ void main() {
           final projected = StudyCardTransform(session.projectedCard(c));
           expect(projected.layoutSize.width, closeTo(size.width + 80, 1e-8));
           expect(projected.layoutSize.height, closeTo(size.height, 1e-8));
-          expect((projected.corners[(corner + 2) % 4] - fixed).distance, lessThan(1e-8));
+          expect(
+            (projected.corners[(corner + 2) % 4] - fixed).distance,
+            lessThan(1e-8),
+          );
           final previewPoint = session.project(d.strokes.single.points.first.p);
-          expect((projected.toLocal(previewPoint) - ink).distance, lessThan(1e-8));
+          expect(
+            (projected.toLocal(previewPoint) - ink).distance,
+            lessThan(1e-8),
+          );
           expect(d.canUndo, false);
           session.commit();
           expect(t.layoutSize.width, closeTo(size.width + 80, 1e-8));
@@ -111,7 +139,10 @@ void main() {
       final session = StudyTransformSession(d, {'card'}, {'ink'}, pivot: fixed);
       session.preview(scale: 2);
       final preview = session.projectedCard(c);
-      expect((StudyCardTransform(preview).corners.first - fixed).distance, lessThan(1e-8));
+      expect(
+        (StudyCardTransform(preview).corners.first - fixed).distance,
+        lessThan(1e-8),
+      );
       expect(preview.contentScale, 2);
       expect(session.projectedStroke(d.strokes.single).width, 6);
       expect(c.contentScale, 1);
@@ -144,6 +175,82 @@ void main() {
       expect(d.strokes.single.width, 3);
       d.redo();
       expect(d.cards.single.contentScale, 2);
+    },
+  );
+  test('arranging an aside pins only its resized local height', () async {
+    for (final turns in [0, 1]) {
+      final d = StudyDocument();
+      addTearDown(d.dispose);
+      final aside = StudyCard(
+        id: 'aside',
+        type: 'conversation',
+        generation: 'markdown-aside',
+        layer: 'main',
+        rect: const Rect.fromLTWH(630, 100, 300, 180),
+        contentScale: 1.25,
+        quarterTurns: turns,
+      );
+      final other = StudyCard(
+        id: 'other',
+        type: 'text',
+        layer: 'main',
+        rect: const Rect.fromLTWH(0, 0, 500, 400),
+      );
+      d.cards.addAll([aside, other]);
+      const ids = {'aside', 'other'};
+      final width = turns.isEven
+          ? Arrangement.equalWidth
+          : Arrangement.equalHeight;
+      final height = turns.isEven
+          ? Arrangement.equalHeight
+          : Arrangement.equalWidth;
+      expect(arrangeSelection(d, ids, width), isTrue);
+      expect(aside.fitsAsideHeight, isTrue);
+      final before = aside.rect;
+      expect(arrangeSelection(d, ids, height), isTrue);
+      final resized = aside.rect;
+      expect(resized.size, other.rect.size);
+      expect(aside.expandedH, aside.contentRect.height);
+      expect(aside.expandedLayoutHeight, turns.isEven ? 320 : 400);
+      final reopened = StudyDocument.fromJson(d.json());
+      addTearDown(reopened.dispose);
+      expect(reopened.cardById('aside')!.expandedH, aside.expandedH);
+      await d.undo();
+      expect(aside.rect, before);
+      expect(aside.fitsAsideHeight, isTrue);
+      expect(aside.settledPlacement, isTrue);
+      d.redo();
+      expect(aside.rect, resized);
+      expect(aside.expandedH, aside.contentRect.height);
+    }
+  });
+  test(
+    'undo restores automatic placement after aligning a pinned reply',
+    () async {
+      final d = fixture();
+      addTearDown(d.dispose);
+      final reply = StudyCard(
+        id: 'reply',
+        type: 'text',
+        generation: 'canvas-turn:1',
+        layer: 'main',
+        rect: const Rect.fromLTWH(720, 380, 300, 180),
+      );
+      d.cards.add(reply);
+      final before = reply.rect;
+      expect(arrangeSelection(d, {'card', 'reply'}, Arrangement.top), isTrue);
+      final aligned = reply.rect;
+      expect(aligned, isNot(before));
+      expect(reply.settledPlacement, isTrue);
+      expect(reply.fitsAsideHeight, isTrue);
+      expect(d.debugUndoDepth, 1);
+      await d.undo();
+      expect(reply.rect, before);
+      expect(reply.settledPlacement, isFalse);
+      d.redo();
+      expect(reply.rect, aligned);
+      expect(reply.settledPlacement, isTrue);
+      expect(reply.fitsAsideHeight, isTrue);
     },
   );
   test('single media and aside frames resize each axis independently', () {
@@ -197,7 +304,9 @@ void main() {
       final original = d.cards.single.rect,
           point = d.strokes.single.points.first.p;
       final s = StudyTransformSession(d, {'card'}, {}, pivot: Offset.zero);
-      for (var n = 0; n < 500; n++) s.preview(scale: 1.2, angle: .2);
+      for (var n = 0; n < 500; n++) {
+        s.preview(scale: 1.2, angle: .2);
+      }
       final after = d.strokes.single.points.first.p;
       s.preview(scale: 1.2, angle: .2);
       expect(d.strokes.single.points.first.p, after);

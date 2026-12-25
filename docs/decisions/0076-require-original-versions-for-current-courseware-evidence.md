@@ -32,4 +32,4 @@ Recording a digest later is cheap and cannot establish which bytes were parsed. 
 
 - [Versioned parse publication](0052-bind-courseware-parses-to-input-versions.md)
 - [Lesson study contract](../specs/0035-lesson-study.md)
-- [Courseware version check](../../daemon/internal/library/courseware.go)
+- [Courseware version check](../../daemon/internal/courses/courseware.go)

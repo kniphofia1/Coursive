@@ -19,6 +19,7 @@ class TaskInbox extends ChangeNotifier {
   static const _key = 'tasks.seenAt';
 
   int unread = 0;
+  int _request = 0;
 
   /// Runs that finished after this were new when the tab was last opened.
   int lastVisit = 0;
@@ -37,9 +38,12 @@ class TaskInbox extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    final ticket = ++_request;
     try {
       _sp ??= await SharedPreferences.getInstance();
+      if (ticket != _request) return;
       final runs = jsonList(await app.api.get('/agent/tasks/runs', {'limit': '200'}));
+      if (ticket != _request) return;
       // Aborted runs were stopped by the user, so they are not news.
       final finished = [
         for (final r in runs)
@@ -57,7 +61,9 @@ class TaskInbox extends ChangeNotifier {
         unread = finished.where((f) => f > _seenAt).length;
       }
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // The unread badge is derived. Reconcile it at the next task event.
+    }
   }
 
   /// Set by the shell while the 定时 tab is on screen.
@@ -79,6 +85,7 @@ class TaskInbox extends ChangeNotifier {
 
   @override
   void dispose() {
+    _request++;
     app.removeListener(_onApp);
     _sub?.cancel();
     super.dispose();

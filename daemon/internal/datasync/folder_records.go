@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 )
@@ -23,6 +24,30 @@ func (q *recordQueue) Pop() any {
 	return v
 }
 
+// Preserve unrecognized numeric fields exactly and require one entire object.
+// A damaged record must leave both original versions available for recovery.
+func recordObject(raw json.RawMessage) (map[string]any, bool) {
+	var item map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&item) != nil || item == nil {
+		return nil, false
+	}
+	return item, dec.Decode(new(json.RawMessage)) == io.EOF
+}
+
+func quizDefinition(raw json.RawMessage) ([]byte, bool) {
+	item, ok := recordObject(raw)
+	if !ok {
+		return nil, false
+	}
+	for _, key := range []string{"attempts", "best", "last"} {
+		delete(item, key)
+	}
+	data, err := json.Marshal(item)
+	return data, err == nil
+}
+
 // An edge preserves the order of two neighbouring records in a replica.
 // Stable IDs break ties between independent additions.
 func mergeIdentified(groups [][]json.RawMessage) ([]json.RawMessage, bool) {
@@ -33,10 +58,8 @@ func mergeIdentified(groups [][]json.RawMessage) ([]json.RawMessage, bool) {
 		previous := ""
 		seen := map[string]bool{}
 		for _, raw := range group {
-			var item map[string]any
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.UseNumber()
-			if dec.Decode(&item) != nil || item == nil {
+			item, ok := recordObject(raw)
+			if !ok {
 				return nil, false
 			}
 			canonical, err := json.Marshal(item)
@@ -93,7 +116,7 @@ func (s *Service) mergeFolderRecords(ctx context.Context, f *folderStorage, entr
 paths:
 	for p, v := range entries {
 		metadata := p == "data/agent/sessions-meta.json"
-		if v.Deleted != 0 || len(v.Frontier) < 2 || (!metadata && !strings.HasSuffix(p, ".jsonl") && !strings.HasPrefix(p, "library/quizzes/")) {
+		if v.Deleted != 0 || len(v.Frontier) < 2 || (!metadata && !strings.HasSuffix(p, ".jsonl") && !strings.Contains(p, "/quizzes/")) {
 			continue
 		}
 		var versions []Entry
@@ -152,6 +175,7 @@ paths:
 		} else {
 			groups := [][]json.RawMessage{}
 			var quiz map[string]json.RawMessage
+			var definition []byte
 			valid := true
 			for _, b := range contents {
 				if strings.Contains(p, "/quizzes/") {
@@ -160,22 +184,13 @@ paths:
 						valid = false
 						break
 					}
+					candidate, ok := quizDefinition(doc["quiz"])
+					if !ok || quiz != nil && !bytes.Equal(definition, candidate) {
+						valid = false
+						break
+					}
 					if quiz == nil {
-						quiz = doc
-					} else {
-						var a, c map[string]any
-						json.Unmarshal(quiz["quiz"], &a)
-						json.Unmarshal(doc["quiz"], &c)
-						for _, key := range []string{"attempts", "best", "last"} {
-							delete(a, key)
-							delete(c, key)
-						}
-						aa, _ := json.Marshal(a)
-						cc, _ := json.Marshal(c)
-						if !bytes.Equal(aa, cc) {
-							valid = false
-							break
-						}
+						quiz, definition = doc, candidate
 					}
 					var attempts []json.RawMessage
 					if json.Unmarshal(doc["attempts"], &attempts) != nil {
@@ -207,8 +222,15 @@ paths:
 				continue
 			}
 			if quiz != nil {
-				quiz["attempts"], _ = json.Marshal(merged)
-				b, _ = json.Marshal(quiz)
+				attempts, err := json.Marshal(merged)
+				if err != nil {
+					return err
+				}
+				quiz["attempts"] = attempts
+				b, err = json.Marshal(quiz)
+				if err != nil {
+					return err
+				}
 			} else {
 				for _, row := range merged {
 					b = append(b, row...)

@@ -95,4 +95,4 @@ Exit codes: `0` valid, `1` problems, `2` usage or unreadable input. From `agent/
 
 ## Learning slots
 
-Use `node agent/scripts/plugin.mjs init my-notes` from the repository root for a copy targeting API 3.1. Select text in a Markdown or PDF card and press Quote. Its action takes only the current selection. Card shows the active card title. An object created by this plugin with `content.data.renderer` set to `note` uses the keyed renderer. The overlay is passive. Remove unused contributions before publishing. Run `node agent/scripts/plugin.mjs sim my-notes` to exercise the selection example.
+Use `node agent/scripts/plugin.mjs init my-notes` from the repository root for a copy targeting API 3.1. Select text in a Markdown or PDF card and press Quote. Its action takes only the current selection. Card shows the active card title. An object created by this plugin with `content.data.renderer` set to `note` uses the keyed renderer. The overlay is passive and appears once you open it from the canvas command panel. Remove unused contributions before publishing. Run `node agent/scripts/plugin.mjs sim my-notes` to exercise the selection example.

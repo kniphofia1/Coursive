@@ -10,12 +10,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestWholeRecordingRetryKeepsOneOriginal(t *testing.T) {
 	l, _ := reviewFixture(t)
 	body := bytes.Repeat([]byte("class recording"), 2048)
-	entries := make([]StudyImport, 2)
+	entries := make([]canvas.StudyImport, 2)
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i := range entries {
@@ -35,7 +37,8 @@ func TestWholeRecordingRetryKeepsOneOriginal(t *testing.T) {
 	if a.ID == b.ID || a.Source != b.Source || a.DocumentID != b.DocumentID || a.Type != "video" {
 		t.Fatal(a, b)
 	}
-	p := filepath.Join(l.Root, filepath.FromSlash(a.Source))
+	s, _ := l.Native.Snapshot().Course("os")
+	p := l.Abs(s.Dir() + "/" + a.Source)
 	whole, err := os.ReadFile(p)
 	if err != nil || !bytes.Equal(whole, body) {
 		t.Fatal("recording changed", err)
@@ -45,7 +48,7 @@ func TestWholeRecordingRetryKeepsOneOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	body[0] ^= 1
-	if _, err = l.ImportStudyModule(t.Context(), "one", "课.mp4", bytes.NewReader(body)); !errors.Is(err, ErrStudyConflict) {
+	if _, err = l.ImportStudyModule(t.Context(), "one", "课.mp4", bytes.NewReader(body)); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatal("modified original reused", err)
 	}
 }
@@ -84,7 +87,7 @@ func TestNotebookOfficeAndTranscriptKeepOriginal(t *testing.T) {
 		}
 		o := out.Objects[0]
 		if isOffice {
-			data, err := os.ReadFile(filepath.Join(l.Root, o.Source))
+			data, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + o.Source))
 			if err != nil || !bytes.Equal(data, input) || o.Generation != "office-original" {
 				t.Fatal(name, "original was not preserved", err)
 			}
@@ -106,8 +109,8 @@ func TestNotebookOfficeAndTranscriptKeepOriginal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := WithNotebook(t.Context(), n.ID)
-	view, err := l.StudyContext(ctx, n.ID, StudyContextRequest{Objects: ids, Revision: d.Revision})
+	ctx := canvas.StandaloneContext(t.Context(), n.ID)
+	view, err := l.StudyContext(ctx, n.ID, canvas.StudyContextRequest{Objects: ids, Revision: d.Revision})
 	if err != nil || len(view.Sources) != len(expected) {
 		t.Fatal(view, err)
 	}
@@ -116,7 +119,7 @@ func TestNotebookOfficeAndTranscriptKeepOriginal(t *testing.T) {
 			t.Fatalf("missing context from %s: %q (%s)", source.Label, source.Text, source.Availability)
 		}
 	}
-	if _, err := l.ImportNotebookAsset(t.Context(), n.ID, "broken.docx", strings.NewReader("invalid document"), true); !errors.Is(err, ErrStudyInvalid) {
+	if _, err := l.ImportNotebookAsset(t.Context(), n.ID, "broken.docx", strings.NewReader("invalid document"), true); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("invalid upload was accepted", err)
 	}
 }
@@ -127,32 +130,32 @@ func TestNotebookPassageConversationUsesOnlyThisBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := WithNotebook(t.Context(), n.ID)
+	ctx := canvas.StandaloneContext(t.Context(), n.ID)
 	d, err := l.StudyCanvas(ctx, n.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := StudyObject{ID: "book", Type: "text", Layer: "main", W: 400, H: 200, Text: "abcdef"}
-	a := StudyAnchor{ID: "passage", ObjectID: b.ID, WorkspaceID: n.ID, Kind: "text", Start: 1, End: 3, Quote: "bc"}
-	thread := StudyObject{ID: "thread", Type: "conversation", Layer: "main", W: 320, H: 180, ConversationID: "chat", Sources: []StudyAnchor{a}}
+	b := canvas.StudyObject{ID: "book", Type: "text", Layer: "main", W: 400, H: 200, Text: "abcdef"}
+	a := canvas.StudyAnchor{ID: "passage", ObjectID: b.ID, WorkspaceID: n.ID, Kind: "text", Start: 1, End: 3, Quote: "bc"}
+	thread := canvas.StudyObject{ID: "thread", Type: "conversation", Layer: "main", W: 320, H: 180, ConversationID: "chat", Sources: []canvas.StudyAnchor{a}}
 	d.Objects = append(d.Objects, b, thread)
 	d.Version = 8
 	d, err = l.NotebookCanvas(ctx, n.ID, &d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := StudyContextRequest{Revision: d.Revision, Objects: []string{b.ID}, Selection: StudySelection{ObjectID: b.ID, Start: 1, End: 3}}
+	req := canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{b.ID}, Selection: canvas.StudySelection{ObjectID: b.ID, Start: 1, End: 3}}
 	out, err := l.StudyContext(ctx, n.ID, req)
 	if err != nil || len(out.Sources) != 1 || out.Sources[0].Text != "bc" {
 		t.Fatal(out, err)
 	}
 	req.IncludeVideo = true
-	if _, err = l.StudyContext(ctx, n.ID, req); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.StudyContext(ctx, n.ID, req); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("accessed a lecture timeline", err)
 	}
 	thread.Sources[0].WorkspaceID = "other"
 	d.Objects[1] = thread
-	if _, err = l.NotebookCanvas(ctx, n.ID, &d); !errors.Is(err, ErrStudyInvalid) {
+	if _, err = l.NotebookCanvas(ctx, n.ID, &d); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("accepted a foreign source", err)
 	}
 	chat, err := l.StudyConversation(ctx, n.ID, "chat", nil)

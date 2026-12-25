@@ -34,7 +34,7 @@ var Permissions = []string{"library.read", "library.write", "views", "localhost"
 // ContributionGroups are the keys contributes may hold.
 var ContributionGroups = []string{"navigation", "pages", "slots", "tools", "views", "actions", "settings", "sources"}
 
-// SlotTargets maps each host outlet to its composition mode.
+// SlotTargets defines installable targets. A declaration is dormant without an app outlet.
 var SlotTargets = map[string]string{
 	"course.detail.sections": "list",
 	"canvas.toolbar.tools":   "list",
@@ -457,6 +457,12 @@ func (m *Manifest) Validate() error {
 			p.add("slot-invalid", at+".target", "不支持插槽 %q", slot.Target)
 		} else if slot.Mode != nil && (json.Unmarshal(slot.Mode, &declaredMode) != nil || declaredMode != mode) {
 			p.add("slot-invalid", at+".mode", "插槽 %s 的模式是 %s", slot.Target, mode)
+		}
+		switch slot.Target {
+		case "selection.actions", "canvas.card.actions", "canvas.card.renderer":
+			if !declared["library.read"] {
+				p.add("slot-permission", at+".target", "插槽 %s 需要 library.read 权限", slot.Target)
+			}
 		}
 	}
 	seenSources := map[string]bool{}

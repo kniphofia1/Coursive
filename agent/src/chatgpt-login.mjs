@@ -25,7 +25,8 @@ export function chatGPTLogin(pipeline, directory) {
 				id = randomUUID();
 				await writeFile(file, id, { mode: 0o600, flag: "wx" });
 			}
-			await pipeline.runtime.login("openai", "oauth", {
+			const runtime = await pipeline.loginRuntime();
+			const account = await runtime.login("openai", "oauth", {
 				signal: controller.signal,
 				notify(event) {
 					// The bundled SDK offers a manual paste after a bind failure.
@@ -48,10 +49,11 @@ export function chatGPTLogin(pipeline, directory) {
 					});
 				}
 			}, { agentName: "Coursive", getDeviceId: () => id });
-			const available = (await pipeline.runtime.getAvailable()).filter((model) => model.provider === "openai");
+			const available = (await runtime.getAvailable()).filter((model) => model.provider === "openai");
 			const model = available.find((model) => model.id === pipeline.prefs.model) ?? available[0];
 			if (!model) throw new Error("登录后没有可用的 OpenAI 模型");
 			await pipeline.setPrefs({ provider: model.provider, model: model.id });
+			await pipeline.chooseOpenAI("oauth", account);
 			state = { status: "done" };
 			opened(state);
 		})().catch((error) => {

@@ -15,7 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 	"github.com/walkerkiller/coursive/daemon/internal/pluginfabric"
 )
@@ -34,8 +35,18 @@ type parsedPage struct {
 }
 
 func (s *Server) startDocumentParse(w http.ResponseWriter, r *http.Request) (any, error) {
-	var origin library.PDFOrigin
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&origin); err != nil || origin.ObjectID == "" || origin.First < 1 || origin.Last < origin.First || origin.Last > 5000 {
+	var origin canvas.PDFOrigin
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&origin); err != nil {
+		return nil, badRequest("请选择有效的页码范围")
+	}
+	mode := ""
+	if parser := s.deskParser(); parser != nil {
+		mode = parser.Status().Mode
+	}
+	if err := origin.CheckParseRange(mode); err != nil {
+		if errors.Is(err, canvas.ErrStudyLimit) {
+			return nil, badRequest("超过单次解析页数上限，请缩小范围")
+		}
 		return nil, badRequest("请选择有效的页码范围")
 	}
 	studyMediaTasks.Lock()
@@ -72,6 +83,7 @@ func (s *Server) startDocumentParse(w http.ResponseWriter, r *http.Request) (any
 func (s *Server) approveDocumentParse(w http.ResponseWriter, r *http.Request) (any, error) {
 	var q struct {
 		Challenge string `json:"challenge"`
+		AllPages  bool   `json:"all_pages"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&q) != nil || q.Challenge == "" {
 		return nil, badRequest("缺少授权")
@@ -79,8 +91,16 @@ func (s *Server) approveDocumentParse(w http.ResponseWriter, r *http.Request) (a
 	studyMediaTasks.Lock()
 	defer studyMediaTasks.Unlock()
 	j := studyMediaTasks.jobs[r.PathValue("media")]
-	if j == nil || j.owner != s || j.lecture != r.PathValue("id") || j.notebook != library.InNotebook(r.Context(), j.lecture) || j.state != "running" || j.review == nil || j.review.Challenge != q.Challenge {
+	if j == nil || j.owner != s || j.lecture != r.PathValue("id") || j.notebook != canvas.IsStandalone(r.Context(), j.lecture) || j.state != "running" || j.review == nil || j.review.Challenge != q.Challenge {
 		return nil, apiError{409, "此授权已过期"}
+	}
+	if q.AllPages {
+		j.approveAll = true
+		if j.review.Bytes > 0 {
+			if u, e := url.Parse(j.review.Destination); e == nil {
+				j.approvedHost = strings.ToLower(u.Hostname())
+			}
+		}
 	}
 	close(j.permit)
 	j.review = nil
@@ -95,9 +115,21 @@ func (j *studyMediaTask) approve(ctx context.Context, mode, destination string, 
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return errors.New("上传目标无效")
 	}
+	host := strings.ToLower(u.Hostname())
 	u.RawQuery, u.ForceQuery = "", false
-	permit := make(chan struct{})
 	studyMediaTasks.Lock()
+	if j.approveAll && n > 0 {
+		if j.approvedHost == "" {
+			j.approvedHost = host
+			studyMediaTasks.Unlock()
+			return ctx.Err()
+		}
+		if j.approvedHost == host {
+			studyMediaTasks.Unlock()
+			return ctx.Err()
+		}
+	}
+	permit := make(chan struct{})
 	j.review = &documentReview{rand.Text(), mode, u.String(), page, n}
 	j.permit = permit
 	studyMediaTasks.Unlock()
@@ -109,23 +141,26 @@ func (j *studyMediaTask) approve(ctx context.Context, mode, destination string, 
 	}
 }
 
-func (s *Server) parseDocument(ctx context.Context, j *studyMediaTask, a library.PDFOrigin) ([]parsedPage, error) {
+func (s *Server) parseDocument(ctx context.Context, j *studyMediaTask, a canvas.PDFOrigin) ([]parsedPage, error) {
 	parser := s.deskParser()
 	cloud := pluginfabric.Availability{State: pluginfabric.StateDisabled}
 	var status mineru.Status
 	if parser != nil {
 		status = parser.Status()
 		cloud.State = pluginfabric.StateReady
-		if status.Mode == "precise" && status.DailyPages > 0 && status.TodayPages+a.Last-a.First+1 > status.DailyPages {
+		if status.Mode == "precise" && status.DailyPages > 0 && status.TodayPages+(a.Last-a.First+1) > status.DailyPages {
 			cloud.State = pluginfabric.StateDisabled
 			cloud.Reason = "超出今日解析页数"
 		}
+	}
+	if err := a.CheckParseRange(status.Mode); err != nil {
+		return nil, err
 	}
 	var pages []parsedPage
 	total := 0
 	approved := false
 	failed := map[string]bool{}
-	err := s.Lib.WithPDFPages(ctx, j.lecture, a, func(page int, data []byte) error {
+	err := s.Lib.Boards.WithPDFPages(ctx, j.lecture, a, status.Mode, func(page int, data []byte) error {
 		progress := func(stage string, _ float64) {
 			studyMediaTasks.Lock()
 			j.message = fmt.Sprintf("%d / %d · %s", page-a.First+1, a.Last-a.First+1, stage)
@@ -137,9 +172,8 @@ func (s *Server) parseDocument(ctx context.Context, j *studyMediaTask, a library
 				return ctx.Err()
 			}
 			var locals []pluginfabric.LocalDocumentParser
-			var preference string
 			if s.DocumentParsers != nil {
-				locals, preference = s.DocumentParsers(ctx)
+				locals = s.DocumentParsers(ctx)
 			}
 			eligible := make([]pluginfabric.LocalDocumentParser, 0, len(locals))
 			for _, l := range locals {
@@ -147,7 +181,7 @@ func (s *Server) parseDocument(ctx context.Context, j *studyMediaTask, a library
 					eligible = append(eligible, l)
 				}
 			}
-			res, local, e := pluginfabric.ResolveDocumentParser(eligible, cloud, preference)
+			res, local, e := pluginfabric.New().ResolveDocumentParser(eligible, cloud)
 			if e != nil {
 				return e
 			}
@@ -182,9 +216,9 @@ func (s *Server) parseDocument(ctx context.Context, j *studyMediaTask, a library
 	return pages, err
 }
 
-func parseCloudPage(ctx context.Context, j *studyMediaTask, parser library.MaterialParser, status mineru.Status, page int, data []byte, progress mineru.Progress) (string, error) {
+func parseCloudPage(ctx context.Context, j *studyMediaTask, parser canvas.MaterialParser, status mineru.Status, page int, data []byte, progress mineru.Progress) (string, error) {
 	if status.MaxBytes > 0 && int64(len(data)) > status.MaxBytes {
-		return "", library.ErrStudyLimit
+		return "", canvas.ErrStudyLimit
 	}
 	if status.Mode == "precise" && status.DailyPages > 0 && parser.Status().TodayPages >= status.DailyPages {
 		return "", errors.New("超出今日解析页数")

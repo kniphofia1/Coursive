@@ -7,7 +7,7 @@ import 'package:coursive/core/app_state.dart';
 import 'package:coursive/features/assistant/assistant_controller.dart';
 import 'package:coursive/features/assistant/bot_avatar.dart';
 import 'package:coursive/features/assistant/bot_page.dart';
-import 'package:coursive/features/assistant/bot_widgets.dart';
+import 'package:coursive/features/chat/chat_approval_card.dart';
 import 'package:coursive/theme/prefs.dart';
 import 'package:coursive/widgets/organic_shapes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -29,11 +29,11 @@ class _TaskProposalApi extends FakeApi {
 }
 
 Widget _host(Widget child, {bool reduceMotion = false}) => MaterialApp(
-      home: MediaQuery(
-        data: MediaQueryData(disableAnimations: reduceMotion),
-        child: Scaffold(body: Center(child: child)),
-      ),
-    );
+  home: MediaQuery(
+    data: MediaQueryData(disableAnimations: reduceMotion),
+    child: Scaffold(body: Center(child: child)),
+  ),
+);
 
 void main() {
   testWidgets('canvas avatar reuses its shell until the size or morph changes', (tester) async {
@@ -41,9 +41,11 @@ void main() {
     Path shell() {
       final canvas = TestRecordingCanvas();
       tester.widget<CustomPaint>(target).painter!.paint(canvas, tester.getSize(target));
-      final draw = canvas.invocations.map((call) => call.invocation).singleWhere(
-        (call) => call.memberName == #drawPath && (call.positionalArguments.last as Paint).shader != null,
-      );
+      final draw = canvas.invocations
+          .map((call) => call.invocation)
+          .singleWhere(
+            (call) => call.memberName == #drawPath && (call.positionalArguments.last as Paint).shader != null,
+          );
       return draw.positionalArguments.first as Path;
     }
 
@@ -92,11 +94,18 @@ void main() {
 
     await tester.pumpWidget(_host(const BotAvatar(size: 96, shape: 'pebble', color: 'teal')));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.pumpWidget(_host(const BotAvatar(size: 96, shape: 'ghost', color: 'teal', mood: BotMood.dreaming)));
+    await tester.pumpWidget(
+      _host(const BotAvatar(size: 96, shape: 'ghost', color: 'teal', mood: BotMood.dreaming)),
+    );
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 80));
     }
-    await tester.pumpWidget(_host(const BotAvatar(size: 96, shape: 'droplet', color: 'rose', mood: BotMood.notify), reduceMotion: true));
+    await tester.pumpWidget(
+      _host(
+        const BotAvatar(size: 96, shape: 'droplet', color: 'rose', mood: BotMood.notify),
+        reduceMotion: true,
+      ),
+    );
     await tester.pump(const Duration(seconds: 7));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
@@ -107,14 +116,23 @@ void main() {
     for (final shape in kBotShapes.keys) {
       for (final mood in [BotMood.idle, BotMood.happy, BotMood.confused, BotMood.dreaming, BotMood.notify]) {
         // A 100 px mascot in the middle of a 200 px transparent canvas.
-        await tester.pumpWidget(Center(
-          child: RepaintBoundary(
-            key: key,
-            child: SizedBox.square(dimension: 200, child: Center(child: BotAvatar(size: 100, shape: shape, mood: mood, animate: false))),
+        await tester.pumpWidget(
+          Center(
+            child: RepaintBoundary(
+              key: key,
+              child: SizedBox.square(
+                dimension: 200,
+                child: Center(
+                  child: BotAvatar(size: 100, shape: shape, mood: mood, animate: false),
+                ),
+              ),
+            ),
           ),
-        ));
+        );
         final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-        final bytes = (await tester.runAsync(() async => (await boundary.toImage()).toByteData(format: ui.ImageByteFormat.rawRgba)))!;
+        final bytes = (await tester.runAsync(
+          () async => (await boundary.toImage()).toByteData(format: ui.ImageByteFormat.rawRgba),
+        ))!;
         var inside = true;
         for (var i = 0; i < 200 * 200; i++) {
           final x = i % 200, y = i ~/ 200;
@@ -146,27 +164,38 @@ void main() {
 
   testWidgets('a proposal card applies once, then offers undo', (tester) async {
     final calls = <String>[];
-    var p = <String, dynamic>{'id': 'p1', 'kind': 'download', 'title': '下载 2 节的视频', 'lines': ['第 1 节', '第 2 节'], 'state': 'pending', 'undoable': true};
+    var p = <String, dynamic>{
+      'id': 'p1',
+      'kind': 'download',
+      'title': '下载 2 节的视频',
+      'lines': ['第 1 节', '第 2 节'],
+      'state': 'pending',
+      'undoable': true,
+    };
     late StateSetter set;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: StatefulBuilder(builder: (context, s) {
-          set = s;
-          return ProposalCard(
-            proposal: p,
-            onApply: () async {
-              calls.add('apply');
-              set(() => p = {...p, 'state': 'applied'});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, s) {
+              set = s;
+              return ChatApprovalCard(
+                proposal: p,
+                onApply: () async {
+                  calls.add('apply');
+                  set(() => p = {...p, 'state': 'applied'});
+                },
+                onDismiss: () async => calls.add('dismiss'),
+                onUndo: () async {
+                  calls.add('undo');
+                  set(() => p = {...p, 'state': 'undone'});
+                },
+              );
             },
-            onDismiss: () async => calls.add('dismiss'),
-            onUndo: () async {
-              calls.add('undo');
-              set(() => p = {...p, 'state': 'undone'});
-            },
-          );
-        }),
+          ),
+        ),
       ),
-    ));
+    );
     expect(find.text('第 2 节'), findsOneWidget);
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
@@ -181,16 +210,18 @@ void main() {
   });
 
   testWidgets('a failing apply shows the reason on the card', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: ProposalCard(
-          proposal: const {'id': 'p1', 'kind': 'task', 'title': '定时任务', 'state': 'pending'},
-          onApply: () async => throw Exception('这张卡片已过期'),
-          onDismiss: () async {},
-          onUndo: () async {},
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatApprovalCard(
+            proposal: const {'id': 'p1', 'kind': 'task', 'title': '定时任务', 'state': 'pending'},
+            onApply: () async => throw Exception('这张卡片已过期'),
+            onDismiss: () async {},
+            onUndo: () async {},
+          ),
         ),
       ),
-    ));
+    );
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
     expect(find.textContaining('这张卡片已过期'), findsOneWidget);
@@ -215,15 +246,19 @@ void main() {
           'undoable': false,
         },
       };
-    await tester.pumpWidget(_host(ListenableBuilder(
-      listenable: controller,
-      builder: (context, child) => ProposalCard(
-        proposal: block.proposal!,
-        onApply: () => controller.applyProposal(block),
-        onDismiss: () => controller.dismissProposal(block),
-        onUndo: () => controller.undoProposal(block),
+    await tester.pumpWidget(
+      _host(
+        ListenableBuilder(
+          listenable: controller,
+          builder: (context, child) => ChatApprovalCard(
+            proposal: block.proposal!,
+            onApply: () => controller.applyProposal(block),
+            onDismiss: () => controller.dismissProposal(block),
+            onUndo: () => controller.undoProposal(block),
+          ),
+        ),
       ),
-    )));
+    );
     expect(find.text('撤销'), findsNothing);
     await tester.tap(find.text('应用'));
     await tester.pumpAndSettle();
@@ -231,10 +266,7 @@ void main() {
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect(find.text('已撤销'), findsOneWidget);
-    expect(api.calls, [
-      '/agent/proposals/task-card/apply',
-      '/agent/proposals/task-card/undo',
-    ]);
+    expect(api.calls, ['/agent/proposals/task-card/apply', '/agent/proposals/task-card/undo']);
     await tester.pump(const Duration(seconds: 3));
   });
 
@@ -242,22 +274,26 @@ void main() {
     var undone = 0;
     var done = false;
     late StateSetter set;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: StatefulBuilder(builder: (context, s) {
-          set = s;
-          return AppOpChip(
-            label: '已调整 界面字号',
-            icon: Icons.check_circle_outline_rounded,
-            done: done,
-            onAction: () async {
-              undone++;
-              set(() => done = true);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, s) {
+              set = s;
+              return AppOpChip(
+                label: '已调整 界面字号',
+                icon: Icons.check_circle_outline_rounded,
+                done: done,
+                onAction: () async {
+                  undone++;
+                  set(() => done = true);
+                },
+              );
             },
-          );
-        }),
+          ),
+        ),
       ),
-    ));
+    );
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
     expect(undone, 1);
@@ -267,11 +303,19 @@ void main() {
 
   testWidgets('返回 on an opened page runs once, then the chip says so', (tester) async {
     var back = 0;
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: AppOpChip(label: '已打开 课程', icon: Icons.open_in_new_rounded, actionLabel: '返回', doneLabel: '已返回', onAction: () async => back++),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppOpChip(
+            label: '已打开 课程',
+            icon: Icons.open_in_new_rounded,
+            actionLabel: '返回',
+            doneLabel: '已返回',
+            onAction: () async => back++,
+          ),
+        ),
       ),
-    ));
+    );
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
     expect(back, 1);
@@ -281,9 +325,13 @@ void main() {
 
   testWidgets('the memory editor names new files and refuses bad names', (tester) async {
     final saved = <(String, String)>[];
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: MemoryEditor(path: null, content: '', save: (p, c) async => saved.add((p, c)))),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MemoryEditor(path: null, content: '', save: (p, c) async => saved.add((p, c))),
+        ),
+      ),
+    );
     await tester.enterText(find.byType(TextField).first, 'Bad Name');
     await tester.enterText(find.byType(TextField).last, '每周日复习');
     await tester.tap(find.text('保存'));

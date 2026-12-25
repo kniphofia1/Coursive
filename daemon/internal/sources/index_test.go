@@ -142,7 +142,7 @@ func TestMarketVerifiesTheSignedIndex(t *testing.T) {
 	// Nothing verified yet: a failed fetch is an error, a bad signature an
 	// empty list with a notice.
 	srv.set(nil, nil, true)
-	if _, _, err := list(t, m); err == nil || !strings.Contains(err.Error(), "无法读取插件目录") {
+	if _, _, err := list(t, m); err == nil || !strings.Contains(err.Error(), "502") || strings.Contains(err.Error(), "无法读取插件目录") || err.(*Error).Kind != KindUnavailable {
 		t.Fatalf("down, no cache: %v", err)
 	}
 	v2 := indexJSON(t, "2026-11-06T10:00:00Z", "https://github.com/o/r/releases/download/fake-v1.0.0/fake.tgz")

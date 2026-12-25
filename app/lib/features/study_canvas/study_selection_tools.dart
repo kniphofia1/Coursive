@@ -1,6 +1,29 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import '../../core/api.dart';
+import '../../l10n/l10n.dart';
+import '../../widgets/states.dart';
 
-extension _StudySelectionTools on StudyCanvasState {
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'study_agent_ui.dart';
+import 'study_document.dart';
+import 'study_ink_alignment.dart';
+import 'study_ink_cluster.dart';
+import 'study_interaction_widgets.dart';
+import 'study_shape.dart';
+import 'study_transform.dart';
+
+mixin StudySelectionTools on EditingBase {
   String _kindLabel(StudySelectionKind kind) => switch (kind) {
     StudySelectionKind.ink => l10n.studySelectInk,
     StudySelectionKind.text => l10n.studySelectText,
@@ -9,8 +32,9 @@ extension _StudySelectionTools on StudyCanvasState {
     StudySelectionKind.other => l10n.studySelectOther,
   };
 
-  Future<void> _editSelectionFilters() async {
-    final chosen = Set.of(_selectionKinds);
+  @override
+  Future<void> editSelectionFilters() async {
+    final chosen = Set.of(selectionKinds);
     final applied = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -30,39 +54,30 @@ extension _StudySelectionTools on StudyCanvasState {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(l10n.commonCancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(l10n.commonSave),
-            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.commonSave)),
           ],
         ),
       ),
     );
     if (!mounted || applied != true) return;
-    _update(() {
-      _selectionKinds
+    update(() {
+      selectionKinds
         ..clear()
         ..addAll(chosen);
-      _selection.clear();
-      _detail.clear();
-      _selectionReady = false;
-      _selectionBounds = _regionSelection = null;
-      _cursor.value++;
+      selection.clear();
+      detail.clear();
+      selectionReady = false;
+      selectionBounds = regionSelection = null;
+      canvasScope.input.cursor.value++;
     });
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-      'study.selection.kinds',
-      chosen.map((k) => k.name).toList(),
-    );
+    await prefs.setStringList('study.selection.kinds', chosen.map((k) => k.name).toList());
   }
 
-  bool get _canDuplicateSelection =>
-      _detail.strokeIds.isNotEmpty ||
-      document!.cardsById(_selection).any((c) => c.duplicable);
+  @override
+  bool get canDuplicateSelection =>
+      detail.strokeIds.isNotEmpty || document!.cardsById(selection).any((c) => c.duplicable);
 
   Future<void> _setSelectionWidth() async {
     final w = await showDialog<double>(
@@ -71,160 +86,136 @@ extension _StudySelectionTools on StudyCanvasState {
         title: Text(l10n.studySelectionWidth),
         children: [
           for (final width in [1.0, 2.0, 3.0, 5.0, 8.0, 12.0])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, width),
-              child: Text('${width.toInt()}'),
-            ),
+            SimpleDialogOption(onPressed: () => Navigator.pop(ctx, width), child: Text('${width.toInt()}')),
         ],
       ),
     );
-    if (!mounted || w == null || _selectionBounds == null) return;
-    final r = _selectionBounds!;
-    _styleInk(r, width: w);
+    if (!mounted || w == null || selectionBounds == null) return;
+    final r = selectionBounds!;
+    styleInk(r, width: w);
   }
 
+  @override
   /// Editing actions for a selection, behind the bar's 「…」.
-  Widget _selectionActions({StudyCard? directCard}) {
-    final content = _selection.isNotEmpty || _detail.strokeIds.isNotEmpty;
-    final ink = _detail.strokeIds.isNotEmpty;
+  Widget selectionActions({StudyCard? directCard}) {
+    final content = selection.isNotEmpty || detail.strokeIds.isNotEmpty;
+    final ink = detail.strokeIds.isNotEmpty;
     return PopupMenuButton<String>(
       key: ValueKey(directCard == null ? 'study-selection-actions' : 'study-card-selection-more'),
       tooltip: l10n.studySelectionMore,
-      style: _actionBarButtonStyle(context),
-      enabled: !_selectionBusy,
-      icon: Icon(
-        _selectionBusy ? Icons.hourglass_top : Icons.more_horiz,
-        size: 17,
-      ),
+      style: actionBarButtonStyle(context),
+      enabled: !selectionBusy,
+      icon: Icon(selectionBusy ? Icons.hourglass_top : Icons.more_horiz, size: 17),
       itemBuilder: (_) => [
         if (content) PopupMenuItem(value: 'export-md', child: Text(l10n.studyExportSelectedMarkdown)),
         if (directCard == null) ...[
-          if (ink && !widget.standalone)
-            PopupMenuItem(value: 'excerpt', child: Text(l10n.studyExcerpt)),
-          if (content && _linkStart == null)
-            PopupMenuItem(value: 'relate', child: Text(l10n.studyRelate)),
+          if (ink && !widget.standalone) PopupMenuItem(value: 'excerpt', child: Text(l10n.studyExcerpt)),
+          if (content && linkStart == null) PopupMenuItem(value: 'relate', child: Text(l10n.studyRelate)),
+          if (ink) PopupMenuItem(value: 'fair-copy', child: Text(l10n.inkFairCopy)),
+          if (ink) PopupMenuItem(value: 'level', child: Text(l10n.inkLevel)),
           if (ink) PopupMenuItem(value: 'width', child: Text(l10n.studySelectionWidth)),
           PopupMenuItem(
             value: 'duplicate',
-            enabled: _canDuplicateSelection,
+            enabled: canDuplicateSelection,
             child: Text(l10n.studyDuplicateCard),
           ),
           const PopupMenuDivider(),
           PopupMenuItem(value: 'rotate', child: Text(l10n.studyRotateSelection)),
           PopupMenuItem(
             value: 'upright',
-            enabled: _selection.length == 1,
+            enabled: selection.length == 1,
             child: Text(l10n.studyRestoreUpright),
           ),
-          PopupMenuItem(
-            value: 'shape',
-            enabled: ink,
-            child: Text(l10n.studyEditShape),
-          ),
-          if (_linkStart != null)
-            PopupMenuItem(
-              value: 'cancel-link',
-              child: Text(l10n.studyLinkCancel),
-            ),
-          PopupMenuItem(
-            value: 'filters',
-            child: Text(l10n.studySelectionFilters),
-          ),
+          PopupMenuItem(value: 'shape', enabled: ink, child: Text(l10n.studyEditShape)),
+          if (linkStart != null) PopupMenuItem(value: 'cancel-link', child: Text(l10n.studyLinkCancel)),
+          PopupMenuItem(value: 'filters', child: Text(l10n.studySelectionFilters)),
           const PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'delete',
-            enabled: content,
-            child: Text(l10n.commonDelete),
-          ),
+          PopupMenuItem(value: 'delete', enabled: content, child: Text(l10n.commonDelete)),
         ],
         PopupMenuItem(value: 'clear', child: Text(l10n.studySelectionClear)),
       ],
       onSelected: (value) {
         switch (value) {
           case 'export-md':
-            _selectionJob(_exportSelectionMarkdown);
+            selectionJob(canvasScope.transfer.exportSelectionMarkdown);
           case 'duplicate':
-            _duplicateSelection();
+            duplicateSelection();
           case 'rotate':
-            _selectionJob(_rotateSelected);
+            selectionJob(_rotateSelected);
           case 'upright':
             final d = document!;
-            final card = d.cards.where((c) => _selection.contains(c.id)).single;
-            final session = StudyTransformSession(
-              d,
-              Set.of(_selection),
-              {},
-              pivot: card.rect.center,
-            );
+            final card = d.cards.where((c) => selection.contains(c.id)).single;
+            final session = StudyTransformSession(d, Set.of(selection), {}, pivot: card.rect.center);
             session.preview(angle: -StudyCardTransform(card).angle);
             session.commit();
-            _scene.value++;
-            _update(() {});
+            canvasScope.scene.invalidateScene();
+            update(() {});
           case 'shape':
-            _selectionJob(_editSelectedShape);
+            selectionJob(_editSelectedShape);
           case 'excerpt':
-            unawaited(_captureRegionCard());
+            unawaited(captureRegionCard());
           case 'relate':
-            _selectionJob(_linkSelection);
+            selectionJob(linkSelection);
+          case 'fair-copy':
+            selectionJob(_copyInk);
+          case 'level':
+            selectionJob(_levelInk);
           case 'width':
             unawaited(_setSelectionWidth());
           case 'cancel-link':
-            _update(() {
-              _linkStart = null;
-              _linkStartBounds = null;
+            update(() {
+              linkStart = null;
+              linkStartBounds = null;
             });
           case 'filters':
-            _editSelectionFilters();
+            editSelectionFilters();
           case 'delete':
-            _deleteSelection();
+            deleteSelection();
           case 'clear':
-            _clearSelection();
+            clearSelection();
         }
       },
     );
   }
 
-  Future<void> _selectionJob(Future<void> Function() work) async {
-    if (_selectionBusy || document == null) return;
-    _update(() => _selectionBusy = true);
+  @override
+  Future<void> selectionJob(Future<void> Function() work) async {
+    if (selectionBusy || document == null) return;
+    update(() => selectionBusy = true);
     try {
       await work();
     } catch (e) {
-      if (mounted) _toast(l10n.studySelectionError('$e'));
+      if (mounted) toast(l10n.studySelectionError('$e'), kind: ToastKind.error);
     } finally {
-      if (mounted) _update(() => _selectionBusy = false);
+      if (mounted) update(() => selectionBusy = false);
     }
   }
 
-  void _checkSelectionEdit(StudyDocument d, int edit) {
-    if (!mounted || document != d || d.edit != edit)
+  @override
+  void checkSelectionEdit(StudyDocument d, int edit, {int added = 1}) {
+    if (!mounted || document != d || d.edit != edit) {
       throw FormatException(l10n.studySelectionChanged);
+    }
     if (!d.editable(d.activeLayer)) throw FormatException(l10n.studyLocked);
-    if (d.cards.length >= 1998) throw FormatException(l10n.studyCardLimit);
+    if (!d.canAddObjects(added)) throw FormatException(l10n.studyCardLimit);
   }
 
-  Future<List<StudyAnchor>> _selectionSources(
-    Map<String, dynamic> query,
-  ) async {
-    if (!await flush()) throw FormatException(l10n.studySelectionChanged);
+  @override
+  Future<List<StudyAnchor>> selectionSources(Map<String, dynamic> query) async {
+    if (!await canvasScope.mount.flush()) throw FormatException(l10n.studySelectionChanged);
     if (!mounted) return [];
     query['revision'] = document!.revision;
     final context = await widget.api.studyContext(widget.apiWorkspace, query);
-    return [
-      for (final s in context['sources'] as List? ?? [])
-        StudyAnchor.fromJson(s['anchor'] as Map),
-    ];
+    return [for (final s in context['sources'] as List? ?? []) StudyAnchor.fromJson(s['anchor'] as Map)];
   }
 
-  Future<Uint8List> _regionImage(
-    Rect region, {
-    List<Offset> polygon = const [],
-  }) async {
-    _update(() => _visibility.capture = region);
+  @override
+  Future<Uint8List> regionImage(Rect region, {List<Offset> polygon = const []}) async {
+    update(() => canvasScope.viewport.visibility.capture = region);
     try {
       return await _paintRegion(region, polygon);
     } finally {
-      if (mounted) _update(() => _visibility.capture = null);
+      if (mounted) update(() => canvasScope.viewport.visibility.capture = null);
     }
   }
 
@@ -232,8 +223,7 @@ extension _StudySelectionTools on StudyCanvasState {
     final d = document!;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) throw FormatException(l10n.studySelectionChanged);
-    final boundary =
-        _capture.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    final boundary = canvasScope.scene.capture.currentContext?.findRenderObject() as RenderRepaintBoundary?;
     if (boundary == null) throw FormatException(l10n.studyCaptureOutside);
     final screen = Rect.fromLTWH(
       region.left * d.zoom + d.camera.dx,
@@ -244,22 +234,17 @@ extension _StudySelectionTools on StudyCanvasState {
     if (screen.width < 2 ||
         screen.height < 2 ||
         !(Offset.zero & boundary.size).inflate(.5).contains(screen.topLeft) ||
-        !(Offset.zero & boundary.size).inflate(.5).contains(screen.bottomRight))
+        !(Offset.zero & boundary.size).inflate(.5).contains(screen.bottomRight)) {
       throw FormatException(l10n.studyCaptureOutside);
-    final ratio = _selectionRasterRatio(boundary.size);
+    }
+    final ratio = selectionRasterRatio(boundary.size);
     final full = await boundary.toImage(pixelRatio: ratio);
     try {
-      final scale = math.min(
-        ratio,
-        1600 / math.max(screen.width, screen.height),
-      );
-      final size = Size(
-        (screen.width * scale).roundToDouble(),
-        (screen.height * scale).roundToDouble(),
-      );
+      final scale = math.min(ratio, 1600 / math.max(screen.width, screen.height));
+      final size = Size((screen.width * scale).roundToDouble(), (screen.height * scale).roundToDouble());
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      if (polygon.length >= 3)
+      if (polygon.length >= 3) {
         canvas.clipPath(
           Path()..addPolygon(
             polygon
@@ -273,26 +258,17 @@ extension _StudySelectionTools on StudyCanvasState {
             true,
           ),
         );
+      }
       canvas.drawImageRect(
         full,
-        Rect.fromLTWH(
-          screen.left * ratio,
-          screen.top * ratio,
-          screen.width * ratio,
-          screen.height * ratio,
-        ),
+        Rect.fromLTWH(screen.left * ratio, screen.top * ratio, screen.width * ratio, screen.height * ratio),
         Offset.zero & size,
         Paint()..filterQuality = FilterQuality.medium,
       );
       final picture = recorder.endRecording();
-      final cropped = await picture.toImage(
-        size.width.toInt(),
-        size.height.toInt(),
-      );
+      final cropped = await picture.toImage(size.width.toInt(), size.height.toInt());
       try {
-        return (await cropped.toByteData(format: ui.ImageByteFormat.png))!
-            .buffer
-            .asUint8List();
+        return (await cropped.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
       } finally {
         cropped.dispose();
         picture.dispose();
@@ -302,63 +278,62 @@ extension _StudySelectionTools on StudyCanvasState {
     }
   }
 
-  Future<void> _captureRegionCard() => _selectionJob(() async {
-    final d = document!, edit = d.edit, region = _regionSelection;
+  @override
+  Future<void> captureRegionCard() => selectionJob(() async {
+    final d = document!, edit = d.edit, region = regionSelection;
     if (region == null) throw FormatException(l10n.studySelectionEmpty);
-    final query = _selectedQuery();
-    final bytes = await _regionImage(region);
-    _checkSelectionEdit(d, edit);
-    final sources = await _selectionSources(query);
-    _checkSelectionEdit(d, edit);
+    final query = canvasScope.drawer.selectedQuery();
+    final bytes = await regionImage(region);
+    checkSelectionEdit(d, edit);
+    final sources = await selectionSources(query);
+    checkSelectionEdit(d, edit);
     final imported = await widget.api.importStudyAsset(
-      widget.ctl.lectureId,
+      widget.canvasId,
       'selection-${studyId()}.png',
       Stream.value(bytes),
       bytes.length,
     );
-    _checkSelectionEdit(d, edit);
-    final card = StudyCard.fromJson(
-      (imported['objects'] as List).single as Map,
-    );
+    checkSelectionEdit(d, edit);
+    final card = StudyCard.fromJson((imported['objects'] as List).single as Map);
     card
       ..layer = d.activeLayer
       ..title = l10n.studyCaptureCard
       ..sources = sources;
-    card.rect = _freeSpot(card.rect.size);
+    card.rect = canvasScope.drawer.freeSpot(card.rect.size);
     d.checkpoint();
     d.cards.add(card);
     d.changed();
-    _update(() {
-      _captureLasso = false;
-      _selectionReady = false;
-      _tool = StudyTool.select;
-      _selection
+    update(() {
+      captureLasso = false;
+      selectionReady = false;
+      canvasScope.tools.activeTool = StudyTool.select;
+      selection
         ..clear()
         ..add(card.id);
     });
-    await _focusSource(
-      StudyAnchor(id: studyId(), objectId: card.id, kind: 'image'),
-    );
-    if (mounted) await flush();
+    await canvasScope.evidence.focusSource(StudyAnchor(id: studyId(), objectId: card.id, kind: 'image'));
+    if (mounted) await canvasScope.mount.flush();
   });
 
-  Future<void> _linkSelection() async {
-    final d = document!, edit = d.edit, bounds = _regionSelection;
+  @override
+  Future<void> linkSelection() async {
+    final d = document!, edit = d.edit, bounds = regionSelection;
     if (bounds == null) throw FormatException(l10n.studySelectionEmpty);
-    final sources = await _selectionSources(_selectedQuery());
-    _checkSelectionEdit(d, edit);
+    final sources = await selectionSources(canvasScope.drawer.selectedQuery());
+    checkSelectionEdit(d, edit, added: 2);
     if (sources.isEmpty) throw FormatException(l10n.studySelectionEmpty);
-    if (_linkStart == null) {
-      _linkStart = sources;
-      _linkStartBounds = bounds;
-      _toast(l10n.studyLinkPending);
+    if (linkStart == null) {
+      linkStart = sources;
+      linkStartBounds = bounds;
+      toast(l10n.studyLinkPending);
       return;
     }
     bool exists(StudyAnchor a) => a.kind == 'ink'
         ? a.strokeIds.every((id) => d.strokes.any((s) => s.id == id))
         : d.cards.any((c) => c.id == a.objectId);
-    if (!_linkStart!.every(exists))
+    if (!linkStart!.every(exists)) {
       throw FormatException(l10n.studySelectionChanged);
+    }
     StudyCard endpoint(Rect at, List<StudyAnchor> targets) => StudyCard(
       id: studyId(),
       type: 'knowledge',
@@ -368,53 +343,74 @@ extension _StudySelectionTools on StudyCanvasState {
       blocks: [StudyBlock(type: 'paragraph', text: l10n.studyLinkDescription)],
       sources: targets,
     );
-    final a = endpoint(_linkStartBounds!, sources),
-        b = endpoint(bounds, _linkStart!);
+    final a = endpoint(linkStartBounds!, sources), b = endpoint(bounds, linkStart!);
     d.checkpoint();
     d.cards.addAll([a, b]);
-    d.connections.add(
-      StudyConnection(studyId(), a.id, b.id, l10n.studyLinkTitle),
-    );
+    d.connections.add(StudyConnection(studyId(), a.id, b.id, l10n.studyLinkTitle));
     d.changed();
-    _linkStart = null;
-    _linkStartBounds = null;
-    await flush();
+    linkStart = null;
+    linkStartBounds = null;
+    await canvasScope.mount.flush();
   }
 
   Future<void> _rotateSelected() async {
     final d = document!;
-    if (!d.canRotateSelection(_selection, _detail.strokeIds))
+    if (!d.canRotateSelection(selection, detail.strokeIds)) {
       throw FormatException(l10n.studyRotateUnsupported);
-    final bounds = _boundsOfSelection();
+    }
+    final bounds = boundsOfSelection();
     if (bounds == null) return;
-    d.rotateSelection(
-      Set.of(_selection),
-      Set.of(_detail.strokeIds),
-      bounds.center,
-    );
-    _update(() {
-      _selectionPolygon = [];
-      _selectionBounds = _regionSelection = _boundsOfSelection();
-      _detail.region = _regionSelection;
-      _detail.objectId = null;
-      _cursor.value++;
+    d.rotateSelection(Set.of(selection), Set.of(detail.strokeIds), bounds.center);
+    update(() {
+      selectionPolygon = [];
+      selectionBounds = regionSelection = boundsOfSelection();
+      detail.region = regionSelection;
+      detail.objectId = null;
+      canvasScope.input.cursor.value++;
     });
-    await flush();
+    await canvasScope.mount.flush();
+  }
+
+  Future<void> _levelInk() async {
+    final d = document!, edit = d.edit;
+    final aligned = alignedInk(d, detail.strokeIds);
+    if (aligned == null) throw FormatException(l10n.inkLevelSkip);
+    if (!await previewAlignment(context, aligned) || !mounted) return;
+    checkSelectionEdit(d, edit, added: 0);
+    if (!setEquals(detail.strokeIds, aligned.map((s) => s.id).toSet())) return;
+    applyAlignedInk(d, aligned);
+    update(() {
+      selectionPolygon = [];
+      selectionBounds = regionSelection = boundsOfSelection();
+      detail.region = regionSelection;
+      canvasScope.input.cursor.value++;
+    });
+    await canvasScope.mount.flush();
+  }
+
+  Future<void> _copyInk() async {
+    final d = document!;
+    final ink = detail.strokeIds.map(d.strokeById).whereType<StudyStroke>().where(d.strokeVisible).toList();
+    if (ink.isEmpty) throw FormatException(l10n.studySelectionEmpty);
+    final bounds = ink.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)).inflate(8);
+    final panel = canvasScope.drawer.panelKey.currentState;
+    if (panel == null) throw FormatException(l10n.studySelectionChanged);
+    await panel.fairCopySelection(InkCluster(ink.map((s) => s.id).toSet(), bounds, ink.last.bounds.center));
   }
 
   Future<void> _editSelectedShape() async {
     final d = document!, edit = d.edit;
-    final ink = d.strokes
-        .where((s) => _detail.strokeIds.contains(s.id))
-        .toList();
+    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id)).toList();
     if (ink.isEmpty ||
         ink.map((s) => s.gesture).toSet().length != 1 ||
-        ink.any((s) => !d.editable(s.layer)))
+        ink.any((s) => !d.editable(s.layer))) {
       throw FormatException(l10n.studyShapeUnavailable);
+    }
     if (d.strokes
         .where((s) => s.gesture == ink.first.gesture)
-        .any((s) => !d.editable(s.layer) || !_detail.strokeIds.contains(s.id)))
+        .any((s) => !d.editable(s.layer) || !detail.strokeIds.contains(s.id))) {
       throw FormatException(l10n.studyShapeUnavailable);
+    }
     final points = <Offset>[];
     for (final s in ink) {
       for (final p in s.points) {
@@ -429,7 +425,7 @@ extension _StudySelectionTools on StudyCanvasState {
       builder: (_) => _ShapeAnchorDialog(shape: shape),
     );
     if (!mounted || changed == null) return;
-    _checkSelectionEdit(d, edit);
+    checkSelectionEdit(d, edit, added: 0);
     final original = ink.first;
     final replacement = StudyStroke(
       id: original.gesture,
@@ -441,31 +437,28 @@ extension _StudySelectionTools on StudyCanvasState {
       brush: original.brush,
       width: original.width,
       color: original.color,
-      points: [
-        for (final p in changed) InkPoint(p, original.points.first.pressure),
-      ],
+      points: [for (final p in changed) InkPoint(p, original.points.first.pressure)],
     );
     d.checkpoint();
     d.strokes.removeWhere((s) => s.gesture == original.gesture);
     final chunks = StudyDocument.chunks(replacement);
     d.strokes.addAll(chunks);
     d.changed();
-    _update(() {
-      _detail.strokeIds
+    update(() {
+      detail.strokeIds
         ..clear()
         ..addAll(chunks.map((s) => s.id));
-      _selectionPolygon = [];
-      _selectionBounds = _regionSelection = _boundsOfSelection();
-      _cursor.value++;
+      selectionPolygon = [];
+      selectionBounds = regionSelection = boundsOfSelection();
+      canvasScope.input.cursor.value++;
     });
-    await flush();
+    await canvasScope.mount.flush();
   }
 
-  Future<void> _recognizeSelectedInk() async {
+  @override
+  Future<void> recognizeSelectedInk() async {
     final d = document!, edit = d.edit;
-    final ink = d.strokes
-        .where((s) => _detail.strokeIds.contains(s.id) && d.strokeVisible(s))
-        .toList();
+    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id) && d.strokeVisible(s)).toList();
     if (ink.isEmpty) throw FormatException(l10n.studySelectionEmpty);
     final query = <String, dynamic>{
       'objects': <String>[],
@@ -478,25 +471,16 @@ extension _StudySelectionTools on StudyCanvasState {
         title: Text(l10n.studyRecognizeInk),
         content: Text(l10n.studyRecognizeConsent),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.commonCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.studyRecognizeStart),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.studyRecognizeStart)),
         ],
       ),
     );
     if (!mounted || consent != true) return;
-    _checkSelectionEdit(d, edit);
-    final sources = await _selectionSources(query);
-    _checkSelectionEdit(d, edit);
-    final bounds = ink
-        .map((s) => s.bounds)
-        .reduce((a, b) => a.expandToInclude(b))
-        .inflate(8);
+    checkSelectionEdit(d, edit);
+    final sources = await selectionSources(query);
+    checkSelectionEdit(d, edit);
+    final bounds = ink.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)).inflate(8);
     Uint8List? bytes;
     for (final edge in [1000.0, 720.0, 480.0]) {
       final scale = math.min(1.0, edge / math.max(bounds.width, bounds.height));
@@ -507,14 +491,7 @@ extension _StudySelectionTools on StudyCanvasState {
       c.scale(scale);
       c.translate(-bounds.left, -bounds.top);
       for (final stroke in ink) {
-        paintInk(
-          c,
-          stroke.points,
-          0xff111111,
-          stroke.width,
-          stroke.tool,
-          brush: stroke.brush,
-        );
+        paintInk(c, stroke.points, 0xff111111, stroke.width, stroke.tool, brush: stroke.brush);
       }
       final picture = recorder.endRecording();
       final image = await picture.toImage(
@@ -522,17 +499,18 @@ extension _StudySelectionTools on StudyCanvasState {
         math.max(1, (bounds.height * scale).ceil()),
       );
       try {
-        bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer
-            .asUint8List();
+        bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
       } finally {
         image.dispose();
         picture.dispose();
       }
       if (bytes.length <= 450000) break;
     }
-    if (bytes == null || bytes.length > 450000)
+    if (bytes == null || bytes.length > 450000) {
       throw FormatException(l10n.studySelectionImageLimit);
-    _checkSelectionEdit(d, edit);
+    }
+    checkSelectionEdit(d, edit);
+    if (!context.mounted) return;
     final result = await showDialog<String>(
       barrierDismissible: false,
       context: context,
@@ -544,31 +522,27 @@ extension _StudySelectionTools on StudyCanvasState {
           'selection': query,
           'allow_images': true,
           'visuals': [
-            {
-              'source_id': 'selected-ink',
-              'mime_type': 'image/png',
-              'data': base64Encode(bytes!),
-            },
+            {'source_id': 'selected-ink', 'mime_type': 'image/png', 'data': base64Encode(bytes!)},
           ],
         },
       ),
     );
     if (!mounted || result == null || result.trim().isEmpty) return;
-    _checkSelectionEdit(d, edit);
+    checkSelectionEdit(d, edit);
     d.checkpoint();
     d.cards.add(
       StudyCard(
         id: studyId(),
         type: 'text',
         layer: d.activeLayer,
-        rect: _freeSpot(const Size(480, 320)),
+        rect: canvasScope.drawer.freeSpot(const Size(480, 320)),
         title: l10n.studyRecognizeInk,
         text: result,
         sources: sources,
       ),
     );
     d.changed();
-    await flush();
+    await canvasScope.mount.flush();
   }
 }
 
@@ -601,11 +575,12 @@ class _InkRecognitionDialogState extends State<_InkRecognitionDialog> {
       }
       await _poll();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = '$e';
           busy = false;
         });
+      }
     }
   }
 
@@ -629,11 +604,12 @@ class _InkRecognitionDialogState extends State<_InkRecognitionDialog> {
         timer = Timer(const Duration(milliseconds: 700), _poll);
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = '$e';
           busy = false;
         });
+      }
     }
   }
 
@@ -641,8 +617,9 @@ class _InkRecognitionDialogState extends State<_InkRecognitionDialog> {
   void dispose() {
     stopped = true;
     timer?.cancel();
-    if (!finished && run != null)
+    if (!finished && run != null) {
       unawaited(widget.api.cancelCanvasRun(run!).catchError((_) => null));
+    }
     text.dispose();
     super.dispose();
   }
@@ -656,22 +633,12 @@ class _InkRecognitionDialogState extends State<_InkRecognitionDialog> {
           ? const LinearProgressIndicator()
           : error != null
           ? Text(error!)
-          : TextField(
-              controller: text,
-              minLines: 5,
-              maxLines: 12,
-              maxLength: 200000,
-            ),
+          : TextField(controller: text, minLines: 5, maxLines: 12, maxLength: 200000),
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(l10n.commonCancel),
-      ),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
       FilledButton(
-        onPressed: busy || error != null
-            ? null
-            : () => Navigator.pop(context, text.text),
+        onPressed: busy || error != null ? null : () => Navigator.pop(context, text.text),
         child: Text(l10n.studyRecognizeInsert),
       ),
     ],
@@ -696,9 +663,7 @@ class _ShapeAnchorDialogState extends State<_ShapeAnchorDialog> {
   bool get ellipse => const {'circle', 'ellipse'}.contains(widget.shape.kind);
   List<Offset> get anchors {
     if (ellipse) {
-      final b = points
-          .map((p) => Rect.fromPoints(p, p))
-          .reduce((a, b) => a.expandToInclude(b));
+      final b = points.map((p) => Rect.fromPoints(p, p)).reduce((a, b) => a.expandToInclude(b));
       return [b.topLeft, b.bottomRight];
     }
     return points.toSet().toList();
@@ -744,41 +709,32 @@ class _ShapeAnchorDialogState extends State<_ShapeAnchorDialog> {
                     var target = world(e.localPosition);
                     for (final p in anchors) {
                       if (p == old) continue;
-                      if ((p.dx - target.dx).abs() * scale < 6)
+                      if ((p.dx - target.dx).abs() * scale < 6) {
                         target = Offset(p.dx, target.dy);
-                      if ((p.dy - target.dy).abs() * scale < 6)
+                      }
+                      if ((p.dy - target.dy).abs() * scale < 6) {
                         target = Offset(target.dx, p.dy);
+                      }
                     }
-                    if (!ellipse &&
-                        anchors.any(
-                          (p) => p != old && (p - target).distance * scale < 4,
-                        ))
+                    if (!ellipse && anchors.any((p) => p != old && (p - target).distance * scale < 4)) {
                       return;
+                    }
                     setState(() {
                       if (ellipse) {
-                        final box = Rect.fromPoints(
-                          anchors.first,
-                          anchors.last,
-                        );
-                        final next = Rect.fromPoints(
-                          anchors[1 - drag!],
-                          target,
-                        );
-                        if (next.width < 4 / scale || next.height < 4 / scale)
+                        final box = Rect.fromPoints(anchors.first, anchors.last);
+                        final next = Rect.fromPoints(anchors[1 - drag!], target);
+                        if (next.width < 4 / scale || next.height < 4 / scale) {
                           return;
+                        }
                         points = [
                           for (final p in points)
                             Offset(
-                              next.left +
-                                  (p.dx - box.left) * next.width / box.width,
-                              next.top +
-                                  (p.dy - box.top) * next.height / box.height,
+                              next.left + (p.dx - box.left) * next.width / box.width,
+                              next.top + (p.dy - box.top) * next.height / box.height,
                             ),
                         ];
                       } else {
-                        points = [
-                          for (final p in points) p == old ? target : p,
-                        ];
+                        points = [for (final p in points) p == old ? target : p];
                       }
                     });
                   },
@@ -793,12 +749,7 @@ class _ShapeAnchorDialogState extends State<_ShapeAnchorDialog> {
                   },
                   child: CustomPaint(
                     size: constraints.biggest,
-                    painter: _ShapeAnchorPainter(
-                      points,
-                      anchors,
-                      offset,
-                      scale,
-                    ),
+                    painter: _ShapeAnchorPainter(points, anchors, offset, scale),
                   ),
                 );
               },
@@ -808,14 +759,8 @@ class _ShapeAnchorDialogState extends State<_ShapeAnchorDialog> {
       ),
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(l10n.commonCancel),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, points),
-        child: Text(l10n.commonSave),
-      ),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
+      FilledButton(onPressed: () => Navigator.pop(context, points), child: Text(l10n.commonSave)),
     ],
   );
 }
@@ -831,11 +776,7 @@ class _ShapeAnchorPainter extends CustomPainter {
       ..color = const Color(0xff42639a)
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
-    final path = Path()
-      ..moveTo(
-        (points.first * scale + offset).dx,
-        (points.first * scale + offset).dy,
-      );
+    final path = Path()..moveTo((points.first * scale + offset).dx, (points.first * scale + offset).dy);
     for (final p in points.skip(1)) {
       final v = p * scale + offset;
       path.lineTo(v.dx, v.dy);
@@ -847,18 +788,10 @@ class _ShapeAnchorPainter extends CustomPainter {
         ..color = const Color(0x3342639a)
         ..strokeWidth = 1;
       for (var x = 0.0; x < size.width; x += 10) {
-        canvas.drawLine(
-          Offset(x, v.dy),
-          Offset(math.min(size.width, x + 4), v.dy),
-          guide,
-        );
+        canvas.drawLine(Offset(x, v.dy), Offset(math.min(size.width, x + 4), v.dy), guide);
       }
       for (var y = 0.0; y < size.height; y += 10) {
-        canvas.drawLine(
-          Offset(v.dx, y),
-          Offset(v.dx, math.min(size.height, y + 4)),
-          guide,
-        );
+        canvas.drawLine(Offset(v.dx, y), Offset(v.dx, math.min(size.height, y + 4)), guide);
       }
       canvas.drawCircle(v, 7, Paint()..color = const Color(0xff42639a));
     }

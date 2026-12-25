@@ -68,6 +68,17 @@ class SpatialList<T> extends ListBase<T> {
   void _update(_Slot<T> slot, Rect? next) {
     final old = slot.bounds;
     if (old == next) return;
+    // Small drags often stay in the same set of cells. The precise hit
+    // bounds and dependent edges must still see every movement.
+    if (old != null && next != null && old.isFinite && next.isFinite &&
+        (old.left / cellSize).floor() == (next.left / cellSize).floor() &&
+        (old.right / cellSize).floor() == (next.right / cellSize).floor() &&
+        (old.top / cellSize).floor() == (next.top / cellSize).floor() &&
+        (old.bottom / cellSize).floor() == (next.bottom / cellSize).floor()) {
+      slot.bounds = next;
+      boundsChanged?.call(idOf(slot.value));
+      return;
+    }
     if (old != null) {
       _visit(old, 128, (cell) {
         final bucket = _cells[cell]!..remove(slot);

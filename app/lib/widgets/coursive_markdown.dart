@@ -14,6 +14,9 @@ import '../core/markdown_time.dart';
 export '../core/markdown_time.dart' show coursiveMarkdownBodyStart, prepareMarkdown;
 import '../theme/tokens.dart';
 import 'states.dart';
+import 'ui_fabric/fabric_context.dart';
+import 'ui_fabric/fabric_parser.dart';
+import 'ui_fabric/fabric_registry.dart';
 import 'timestamp_links.dart';
 import '../l10n/l10n.dart';
 
@@ -143,7 +146,7 @@ final _fragmentLink = RegExp(r'\]\(\s*<?#|\]:[ \t]*<?#');
 Future<void> openLibraryFile(BuildContext context, String path) async {
   final rel = p.posix.normalize(path);
   if (rel.startsWith('..') || p.posix.isAbsolute(rel)) {
-    showSnack(context, l10n.linkNotInLibrary);
+    showToast(context, l10n.linkNotInLibrary, kind: ToastKind.warning);
     return;
   }
   if (_imageExts.contains(p.posix.extension(rel).toLowerCase())) {
@@ -152,7 +155,7 @@ Future<void> openLibraryFile(BuildContext context, String path) async {
   }
   final root = context.read<DaemonService>().libraryRoot;
   final ok = root.isNotEmpty && await openPath(p.join(root, rel));
-  if (!ok && context.mounted) showSnack(context, l10n.linkCannotOpenFile(p.posix.basename(rel)));
+  if (!ok && context.mounted) showToast(context, l10n.linkCannotOpenFile(p.posix.basename(rel)), kind: ToastKind.error);
 }
 
 /// Opens a link that is not a `coursive://` reference: web and mail links in
@@ -160,7 +163,7 @@ Future<void> openLibraryFile(BuildContext context, String path) async {
 Future<void> openPlainLink(BuildContext context, String url) async {
   final u = Uri.tryParse(url.trim());
   final ok = u != null && const {'http', 'https', 'mailto'}.contains(u.scheme) && await launchUrl(u, mode: LaunchMode.externalApplication);
-  if (!ok && context.mounted) showSnack(context, l10n.linkCannotOpen);
+  if (!ok && context.mounted) showToast(context, l10n.linkCannotOpen, kind: ToastKind.error);
 }
 
 /// The app's Markdown renderer for chat, notes and parsed courseware: LaTeX
@@ -180,6 +183,9 @@ class CoursiveMarkdown extends StatelessWidget {
     this.isStreaming = false,
     this.animation = GptMarkdownAnimation.none,
     this.codeBuilder,
+    this.fabric,
+    this.fabricPrefix = 0,
+    this.fabricRepeats = const {},
     this.evidenceBuilder,
     this.verifiedLinks = const {},
     this.linkDecorationStyle,
@@ -187,6 +193,9 @@ class CoursiveMarkdown extends StatelessWidget {
   });
 
   final String data;
+  final UiFabricContext? fabric;
+  final int fabricPrefix;
+  final Map<int,int> fabricRepeats;
   final TextStyle? style;
 
   /// Lecture that bare `[mm:ss]` timestamps refer to (empty: the one in context).
@@ -217,21 +226,55 @@ class CoursiveMarkdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final host = fabric;
+    if (host == null) return _render(context, data);
+    final children = <Widget>[];
+    var at = 0;
+    void prose(int end) {
+      final text = data.substring(at, end);
+      if (text.trim().isNotEmpty) children.add(_render(context, text, offset: at));
+    }
+    for (final block in fabricBlocks(data, preceding: fabricPrefix, repeats:fabricRepeats, tier0: true, streaming: isStreaming)) {
+      prose(block.start);
+      final selection = SelectionContainer.maybeOf(context);
+      // Component chrome sizes its own text from the surrounding prose.
+      children.add(DefaultTextStyle.merge(key: host.blockKey?.call(block) ?? ValueKey((block.start, block.kind)), style: style, child: FabricRegistry(host, block, (field, {style, selectable = true}) {
+        final text = Builder(builder: (fieldContext) => _render(
+          fieldContext, field, inline: !block.tier0, component: true, override: style,
+          originalOffset: (at) => block.fieldOffset(field, at),
+        ));
+        // The component itself leaves the selection. Fields rendered in source
+        // order rejoin it, so passage offsets still align around the block.
+        return selectable && selection != null ? SelectionRegistrarScope(registrar: selection, child: text) : text;
+      })));
+      at = block.end;
+    }
+    if (children.isEmpty) return _render(context, data);
+    prose(data.length);
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  Widget _render(BuildContext context, String raw, {int offset = 0, bool inline = false,
+      bool component = false, TextStyle? override, int Function(int)? originalOffset}) {
+    final data = fabric?.prepareEvidence?.call(raw) ?? raw;
     final cs = Theme.of(context).colorScheme;
     final scope = context.dependOnInheritedWidgetOfExactType<MarkdownTimeScope>();
     final times = <String, ({TimeRef ref, String id, int until, VoidCallback open})>{};
-    final markdown = prepareMarkdown(data, lectureId: lectureId, onTime: scope == null ? null : (stamp) {
+    String? bind(MarkdownTime stamp) {
+      if (scope == null) return null;
+      stamp = (offset: originalOffset?.call(stamp.offset) ?? (stamp.offset + offset), raw: stamp.raw, label: stamp.label, ref: stamp.ref);
       if (stamp.ref.quote != null) return null;
       final binding = scope.bind(stamp);
       final uri = '${lectureTimeUri(binding.id, stamp.ref.seconds, stamp.ref.endMs)}#stamp-${stamp.offset}';
       times[uri] = (ref: stamp.ref, id: binding.id, until: binding.until, open: binding.open);
       return uri;
-    });
+    }
+    final markdown = prepareMarkdown(data, lectureId: lectureId, onTime: scope == null ? null : bind);
     final md = GptMarkdown(
       markdown,
-      style: style,
+      style: component ? (style ?? const TextStyle()).merge(DefaultTextStyle.of(context).style).merge(override) : style,
       useDollarSignsForLatex: true,
-      isStreaming: isStreaming,
+      isStreaming: isStreaming && !inline,
       animation: animation,
       codeBuilder: codeBuilder,
       styleSheet: GptMarkdownStyleSheet(
@@ -264,7 +307,7 @@ class CoursiveMarkdown extends StatelessWidget {
           final fragment = _decodeFragment(url);
           if (fragment == null ||
               !(onFragment?.call(fragment) ?? _revealHeading(context, fragment))) {
-            showSnack(context, l10n.linkHeadingNotFound);
+            showToast(context, l10n.linkHeadingNotFound, kind: ToastKind.warning);
           }
           return;
         }
@@ -284,6 +327,10 @@ class CoursiveMarkdown extends StatelessWidget {
           ));
         }
         final ref = CoursiveRef.parse(d.url);
+        if (ref is TimeRef && fabric?.onSeek != null && ref.lectureId.isEmpty) {
+          return WidgetSpan(alignment: PlaceholderAlignment.middle, child: TimestampChip(
+            label: d.label, onTap: () => fabric!.onSeek!(ref.seconds)));
+        }
         if (ref == null || onRef == null) {
           return d.defaultSpan(
             style: linkDecorationStyle == null
@@ -300,7 +347,7 @@ class CoursiveMarkdown extends StatelessWidget {
             LectureRef() => RefChip(icon: Icons.ondemand_video_rounded, label: d.label, onTap: () => onRef!(ref)),
             NoteRef() => RefChip(icon: Icons.description_outlined, label: d.label, onTap: () => onRef!(ref)),
             CanvasRef() => RefChip(icon: Icons.dashboard_outlined, label: d.label, onTap: () => onRef!(ref)),
-            FileRef() => RefChip(icon: Icons.attach_file_rounded, label: d.label, onTap: () => onRef!(ref)),
+            LibraryRef() || FileRef() => RefChip(icon: Icons.attach_file_rounded, label: d.label, onTap: () => onRef!(ref)),
           },
         );
       },
@@ -336,6 +383,7 @@ class CoursiveMarkdown extends StatelessWidget {
 String resolveImageUrl(BuildContext context, String url, String baseDir) {
   final api = context.read<AppState>().api;
   final ref = CoursiveRef.parse(url);
+  if(ref is LibraryRef && ref.uri.host=='material')return api.materialUrl(ref.uri.pathSegments.single);
   if (ref is SlideRef) return slideImageUrl(api.baseUrl, api.token, ref.lectureId, ref.idx);
   if (url.startsWith('coursive://file/')) return api.fileUrl(Uri.decodeFull(url.substring('coursive://file/'.length)));
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;

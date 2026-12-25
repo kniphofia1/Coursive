@@ -3,7 +3,7 @@ package datasync
 import (
 	"bytes"
 	"context"
-	"io"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,15 +15,50 @@ import (
 
 func TestFolderResumeRechecksAutoAtTransferAdmission(t *testing.T) {
 	s, root := folderFixture(t)
-	writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"pilot"}`)
+	writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
 	if _, err := s.Configure(t.Context(), Settings{
 		Kind: "folder", LocalFolder: t.TempDir(), Auto: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s.SetAuto(false)
-	if r, err := s.SyncFolderOnResume(t.Context()); err != nil || r.At != 0 || s.Status().Last != nil {
+	if r, err := s.Resume(t.Context()); err != nil || r.At != 0 || s.Status().Last != nil {
 		t.Fatalf("disabled resume started a round: %+v, %v", r, err)
+	}
+}
+
+func TestSyncDoneAllowsImmediateDisconnect(t *testing.T) {
+	s, root := folderFixture(t)
+	writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
+	if _, err := s.Configure(t.Context(), Settings{
+		Kind: "folder", LocalFolder: t.TempDir(), Auto: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Run the observer inline so it cannot miss the interval between
+	// receiving the completion event and the call to Resume returning.
+	started, finished := false, false
+	s.Publish = func(kind string, _ any) {
+		switch kind {
+		case "sync_progress":
+			if !started {
+				started = true
+				if err := s.Disconnect(); !errors.Is(err, ErrBusy) {
+					t.Errorf("disconnect during transfer: %v", err)
+				}
+			}
+		case "sync_done":
+			finished = true
+			if err := s.Disconnect(); err != nil {
+				t.Errorf("disconnect on completion: %v", err)
+			}
+		}
+	}
+	if r, err := s.Resume(t.Context()); err != nil || r.Uploaded == 0 {
+		t.Fatalf("resume: %+v, %v", r, err)
+	}
+	if !started || !finished || s.Status().Configured {
+		t.Fatalf("progress=%v done=%v configured=%v", started, finished, s.Status().Configured)
 	}
 }
 
@@ -34,8 +69,8 @@ func TestPendingAutomaticSyncStopsWhenSettingsChange(t *testing.T) {
 				s, root := folderFixture(t)
 				first := t.TempDir()
 				in := Settings{Kind: "folder", LocalFolder: first, Auto: true}
-				writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"pilot"}`)
-				writeFolderTest(t, root, "courses/pilot/note.md", "a local edit")
+				writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
+				writeFolderTest(t, root, testContent+"courses/pilot/note.md", "a local edit")
 				configure := func() {
 					t.Helper()
 					if _, err := s.Configure(t.Context(), in); err != nil {
@@ -77,8 +112,8 @@ func TestPendingAutomaticSyncStopsWhenSettingsChange(t *testing.T) {
 func TestAutomaticSyncCoalescesLocalChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, root := folderFixture(t)
-		writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"pilot"}`)
-		writeFolderTest(t, root, "courses/pilot/note.md", "first")
+		writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
+		writeFolderTest(t, root, testContent+"courses/pilot/note.md", "first")
 		if _, err := s.Configure(t.Context(), Settings{
 			Kind: "folder", LocalFolder: t.TempDir(), Auto: true,
 		}); err != nil {
@@ -86,7 +121,7 @@ func TestAutomaticSyncCoalescesLocalChanges(t *testing.T) {
 		}
 		s.Soon(t.Context())
 		time.Sleep(time.Second)
-		writeFolderTest(t, root, "courses/pilot/note.md", "latest")
+		writeFolderTest(t, root, testContent+"courses/pilot/note.md", "latest")
 		s.Soon(t.Context())
 		time.Sleep(1500 * time.Millisecond)
 		synctest.Wait()
@@ -104,7 +139,7 @@ func TestAutomaticSyncCoalescesLocalChanges(t *testing.T) {
 func TestManualSyncConsumesDebouncedSave(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, root := folderFixture(t)
-		writeFolderTest(t, root, "notes/one.md", "new note")
+		writeFolderTest(t, root, testContent+"notes/one.md", "new note")
 		if _, err := s.Configure(t.Context(), Settings{Kind: "folder", LocalFolder: t.TempDir(), Auto: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +147,7 @@ func TestManualSyncConsumesDebouncedSave(t *testing.T) {
 		first := runFolderTest(t, s)
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
-		if last := s.Status().Last; last == nil || last.At != first.At || last.Uploaded != 1 {
+		if last := s.Status().Last; last == nil || last.At != first.At || last.Uploaded != 2 {
 			t.Fatalf("saved edit started a duplicate round: %+v", last)
 		}
 	})
@@ -127,7 +162,7 @@ func TestSaveDuringRoundSurvivesToTheNextRound(t *testing.T) {
 	if _, err := local.Configure(t.Context(), Settings{Kind: "folder", LocalFolder: exchange, Auto: true}); err != nil {
 		t.Fatal(err)
 	}
-	writeFolderTest(t, peerRoot, "notes/remote.md", "incoming")
+	writeFolderTest(t, peerRoot, testContent+"notes/remote.md", "incoming")
 	runFolderTest(t, peer)
 
 	saved := false
@@ -170,7 +205,7 @@ func TestFailedLibraryRefreshKeepsPendingSaveAndRefresh(t *testing.T) {
 	if _, err := local.Configure(t.Context(), Settings{Kind: "folder", LocalFolder: exchange, Auto: true}); err != nil {
 		t.Fatal(err)
 	}
-	writeFolderTest(t, peerRoot, "notes/remote.md", "incoming")
+	writeFolderTest(t, peerRoot, testContent+"notes/remote.md", "incoming")
 	runFolderTest(t, peer)
 	if err := local.MarkPending(); err != nil {
 		t.Fatal(err)
@@ -199,7 +234,7 @@ func TestFailedRefreshWithholdsTheDeviceManifest(t *testing.T) {
 	configureTest(t, peer, exchange)
 	local, _ := folderFixture(t)
 	configureTest(t, local, exchange)
-	writeFolderTest(t, peerRoot, "notes/first.md", "first")
+	writeFolderTest(t, peerRoot, testContent+"notes/first.md", "first")
 	runFolderTest(t, peer)
 	runFolderTest(t, local)
 	own := filepath.Join(exchange, "devices", local.DeviceID()+".json")
@@ -207,7 +242,7 @@ func TestFailedRefreshWithholdsTheDeviceManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the first round did not publish the device manifest: %v", err)
 	}
-	writeFolderTest(t, peerRoot, "notes/second.md", "second")
+	writeFolderTest(t, peerRoot, testContent+"notes/second.md", "second")
 	runFolderTest(t, peer)
 	local.Changed = func(context.Context, RefreshScope) RefreshScope { return RefreshScope{Library: true} }
 	res := runFolderTest(t, local)
@@ -225,7 +260,7 @@ func TestBusyAutomaticSyncKeepsThePendingLocalEdit(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, root := folderFixture(t)
-				writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"pilot"}`)
+				writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
 				if _, err := s.Configure(t.Context(), Settings{
 					Kind: "folder", LocalFolder: t.TempDir(), Auto: true,
 				}); err != nil {
@@ -248,7 +283,7 @@ func TestBusyAutomaticSyncKeepsThePendingLocalEdit(t *testing.T) {
 				time.Sleep(5 * time.Second)
 				synctest.Wait()
 				last := s.Status().Last
-				if action == "retry" && (last == nil || last.Uploaded != 1) {
+				if action == "retry" && (last == nil || last.Uploaded != 2) {
 					t.Fatalf("busy transfer dropped the pending local edit: %+v", last)
 				}
 				if action != "retry" && last != nil {
@@ -264,7 +299,7 @@ func TestSlowFolderPollBacksOffAfterFailedRefresh(t *testing.T) {
 		exchange := t.TempDir()
 		a, root := folderFixture(t)
 		configureTest(t, a, exchange)
-		writeFolderTest(t, root, "courses/pilot/course.json", `{"id":"pilot"}`)
+		writeFolderTest(t, root, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
 		runFolderTest(t, a)
 		b, _ := folderFixture(t)
 		if _, err := b.Configure(t.Context(), Settings{Kind: "folder", LocalFolder: exchange, Auto: true}); err != nil {
@@ -309,14 +344,8 @@ func TestBusyPeriodicPollLeavesWebDAVRoundDue(t *testing.T) {
 		d := newDevice(t)
 		d.cfg = config{FullLibrary: true, URL: "http://sync.example/dav/", Folder: "Coursive", Auto: true}
 		d.loaded = true
-		d.HC = &http.Client{Transport: webdavRoundTrip(func(req *http.Request) (*http.Response, error) {
-			status := http.StatusOK
-			body := `{"format":"coursive-folder","version":3,"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
-			if req.Method == "PROPFIND" || (req.Method == "GET" && strings.Contains(req.URL.Path, "devices/")) {
-				status = http.StatusNotFound
-			}
-			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header), Request: req}, nil
-		})}
+		probe := errors.New("fixture transport reached")
+		d.HC = &http.Client{Transport: webdavRoundTrip(func(req *http.Request) (*http.Response, error) { return nil, probe })}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go d.Run(ctx)
@@ -332,7 +361,7 @@ func TestBusyPeriodicPollLeavesWebDAVRoundDue(t *testing.T) {
 		}
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
-		if st := d.Status(); st.Last == nil || st.Last.Error != "" {
+		if st := d.Status(); st.Last == nil || !strings.Contains(st.Last.Error, probe.Error()) {
 			t.Fatalf("busy poll deferred the due WebDAV round: %+v", st.Last)
 		}
 	})
@@ -344,27 +373,27 @@ func TestPersistedFlushAndResumeCooldown(t *testing.T) {
 	if _, err := d.SetAuto(true); err != nil {
 		t.Fatal(err)
 	}
-	d.write(t, "library/notes/unsent.md", "saved before sleep", time.Hour)
+	d.write(t, "library/"+testContent+"notes/unsent.md", "saved before sleep", time.Hour)
 	if err := d.MarkPending(); err != nil {
 		t.Fatal(err)
 	}
 	restarted := &Service{Roots: d.Roots, Unseal: d.Unseal, Seal: d.Seal}
-	if r, err := restarted.Flush(t.Context()); err != nil || r.Uploaded != 1 {
+	if r, err := restarted.Flush(t.Context()); err != nil || r.Uploaded != 2 {
 		t.Fatal("restart dropped pending work", r, err)
 	}
 	if restarted.cfg.PendingSave {
 		t.Fatal("completed flush remained pending")
 	}
-	if r, err := restarted.SyncFolderOnResume(t.Context()); err != nil || r.At == 0 {
+	if r, err := restarted.Resume(t.Context()); err != nil || r.At == 0 {
 		t.Fatal(r, err)
 	}
-	if r, err := restarted.SyncFolderOnResume(t.Context()); err != nil || r.At != 0 {
+	if r, err := restarted.Resume(t.Context()); err != nil || r.At != 0 {
 		t.Fatal("cooldown", r, err)
 	}
 	restarted.mu.Lock()
 	restarted.lastResume = restarted.lastResume.Add(-20 * time.Second)
 	restarted.mu.Unlock()
-	if r, err := restarted.SyncFolderOnResume(t.Context()); err != nil || r.At == 0 {
+	if r, err := restarted.Resume(t.Context()); err != nil || r.At == 0 {
 		t.Fatal("did not resume", r, err)
 	}
 }
@@ -374,7 +403,7 @@ func TestPersistedFlushAndResumeCooldown(t *testing.T) {
 func TestRestoreIndexesWithinTheLibraryBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source := newDevice(t)
-		const note = "library/notes/demo.md"
+		const note = "library/" + testContent + "notes/demo.md"
 		source.write(t, note, "course demo", time.Hour)
 		var backup bytes.Buffer
 		if err := source.Export(t.Context(), &backup, false); err != nil {

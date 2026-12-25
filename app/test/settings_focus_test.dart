@@ -1,8 +1,11 @@
+import 'support/compact_view.dart';
+
 import 'package:coursive/core/api.dart';
 import 'package:coursive/core/app_state.dart';
 import 'package:coursive/core/daemon_service.dart';
 import 'package:coursive/core/profile.dart';
 import 'package:coursive/features/assistant/bot_ops.dart';
+import 'package:coursive/features/settings/settings_common.dart';
 import 'package:coursive/features/settings/settings_focus.dart';
 import 'package:coursive/features/settings/settings_page.dart';
 import 'package:coursive/theme/prefs.dart';
@@ -27,6 +30,34 @@ class _SettingsApp extends AppState {
 }
 
 void main() {
+  testWidgets('transfer settings with large text in dark mode', (tester) async {
+    compactView(tester);
+    SharedPreferences.setMockInitialValues({});
+    final profile = await UserProfile.load();
+    final prefs = await UiPrefs.load();
+    final focus = SettingsFocus()..value = 'transfer';
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: focus),
+          ChangeNotifierProvider<AppState>(create: (_) => _SettingsApp()),
+          ChangeNotifierProvider(create: (_) => ScreenContext()),
+          ChangeNotifierProvider.value(value: profile),
+          ChangeNotifierProvider.value(value: prefs),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: const Scaffold(body: SettingsPage()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final transfer = find.byKey(const PageStorageKey('settings-transfer'));
+    expect(transfer, findsOneWidget);
+    await rotateWithKeyboard(tester);
+    expect(transfer, findsOneWidget);
+  });
+
   testWidgets('the diagnostics transfer link opens before and after mounting', (
     tester,
   ) async {
@@ -124,4 +155,50 @@ void main() {
       expect(first.value, isNull);
     },
   );
+
+  testWidgets('a wide pane centers its column beside an outline of groups', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final profile = await UserProfile.load();
+    final prefs = await UiPrefs.load();
+    final focus = SettingsFocus()..value = 'about';
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: focus),
+          ChangeNotifierProvider<AppState>(create: (_) => _SettingsApp()),
+          ChangeNotifierProvider(create: (_) => ScreenContext()),
+          ChangeNotifierProvider.value(value: profile),
+          ChangeNotifierProvider.value(value: prefs),
+        ],
+        child: const MaterialApp(home: Scaffold(body: SettingsPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pane = tester.getRect(
+      find.byKey(const PageStorageKey('settings-about')),
+    );
+    final groups = find.byType(SettingsGroup);
+    final first = tester.getRect(groups.first);
+    // 760 for the column, 48 + 200 for the outline, the rest shared evenly.
+    final side = (pane.width - 248 - 760) / 2;
+    expect(first.width, 760);
+    expect(first.left, closeTo(pane.left + side, 0.5));
+    expect(find.text('本页内容'), findsOneWidget);
+    final outline = tester.getRect(find.text('本页内容'));
+    expect(outline.left, greaterThan(first.right));
+    expect(outline.right, lessThanOrEqualTo(pane.right - side));
+
+    final last = tester.widget<SettingsGroup>(groups.last).title;
+    expect(find.text(last), findsNWidgets(2), reason: 'a group and its entry');
+    await tester.tap(find.text(last).last);
+    await tester.pumpAndSettle();
+    final shown = tester.getRect(groups.last);
+    expect(shown.top, inInclusiveRange(pane.top, pane.bottom - 1));
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -16,9 +16,9 @@ func TestFolderReenabledScopeKeepsLocalEdits(t *testing.T) {
 			remote := t.TempDir()
 			a, ar := folderFixture(t)
 			b, br := folderFixture(t)
-			rel := "courses/pilot/video.mp4"
-			writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
-			writeFolderTest(t, ar, "courses/other/course.json", `{"id":"other"}`)
+			rel := testContent + "courses/pilot/video.mp4"
+			writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
+			writeFolderTest(t, ar, testContent+"courses/other/course.json", `{"id":"other"}`)
 			writeFolderTest(t, ar, rel, "first")
 			configureTest(t, a, remote)
 			configureTest(t, b, remote)
@@ -48,15 +48,15 @@ func TestFolderLibraryNamesDoNotChangeTheirRoot(t *testing.T) {
 	remote := t.TempDir()
 	a, ar := folderFixture(t)
 	b, br := folderFixture(t)
-	writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
-	for _, rel := range []string{"courses/pilot/metadata.json", "courses/pilot/assistant/notes.md"} {
+	writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
+	for _, rel := range []string{testContent + "courses/pilot/metadata.json", testContent + "courses/pilot/assistant/notes.md"} {
 		writeFolderTest(t, ar, rel, `{"text":"ordinary material"}`)
 	}
 	configureTest(t, a, remote)
 	configureTest(t, b, remote)
 	runFolderTest(t, a)
 	runFolderTest(t, b)
-	for _, rel := range []string{"courses/pilot/metadata.json", "courses/pilot/assistant/notes.md"} {
+	for _, rel := range []string{testContent + "courses/pilot/metadata.json", testContent + "courses/pilot/assistant/notes.md"} {
 		assertFolderBytes(t, br, rel, `{"text":"ordinary material"}`)
 	}
 }
@@ -67,8 +67,8 @@ func TestFolderApplyRejectsChangedRootsAndCancellation(t *testing.T) {
 			remote := t.TempDir()
 			a, ar := folderFixture(t)
 			b, br := folderFixture(t)
-			writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
-			writeFolderTest(t, ar, "courses/pilot/note.md", "incoming")
+			writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
+			writeFolderTest(t, ar, testContent+"courses/pilot/note.md", "incoming")
 			configureTest(t, a, remote)
 			configureTest(t, b, remote)
 			runFolderTest(t, a)
@@ -100,7 +100,7 @@ func TestFolderApplyRejectsChangedRootsAndCancellation(t *testing.T) {
 			if mode == "cancel" && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(br, "courses/pilot/note.md")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(br, testContent+"courses/pilot/note.md")); !os.IsNotExist(err) {
 				t.Fatal("incoming file installed after root change/cancel")
 			}
 			if mode == "missing-library" {
@@ -118,13 +118,13 @@ func TestFolderApplyRejectsChangedRootsAndCancellation(t *testing.T) {
 	}
 }
 
-func TestFolderLateEditPreflightsWholeBatch(t *testing.T) {
+func TestFolderLateEditRetainsDirtyEntityOnly(t *testing.T) {
 	remote := t.TempDir()
 	a, ar := folderFixture(t)
 	b, br := folderFixture(t)
-	writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+	writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 	for _, name := range []string{"aaa.md", "zzz.md"} {
-		writeFolderTest(t, ar, "courses/pilot/"+name, "initial")
+		writeFolderTest(t, ar, testContent+"courses/pilot/"+name, "initial")
 	}
 	configureTest(t, a, remote)
 	configureTest(t, b, remote)
@@ -132,24 +132,24 @@ func TestFolderLateEditPreflightsWholeBatch(t *testing.T) {
 	runFolderTest(t, b)
 	runFolderTest(t, a)
 	for _, name := range []string{"aaa.md", "zzz.md"} {
-		writeFolderTest(t, ar, "courses/pilot/"+name, "incoming")
+		writeFolderTest(t, ar, testContent+"courses/pilot/"+name, "incoming")
 	}
 	runFolderTest(t, a)
 	b.ApplyFiles = func(apply func() error) error {
-		writeFolderTest(t, br, "courses/pilot/zzz.md", "unsynced local save")
+		writeFolderTest(t, br, testContent+"courses/pilot/zzz.md", "unsynced local save")
 		return apply()
 	}
-	if _, err := b.Sync(context.Background()); err == nil {
-		t.Fatal("late edit accepted")
+	if res, err := b.Sync(context.Background()); err != nil || !res.Partial || !b.cfg.PendingSave {
+		t.Fatal("dirty entity was not queued", res, err)
 	}
-	assertFolderBytes(t, br, "courses/pilot/aaa.md", "initial")
-	assertFolderBytes(t, br, "courses/pilot/zzz.md", "unsynced local save")
+	assertFolderBytes(t, br, testContent+"courses/pilot/aaa.md", "incoming")
+	assertFolderBytes(t, br, testContent+"courses/pilot/zzz.md", "unsynced local save")
 }
 
 func TestFolderUnreadableBaseDoesNotResetHistory(t *testing.T) {
 	remote := t.TempDir()
 	a, ar := folderFixture(t)
-	writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+	writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 	configureTest(t, a, remote)
 	runFolderTest(t, a)
 	paths, err := filepath.Glob(filepath.Join(a.Roots.Data, "library-base-*.json"))
@@ -162,7 +162,7 @@ func TestFolderUnreadableBaseDoesNotResetHistory(t *testing.T) {
 	if err := os.Mkdir(paths[0], 0700); err != nil {
 		t.Fatal(err)
 	}
-	writeFolderTest(t, ar, "courses/pilot/new.md", "must not publish")
+	writeFolderTest(t, ar, testContent+"courses/pilot/new.md", "must not publish")
 	manifest := filepath.Join(remote, "devices", a.cfg.DeviceID+".json")
 	before, _ := os.ReadFile(manifest)
 	if _, err := a.Sync(context.Background()); err == nil {
@@ -180,14 +180,14 @@ func TestFolderConcurrentNewChatsKeepBothSessions(t *testing.T) {
 		id := []string{"new-a", "new-b"}[i]
 		meta := `{"s1":{"course_id":"local-pilot","kind":"course"},"` + id + `":{"course_id":"local-pilot","kind":"course"}}`
 		writeFolderTest(t, s.Roots.Data, "agent/sessions-meta.json", meta)
-		writeFolderTest(t, s.Roots.Data, "agent/sessions/"+id+".jsonl", `{"type":"session","id":"`+id+`"}`+"\n")
+		putTranscript(t, s.Roots.Library, id, `{"type":"session","id":"`+id+`"}`+"\n")
 	}
 	runFolderTest(t, a)
 	runFolderTest(t, b)
 	runFolderTest(t, a)
 	for _, s := range []*Service{a, b} {
 		for _, id := range []string{"new-a", "new-b"} {
-			assertFolderBytes(t, s.Roots.Data, "agent/sessions/"+id+".jsonl", `{"type":"session","id":"`+id+`"}`+"\n")
+			assertFolderBytes(t, s.Roots.Library, testTranscript(id), `{"type":"session","id":"`+id+`"}`+"\n")
 		}
 	}
 }

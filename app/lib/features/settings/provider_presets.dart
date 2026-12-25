@@ -92,6 +92,9 @@ final kProviderPresets = <ProviderPreset>[
       keyUrl: 'https://dash.302.ai/apis/list', blurb: l10n.providerPayAsYouGoBlurb),
   ProviderPreset(id: 'aihubmix', name: 'AiHubMix', logo: 'aihubmix-color.svg', baseUrl: 'https://aihubmix.com/v1', catalog: 'aihubmix', region: Region.cn,
       keyUrl: 'https://console.aihubmix.com/token', blurb: l10n.providerOneKeyBlurb),
+  // An institution's own service for its members (decision 0123).
+  ProviderPreset(id: 'tongji-agi', name: l10n.providerTongji, logo: 'tongji.svg', baseUrl: 'https://agi.tongji.edu.cn/v1', region: Region.cn,
+      keyUrl: 'https://agi.tongji.edu.cn/system/my-apikey', blurb: l10n.providerTongjiBlurb, aliases: ['tongji', 'tj', '同济', '同济大学']),
   ProviderPreset(id: 'ppio', name: l10n.providerPpio, logo: 'ppio-color.svg', baseUrl: 'https://api.ppinfra.com/v3/openai', region: Region.cn,
       keyUrl: 'https://ppio.com/settings/key-management', blurb: l10n.providerPpioBlurb),
   // ---- 海外 ----
@@ -128,8 +131,21 @@ ProviderPreset? presetFor(String providerId) {
   return null;
 }
 
-/// Brand mark for a provider: bundled SVG for presets, the models.dev logo for
-/// catalog entries, else a tonal monogram.
+/// Channels that reach a model through an agent's own sign-in carry the
+/// agent's mark, not the mark of the vendor whose models it serves.
+const _agentMarks = {
+  'openai-codex': 'codex-color.svg',
+  'antigravity-cli': 'antigravity-color.png',
+};
+
+/// Marks drawn in white for dark tiles, with their light-theme counterpart.
+const _lightMarks = {'kimi-color.svg': 'kimi-color-light.svg'};
+
+/// Emblems designed for a white ground; they keep a white tile in both themes.
+const _whiteTiles = {'tongji.svg'};
+
+/// Brand mark for a provider: bundled art for presets and agent channels, the
+/// models.dev logo for catalog entries, else a tonal monogram.
 class ProviderLogo extends StatelessWidget {
   const ProviderLogo({super.key, required this.providerId, this.name = '', this.size = 40, this.networkLogo});
   final String providerId;
@@ -141,11 +157,21 @@ class ProviderLogo extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final preset = presetFor(providerId);
-    final logoAsset = preset?.logo ??
-        (providerId == 'antigravity-cli' ? 'gemini-color.svg' : null);
-    final inner = size * 0.6;
+    final asset = preset?.logo ?? _agentMarks[providerId];
+    final logoAsset = cs.brightness == Brightness.light
+        ? _lightMarks[asset] ?? asset
+        : asset;
+    final white = _whiteTiles.contains(asset);
+    final inner = size * (white ? 0.72 : 0.6);
     Widget mark;
-    if (logoAsset != null) {
+    if (logoAsset != null && logoAsset.endsWith('.png')) {
+      mark = Image.asset(
+        'assets/providers/$logoAsset',
+        width: inner,
+        height: inner,
+        filterQuality: FilterQuality.medium,
+      );
+    } else if (logoAsset != null) {
       mark = SvgPicture.asset(
         'assets/providers/$logoAsset',
         width: inner,
@@ -170,10 +196,12 @@ class ProviderLogo extends StatelessWidget {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(size * 0.3),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+      decoration: ShapeDecoration(
+        color: white ? Colors.white : cs.surfaceContainerLowest,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(size * 0.3),
+          side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        ),
       ),
       child: mark,
     );
@@ -183,4 +211,17 @@ class ProviderLogo extends StatelessWidget {
     final t = (name.isNotEmpty ? name : providerId).characters.first.toUpperCase();
     return Text(t, style: TextStyle(fontSize: size * 0.42, fontWeight: FontWeight.w700, color: cs.primary, height: 1));
   }
+}
+
+/// The identifier the assistant host accepts for a provider (models.mjs).
+final providerIdPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,40}$');
+
+/// A local identifier for a blank compatible endpoint, taken from its host.
+/// Without one the save request has no route and the host answers "not found".
+String providerIdFromUrl(String base) {
+  final host = (Uri.tryParse(base.trim())?.host ?? '').toLowerCase();
+  final slug = host
+      .replaceAll(RegExp(r'[^a-z0-9._-]+'), '-')
+      .replaceAll(RegExp(r'^[-.]+|[-.]+$'), '');
+  return slug.length <= 41 ? slug : slug.substring(0, 41);
 }

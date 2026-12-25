@@ -96,3 +96,25 @@ func scanAsset(row interface{ Scan(...any) error }) (Asset, error) {
 	a.Meta = []byte(meta)
 	return a, err
 }
+
+// CourseVideos returns only candidates for local import retries, in the same
+// order as Lectures followed by Assets for each lesson.
+func (s *Store) CourseVideos(ctx context.Context, courseID string) ([]Asset, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT a.lecture_id,a.kind,a.path,a.bytes,a.created_at,a.meta_json
+ FROM lectures l JOIN assets a ON a.lecture_id=l.id
+ WHERE l.course_id=? AND a.kind='video'
+ ORDER BY l.sort_order IS NULL,l.sort_order,l.begin_at DESC,l.id DESC,a.path`, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Asset
+	for rows.Next() {
+		asset, err := scanAsset(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, asset)
+	}
+	return out, rows.Err()
+}

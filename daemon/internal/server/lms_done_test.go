@@ -244,3 +244,27 @@ func TestLMSUserChangesStayUnappliedWhenTheStateCannotBeSaved(t *testing.T) {
 	check(http.MethodPut, "/api/lms/link", `{"source":"demo/main","course":"c1","library_course":"library"}`,
 		view{visible: true, done: true, link: "library"})
 }
+
+func TestLocalNoteConfirmationAndUndo(t *testing.T) {
+	s, _ := lmsScheduleTestServer(t, []sources.Assignment{{ID: "work", Course: "c1", Title: "Work"}})
+	h := s.Handler()
+	send := func(before, after string, want int) {
+		raw, _ := json.Marshal(map[string]any{"local_note": after, "base": map[string]string{"local_note": before}})
+		r := httptest.NewRequest("PATCH", "/api/lms/items/"+url.PathEscape("lms:demo/main:work"), bytes.NewReader(raw))
+		r.Header.Set("Authorization", "Bearer test")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatal(w.Code, w.Body)
+		}
+		if want == 200 {
+			var item store.ScheduleItem
+			if json.Unmarshal(w.Body.Bytes(), &item) != nil || item.LocalNote != after {
+				t.Fatal(w.Body)
+			}
+		}
+	}
+	send("", "chapter 2", 200)
+	send("", "stale", 409)
+	send("chapter 2", "", 200)
+}

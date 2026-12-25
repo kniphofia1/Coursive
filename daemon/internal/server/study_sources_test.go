@@ -4,10 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/walkerkiller/coursive/daemon/internal/agent"
-	"github.com/walkerkiller/coursive/daemon/internal/events"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
-	"github.com/walkerkiller/coursive/daemon/internal/store"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -15,6 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/agent"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/events"
+	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 func TestSnapshotMultipartAndCourseEvidenceHTTP(t *testing.T) {
@@ -50,12 +52,12 @@ func TestSnapshotMultipartAndCourseEvidenceHTTP(t *testing.T) {
 	_, _ = part.Write(pixels.Bytes())
 	_ = form.WriteField("selection", `{"bounds":[0,0,12,9],"sources":[]}`)
 	_ = form.Close()
-	base := "/api/lectures/one/study-canvas"
+	base := lectureBoardPath(t, lib, "one")
 	w := call("POST", base+"/attachments", form.FormDataContentType(), body.Bytes())
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	var a library.StudyAttachment
+	var a canvas.StudyAttachment
 	if e = json.Unmarshal(w.Body.Bytes(), &a); e != nil {
 		t.Fatal(e)
 	}
@@ -63,7 +65,7 @@ func TestSnapshotMultipartAndCourseEvidenceHTTP(t *testing.T) {
 	if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), pixels.Bytes()) || w.Header().Get("Content-Type") != "image/png" {
 		t.Fatal("image bytes", w.Code)
 	}
-	if w = call("GET", "/api/lectures/two/study-canvas/attachments/"+a.ID+"/image", "", nil); w.Code == 200 {
+	if w = call("GET", lectureBoardPath(t, lib, "two")+"/attachments/"+a.ID+"/image", "", nil); w.Code == 200 {
 		t.Fatal("snapshot leaked to another lecture")
 	}
 	other, _ := st.Lecture(ctx, "two")
@@ -73,19 +75,19 @@ func TestSnapshotMultipartAndCourseEvidenceHTTP(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	var hits []library.StudyCourseSource
+	var hits []canvas.StudyCourseSource
 	_ = json.Unmarshal(w.Body.Bytes(), &hits)
 	if len(hits) != 1 || hits[0].LectureID != "two" {
 		t.Fatal(hits)
 	}
-	query, _ := json.Marshal(library.StudySourceRead{Source: hits[0], Limit: 12000})
+	query, _ := json.Marshal(canvas.StudySourceRead{Source: hits[0], Limit: 12000})
 	w = call("POST", base+"/sources/read", "application/json", query)
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	var evidence library.StudyCourseSource
+	var evidence canvas.StudyCourseSource
 	_ = json.Unmarshal(w.Body.Bytes(), &evidence)
-	query, _ = json.Marshal(library.StudySourceRead{Source: evidence})
+	query, _ = json.Marshal(canvas.StudySourceRead{Source: evidence})
 	w = call("POST", base+"/sources/resolve", "application/json", query)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())

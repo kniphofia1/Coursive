@@ -1,6 +1,17 @@
 # Overview
 
-Coursive is a local-first study workspace for recorded lectures. This page routes readers to the document that owns each topic.
+Coursive is a local-first personal workspace for studying documents, recordings and handwritten work. [Product philosophy](product-philosophy.md) describes the ownership model, reversible assistant actions and eight extension types.
+
+## Find a workflow
+
+| Goal | Starting point | Contract |
+|---|---|---|
+| Start without setup | Import a file or open a canvas from Home. Personal Space owns unassigned work. | [Spaces](specs/0043-space-ownership.md) |
+| Study a course | Create an empty course, add materials or group a recording and its subtitles on a timeline. | [Materials and cards](study-canvas.md) |
+| Review a question | Connect a model, select context and switch between versions of an answer. | [Provider access](specs/0044-provider-access.md) and [conversation paths](specs/0045-chat-branches.md) |
+| Keep a useful attachment | Preview the file and publish a separate copy to a space or canvas. | [Attachments](specs/0046-chat-attachments.md) and [sync](specs/0014-data-sync-and-backup.md) |
+| Plan a term | Add an event, import a calendar or compare assignment deadlines. | [Schedule review](specs/0047-schedule-import.md) |
+| Explore extensions | Open Plugins and choose Discover. Inspect examples offline and review actual permissions at install. | [Discovery](specs/0048-plugin-discovery.md) |
 
 ## Start here
 

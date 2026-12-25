@@ -32,6 +32,6 @@ A whole-list rebuild can discard independent declarations. Waiting for all asset
 
 ## Links
 
-- [Lecture file inventory](../../daemon/internal/library/lecture_file_inventory.go)
-- [Lecture manifest](../../daemon/internal/library/lecture_manifest.go)
+- [Lecture file inventory](../../daemon/internal/courses/lecture_file_inventory.go)
+- [Lecture manifest](../../daemon/internal/courses/lecture_manifest.go)
 - [Manifest regressions](../../daemon/internal/library/lecture_manifest_test.go)

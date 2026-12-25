@@ -21,6 +21,7 @@ import 'core/profile.dart';
 import 'features/assistant/assistant_controller.dart';
 import 'features/assistant/task_inbox.dart';
 import 'features/schedule/schedule_store.dart';
+import 'features/settings/app_update.dart';
 import 'features/settings/settings_focus.dart';
 import 'theme/prefs.dart';
 
@@ -35,7 +36,7 @@ Future<void> main(List<String> arguments) async {
   final app = AppState(daemon);
   profile.bind(app);
   unawaited(app.init());
-  ActivityTracker.instance = ActivityTracker(app);
+  ActivityTracker.bind(app);
   if (Platform.isAndroid) BackgroundWork(app);
   final screen = ScreenContext();
   final players = PlayerHub();
@@ -66,6 +67,12 @@ Future<void> main(List<String> arguments) async {
       }),
       ChangeNotifierProvider(create: (_) => ScheduleFocus()),
       ChangeNotifierProvider(create: (_) => SettingsFocus()),
+      ChangeNotifierProvider(
+        create: (_) => AppUpdater(
+          version: () => '${app.health['version'] ?? ''}',
+          mirrors: () async => await app.api.call('GET', '/api/sources/market/mirrors') as Map?,
+        )..load(),
+      ),
     ],
     child: const CoursiveApp(),
   ));

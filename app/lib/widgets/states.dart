@@ -4,6 +4,9 @@ import '../core/api.dart';
 import '../theme/tokens.dart';
 import 'loading.dart';
 import '../l10n/l10n.dart';
+import 'toast.dart';
+
+export 'toast.dart' show Toast, ToastHost, ToastKind, ToastMessage;
 
 class CenteredLoader extends StatelessWidget {
   const CenteredLoader({super.key, this.label});
@@ -71,6 +74,14 @@ class ErrorState extends StatelessWidget {
 }
 
 /// Constrains page content to a readable width on large windows.
+extension PageTitleStyle on BuildContext {
+  /// The one title style of top-level pages, so moving between destinations
+  /// keeps the heading in place and size.
+  TextStyle? get pageTitleStyle => isCompact
+      ? Theme.of(this).textTheme.headlineMedium
+      : Theme.of(this).textTheme.headlineLarge;
+}
+
 class ContentWidth extends StatelessWidget {
   const ContentWidth({super.key, required this.child, this.max = kMaxContentWidth});
   final Widget child;
@@ -82,16 +93,20 @@ class ContentWidth extends StatelessWidget {
       );
 }
 
-/// Brief feedback at the bottom of the window. Snackbars always time out:
-/// Flutter keeps a snackbar with an action until dismissed unless `persist`
-/// is false, and the root messenger would carry it across pages.
-void showSnack(BuildContext context, String msg, {String? action, VoidCallback? onAction}) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(msg),
-      persist: false,
-      duration: Duration(seconds: action == null ? 4 : 6),
-      action: action == null ? null : SnackBarAction(label: action, onPressed: onAction ?? () {}),
-    ));
-}
+/// Brief feedback in the toast pill at the top of the window
+/// ([ToastHost]). A new toast replaces the one on screen.
+void showToast(
+  BuildContext context,
+  String msg, {
+  ToastKind kind = ToastKind.info,
+  String? action,
+  VoidCallback? onAction,
+  IconData? icon,
+}) => Toast.show(
+  context,
+  msg,
+  kind: kind,
+  action: action,
+  onAction: onAction,
+  icon: icon,
+);

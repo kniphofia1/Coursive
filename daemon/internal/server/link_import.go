@@ -82,16 +82,10 @@ func (s *Server) transcribeLink(ctx context.Context, p *sources.Provider, a *sou
 		return nil, badRequest("没有字幕，请先配置转写服务")
 	}
 	pool := s.Jobs.ASR
+	// Status returns attempt history as its third value, not a current error.
 	_, channels, _ := pool.Status()
-	local, ready := false, false
-	for _, c := range channels {
-		if c.Enabled {
-			ready = true
-			local = local || c.Local
-		}
-	}
-	if !ready || !cloud && !local {
-		return nil, badRequest("没有字幕，请启用本地语音模型或允许使用已配置的云端转写")
+	if err := checkLinkASR(channels, cloud); err != nil {
+		return nil, err
 	}
 	dir, e := os.MkdirTemp("", "coursive-link-")
 	if e != nil {
@@ -126,6 +120,32 @@ func (s *Server) transcribeLink(ctx context.Context, p *sources.Provider, a *sou
 	return cues, nil
 }
 
+func checkLinkASR(channels []asr.ChannelStatus, cloud bool) error {
+	if len(channels) == 0 {
+		return apiError{http.StatusServiceUnavailable, "转写服务未初始化，请检查服务状态"}
+	}
+	var failure string
+	for _, c := range channels {
+		if !c.Enabled || !cloud && !c.Local {
+			continue
+		}
+		switch c.State {
+		case "ready", "busy":
+			return nil
+		case "cooling":
+			failure = "转写渠道出错，正在冷却，请稍后重试"
+		case "quota":
+			failure = "转写渠道额度已用完，请稍后重试"
+		default:
+			failure = "转写渠道状态异常，请检查转写设置"
+		}
+	}
+	if failure != "" {
+		return apiError{http.StatusServiceUnavailable, failure}
+	}
+	return badRequest("没有字幕，请启用本地语音模型或允许使用已配置的云端转写")
+}
+
 // The player receives only a token-protected local URL. Resolve afresh for
 // each seek so short-lived addresses and provider headers stay in the daemon.
 func (s *Server) linkStream(w http.ResponseWriter, r *http.Request) {
@@ -149,24 +169,39 @@ func (s *Server) linkStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer f.Close()
-		http.ServeContent(w, r, "video.mp4", time.Time{}, f)
+		serveContent(w, r, "video.mp4", time.Time{}, f)
 		return
 	}
-	m, e := p.ResolveLink(r.Context(), "", ref)
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	controller := http.NewResponseController(w)
+	if controller.SetWriteDeadline(deadline) == nil {
+		defer controller.SetWriteDeadline(time.Time{})
+	}
+	m, e := p.ResolveLink(ctx, "", ref)
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
-	a := m.Video
+	a, limit := m.Video, sources.MaxLinkVideoBytes
 	if a == nil {
-		a = m.Audio
+		a, limit = m.Audio, sources.MaxLinkAudioBytes
 	}
-	res, e := p.OpenLink(r.Context(), a, r.Header.Get("Range"))
+	res, e := p.OpenLink(ctx, a, r.Header.Get("Range"))
 	if e != nil {
 		writeErr(w, e)
 		return
 	}
+	serveLinkStream(w, res, limit)
+}
+
+func serveLinkStream(w http.ResponseWriter, res *http.Response, limit int64) {
 	defer res.Body.Close()
+	if res.ContentLength > limit {
+		writeErr(w, apiError{http.StatusBadGateway, "媒体流超过大小限制"})
+		return
+	}
 	for _, k := range []string{"Content-Length", "Content-Range", "Accept-Ranges"} {
 		if v := res.Header.Get(k); v != "" {
 			w.Header().Set(k, v)
@@ -178,5 +213,5 @@ func (s *Server) linkStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mime)
 	w.WriteHeader(res.StatusCode)
-	io.Copy(w, res.Body)
+	io.Copy(w, io.LimitReader(res.Body, limit))
 }

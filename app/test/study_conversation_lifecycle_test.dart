@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:coursive/core/api.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
+
 import 'support/study_canvas.dart' as fixture;
 
 class SaveApi extends fixture.FixtureApi {
@@ -23,6 +24,8 @@ class SaveApi extends fixture.FixtureApi {
             .json(),
       );
   bool fail = false;
+  bool failDraft = false;
+  int draftAttempts = 0;
   Completer<void>? gate;
   bool entered = false;
   Completer<Map<String, dynamic>>? startGate;
@@ -45,6 +48,10 @@ class SaveApi extends fixture.FixtureApi {
     String id,
     Map data,
   ) async {
+    if (data['draft'] == '保留这个问题') {
+      draftAttempts++;
+      if (failDraft) throw ApiError(503, 'draft unavailable');
+    }
     if ((data['turns'] as List).any((t) => t['state'] == 'preparing')) {
       entered = true;
       if (gate != null) await gate!.future;
@@ -62,6 +69,24 @@ Future<void> openConversation(WidgetTester t, SaveApi api) async {
 }
 
 void main() {
+  testWidgets('failed autosave blocks switching until the draft is durable', (
+    t,
+  ) async {
+    final api = SaveApi()..failDraft = true;
+    await openConversation(t, api);
+    await t.pump(const Duration(milliseconds: 600));
+    await t.pumpAndSettle();
+    expect(api.draftAttempts, 1);
+    await expectLater(api.quiesce(), throwsStateError);
+    expect(api.leases.frozen, isFalse);
+    expect(api.draftAttempts, 2);
+    api.failDraft = false;
+    await api.quiesce();
+    expect(api.conversations.values.single['draft'], '保留这个问题');
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
+  });
+
   testWidgets(
     'saved snapshots survive reopen, cancellation and retry without consuming the next draft',
     (t) async {

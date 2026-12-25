@@ -3,10 +3,11 @@ package datasync
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,7 +19,7 @@ import (
 )
 
 // Transport operates on one exchange root. The engine owns paths, manifests,
-// object verification and publication order across all three implementations.
+// object verification and publication order across all implementations.
 type Transport interface {
 	create(context.Context, string, []byte) error
 	open(context.Context, string) (io.ReadCloser, error)
@@ -83,6 +84,9 @@ func (f *AndroidSAF) open(ctx context.Context, p string) (io.ReadCloser, error) 
 		return nil, errors.New("同步路径无效")
 	}
 	u := f.remote + "/file?path=" + url.QueryEscape(p)
+	if ctx.Value(inspectExchange{}) != nil {
+		u += "&inspect=1"
+	}
 	if ctx.Value(uploadProbeKey{}) != nil {
 		u += "&probe=1"
 	}
@@ -91,7 +95,7 @@ func (f *AndroidSAF) open(ctx context.Context, p string) (io.ReadCloser, error) 
 		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	resp, e := f.hc.Do(req)
+	resp, e := f.request(req)
 	if e != nil {
 		return nil, e
 	}
@@ -118,9 +122,6 @@ func (f *WebDAV) put(ctx context.Context, p string, r io.Reader) error {
 	if !validFolderPath(p) {
 		return errors.New("同步路径无效")
 	}
-	if e := f.dav.MkdirAll(ctx, parent(p)); e != nil {
-		return e
-	}
 	size := int64(-1)
 	switch v := r.(type) {
 	case *bytes.Reader:
@@ -134,15 +135,42 @@ func (f *WebDAV) put(ctx context.Context, p string, r io.Reader) error {
 			}
 		}
 	}
+	hash, object := strings.CutPrefix(p, "objects/")
+	if object && (size < 0 || !digestOK(hash)) {
+		return errors.New("无法验证同步对象的大小或哈希")
+	}
+	if e := f.dav.MkdirAll(ctx, parent(p)); e != nil {
+		return e
+	}
 	used := false
 	_, e := f.dav.Put(ctx, p, func() (io.ReadCloser, int64, error) {
 		if used {
-			return nil, 0, errors.New("同步写入无法重试，请稍后重试")
+			seeker, ok := r.(io.Seeker)
+			if !ok {
+				return nil, 0, errors.New("同步写入无法重试，请稍后重试")
+			}
+			if _, e := seeker.Seek(0, io.SeekStart); e != nil {
+				return nil, 0, e
+			}
 		}
 		used = true
 		return io.NopCloser(r), size, nil
 	}, "")
-	return e
+	// A successful PUT alone cannot attest to the bytes stored. Check the
+	// immutable object before allowing a manifest to reference its digest.
+	if e != nil || !object {
+		return e
+	}
+	// Another upgrader may be streaming the same digest in place. Only
+	// re-read the object, never replay the PUT or accept a partial hash.
+	return verifyObjectPublication(ctx, size, func() error {
+		stored, err := f.open(ctx, p)
+		if err != nil {
+			return err
+		}
+		defer stored.Close()
+		return copyVerified(ctx, io.Discard, stored, size, hash)
+	})
 }
 func (f *AndroidSAF) put(ctx context.Context, p string, r io.Reader) error {
 	return f.write(ctx, p, r, false)
@@ -165,7 +193,7 @@ func (f *AndroidSAF) write(ctx context.Context, p string, r io.Reader, create bo
 		}
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	resp, e := f.hc.Do(req)
+	resp, e := f.request(req)
 	if e != nil {
 		return e
 	}
@@ -208,12 +236,16 @@ func (f *WebDAV) devices(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 func (f *AndroidSAF) devices(ctx context.Context) ([]string, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", f.remote+"/list?path=devices", nil)
+	endpoint := f.remote + "/list?path=devices"
+	if ctx.Value(inspectExchange{}) != nil {
+		endpoint += "&inspect=1"
+	}
+	req, e := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if e != nil {
 		return nil, e
 	}
 	req.Header.Set("Authorization", "Bearer "+f.token)
-	resp, e := f.hc.Do(req)
+	resp, e := f.request(req)
 	if e != nil {
 		return nil, e
 	}
@@ -239,6 +271,9 @@ func (s *Service) folderStorage(c config) (*folderStorage, error) {
 				return nil, errStoredPassword
 			}
 		}
+		if c.Kind == "cloud" {
+			return s.cloudStorage(c, pass)
+		}
 		dav, e := s.client(c.URL, c.Folder, c.User, pass)
 		if e != nil {
 			return nil, e
@@ -247,7 +282,7 @@ func (s *Service) folderStorage(c config) (*folderStorage, error) {
 	}
 	if c.BridgeURL != "" {
 		u, e := url.Parse(c.BridgeURL)
-		if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Path != "" {
+		if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || c.BridgeToken == "" {
 			return nil, errors.New("安卓目录桥接地址无效")
 		}
 		if s.Unseal == nil {
@@ -257,7 +292,7 @@ func (s *Service) folderStorage(c config) (*folderStorage, error) {
 		if e != nil {
 			return nil, e
 		}
-		return &folderStorage{&AndroidSAF{strings.TrimRight(c.BridgeURL, "/"), token, &http.Client{Timeout: 10 * time.Minute}}}, nil
+		return &folderStorage{&AndroidSAF{strings.TrimRight(c.BridgeURL, "/"), token, &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}}, nil
 	}
 	if s.AcquireFolder != nil {
 		path, release, err := s.AcquireFolder(c.LocalFolder)
@@ -314,15 +349,218 @@ func (f *LocalFolder) create(ctx context.Context, p string, b []byte) error {
 	if !validFolderPath(p) {
 		return errors.New("无效的同步路径")
 	}
+	if err := f.root.MkdirAll(filepath.FromSlash(path.Dir(p)), 0700); err != nil {
+		return err
+	}
 	return filecommit.Create(f.root, filepath.FromSlash(p), bytes.NewReader(b), 0600)
 }
 func (f *WebDAV) create(ctx context.Context, p string, b []byte) error {
+	if !validFolderPath(p) {
+		return errors.New("无效的同步路径")
+	}
+	if parent(p) != "" {
+		if e := f.dav.MkdirAll(ctx, parent(p)); e != nil {
+			return e
+		}
+	}
+	// Mapping and manifest objects are shared across upgrade proposals.
+	// An unconditional in-place rewrite could truncate a peer's active GET.
+	if digest, object := strings.CutPrefix(p, "objects/"); object && sum(b) != digest {
+		return errObjectMismatch
+	}
+	return f.createBootstrap(ctx, p, b)
+}
+
+func (f *WebDAV) putIfAbsent(ctx context.Context, p string, b []byte) error {
 	_, err := f.dav.Put(ctx, p, func() (io.ReadCloser, int64, error) { return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil }, "*")
 	if errors.Is(err, ErrChanged) {
 		return os.ErrExist
 	}
 	return err
 }
+
+// Some DAV servers ignore If-None-Match on PUT. Publish a complete
+// immutable record with a non-overwriting MOVE so a late writer cannot
+// truncate it. Temporary names are neither device manifests nor digests.
+func (f *WebDAV) createBootstrap(ctx context.Context, p string, b []byte) error {
+	tmp := p + "." + rand.Text() + ".tmp"
+	if err := f.putIfAbsent(ctx, tmp, b); err != nil {
+		return err
+	}
+	moved := false
+	defer func() {
+		if !moved {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = f.dav.Delete(cleanup, tmp)
+		}
+	}()
+	resp, err := f.dav.do(ctx, "MOVE", tmp, nil, 0, map[string]string{
+		"Destination": f.dav.url(p), "Overwrite": "F",
+	})
+	if err != nil {
+		return err
+	}
+	switch resp.StatusCode {
+	case http.StatusCreated, http.StatusNoContent, http.StatusOK:
+		resp.Body.Close()
+		moved = true
+		return nil
+	case http.StatusPreconditionFailed:
+		resp.Body.Close()
+		return os.ErrExist
+	case http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		resp.Body.Close()
+		// Fall back only after proving the server honors If-None-Match
+		// on our disposable file. Never probe on the live election.
+		if err := f.putIfAbsent(ctx, tmp, b); !os.IsExist(err) {
+			if err != nil {
+				return err
+			}
+			return errLineage
+		}
+		return f.putIfAbsent(ctx, p, b)
+	default:
+		return failed("MOVE", p, resp)
+	}
+}
+
 func (f *AndroidSAF) create(ctx context.Context, p string, b []byte) error {
 	return f.write(ctx, p, bytes.NewReader(b), true)
+}
+
+var errBridge = errors.New("同步文件夹连接已断开，正在重新连接")
+
+func (f *AndroidSAF) request(req *http.Request) (*http.Response, error) {
+	resp, err := f.hc.Do(req)
+	if err != nil {
+		if req.Context().Err() != nil {
+			return nil, req.Context().Err()
+		}
+		return nil, errBridge
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, errBridge
+	}
+	return resp, nil
+}
+
+// One listing per round avoids thousands of negative GETs when seeding a
+// new tree. Positive hits still require digest verification before use.
+func (f *AndroidSAF) objects(ctx context.Context) (map[string]bool, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", f.remote+"/list?path=objects", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	resp, err := f.request(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 400 || resp.StatusCode == 404 {
+		return nil, nil
+	}
+	if resp.StatusCode != 200 {
+		return nil, errors.New("无法读取授权文件夹，请重新授权")
+	}
+	var names []string
+	if err = json.NewDecoder(io.LimitReader(resp.Body, folderRecordLimit)).Decode(&names); err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, h := range names {
+		if !digestOK(h) {
+			return nil, errObjectMismatch
+		}
+		known[h] = true
+	}
+	return known, nil
+}
+
+// Keep the authorization lease alive while using the retained directory.
+// Other transports have no local filesystem metadata contract.
+func (f *folderStorage) localFolder() *LocalFolder {
+	t := f.Transport
+	if leased, ok := t.(*leasedFolder); ok {
+		t = leased.Transport
+	}
+	local, _ := t.(*LocalFolder)
+	return local
+}
+
+func (f *LocalFolder) version(name string) (fileVersion, error) {
+	if !validFolderPath(name) {
+		return fileVersion{}, os.ErrInvalid
+	}
+	name = filepath.FromSlash(name)
+	fi, err := f.root.Lstat(name)
+	if err != nil {
+		return fileVersion{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return fileVersion{}, fmt.Errorf("同步路径不是普通文件：%s", name)
+	}
+	return versionOf(f.root, name, fi), nil
+}
+
+// SAF names are hints only. Positive hits are still read and verified by
+// objectInventory because a document provider can replace files externally.
+func (f *AndroidSAF) probeBatch(ctx context.Context, files map[string]File, hashes map[string]string) (map[string]bool, error) {
+	present := map[string]bool{}
+	batch := map[string]int64{}
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		data, _ := json.Marshal(batch)
+		req, e := http.NewRequestWithContext(ctx, "POST", f.remote+"/missing", bytes.NewReader(data))
+		if e != nil {
+			return e
+		}
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		resp, e := f.request(req)
+		if e != nil {
+			return e
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == 400 || resp.StatusCode == 404 || resp.StatusCode == 405 {
+			return errors.ErrUnsupported
+		}
+		if resp.StatusCode != 200 {
+			return errBridge
+		}
+		var missing []string
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&missing) != nil || missing == nil {
+			return errObjectMismatch
+		}
+		for _, h := range missing {
+			if _, ok := batch[h]; !ok {
+				return errObjectMismatch
+			}
+			delete(batch, h)
+		}
+		for h := range batch {
+			present[h] = true
+		}
+		clear(batch)
+		return nil
+	}
+	for p, v := range files {
+		batch[hashes[p]] = v.Size
+		if len(batch) == 4096 {
+			if e := flush(); errors.Is(e, errors.ErrUnsupported) {
+				return f.objects(ctx)
+			} else if e != nil {
+				return nil, e
+			}
+		}
+	}
+	if e := flush(); errors.Is(e, errors.ErrUnsupported) {
+		return f.objects(ctx)
+	} else if e != nil {
+		return nil, e
+	}
+	return present, nil
 }

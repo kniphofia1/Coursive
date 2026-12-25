@@ -31,8 +31,10 @@ class InlinePractice extends StatefulWidget {
     required this.quizId,
     this.onClose,
     this.fetch,
+    this.initialItem = 0,
   });
   final String quizId;
+  final int initialItem;
   final VoidCallback? onClose;
   final QuizFetch? fetch;
   @override
@@ -47,6 +49,7 @@ class _InlinePracticeState extends State<InlinePractice> {
   var _pos = 0;
   final _answers = <int, int>{}; // question index → chosen option
   final _hints = <int>{};
+  final _revealed = <int>{};
   var _started = DateTime.now();
   DateTime? _finishedAt;
   bool _reviewing = false; // looking back at a question from the summary
@@ -68,6 +71,18 @@ class _InlinePracticeState extends State<InlinePractice> {
   }
 
   @override
+  void didUpdateWidget(InlinePractice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialItem == widget.initialItem || _quiz == null) return;
+    // A second link to this open quiz moves the cursor within the same attempt.
+    // Do not discard answers or add unrelated questions to a mistakes-only run.
+    final next = _order.indexOf(widget.initialItem);
+    if (next < 0 && _retake) return;
+    _pos = next < 0 ? 0 : next;
+    if (_finishedAt != null) _reviewing = true;
+  }
+
+  @override
   void dispose() {
     _focus.dispose();
     super.dispose();
@@ -76,13 +91,17 @@ class _InlinePracticeState extends State<InlinePractice> {
   Future<void> _load() async {
     try {
       final q = Quiz(
-        ((await _fetch('GET', '/api/quizzes/${widget.quizId}')) as Map)
-            .cast<String, dynamic>(),
+        ((await _fetch(
+          'GET',
+          '/api/quizzes/${Uri.encodeComponent(widget.quizId)}',
+        )) as Map).cast<String, dynamic>(),
       );
       if (!mounted) return;
       setState(() {
         _quiz = q;
-        _order = [for (var i = 0; i < q.questions.length; i++) i];
+        _order = List.generate(q.questions.length, (i) => i);
+        final item = widget.initialItem;
+        _pos = item >= 0 && item < _order.length ? item : 0;
         _best = q.best;
       });
     } catch (e) {
@@ -95,6 +114,7 @@ class _InlinePracticeState extends State<InlinePractice> {
 
   void _choose(int option) {
     final q = _quiz!.questions[_current];
+    if (q.referencePoints.isNotEmpty && !_revealed.contains(_current)) return;
     if (_answers.containsKey(_current) || option >= q.options.length) return;
     setState(() => _answers[_current] = option);
   }
@@ -104,6 +124,13 @@ class _InlinePracticeState extends State<InlinePractice> {
     if (next < 0) return;
     if (delta > 0 && !_answers.containsKey(_current)) return;
     if (next >= _order.length) {
+      // A deep link can start at the last question. Visit skipped questions
+      // in their original order before submitting the attempt.
+      final pending = _order.indexWhere((i) => !_answers.containsKey(i));
+      if (_finishedAt == null && pending >= 0) {
+        setState(() => _pos = pending);
+        return;
+      }
       _finishedAt == null ? _finish() : setState(() => _reviewing = false);
       return;
     }
@@ -125,7 +152,13 @@ class _InlinePracticeState extends State<InlinePractice> {
       final best = (r as Map)['best'];
       if (mounted && best is Map) setState(() => _best = QuizScore(best));
     } catch (e) {
-      if (mounted) showSnack(context, l10n.practiceScoreNotSaved(e));
+      if (mounted) {
+        showToast(
+          context,
+          l10n.practiceScoreNotSaved(e),
+          kind: ToastKind.error,
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -154,8 +187,15 @@ class _InlinePracticeState extends State<InlinePractice> {
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
-    if (e is! KeyDownEvent || _quiz == null || _done)
+    if (e is! KeyDownEvent || _quiz == null || _done) {
       return KeyEventResult.ignored;
+    }
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<TextField>() !=
+            null) {
+      return KeyEventResult.ignored;
+    }
     final k = e.logicalKey;
     final digit = const [
       LogicalKeyboardKey.digit1,
@@ -203,6 +243,7 @@ class _InlinePracticeState extends State<InlinePractice> {
           _pos = 0;
           _answers.clear();
           _hints.clear();
+          _revealed.clear();
           _started = DateTime.now();
           _finishedAt = null;
           _reviewing = false;
@@ -221,13 +262,16 @@ class _InlinePracticeState extends State<InlinePractice> {
         index: _current,
         number: _pos + 1,
         chosen: _answers[_current],
+        revealed: _revealed.contains(_current),
+        onReveal: () => setState(() => _revealed.add(_current)),
         hint: _hints.contains(_current),
         onChoose: _choose,
         onHint: () => setState(() => _hints.add(_current)),
         onExplain: _explain,
         onPrev: _pos > 0 ? () => _go(-1) : null,
         onNext: () => _go(1),
-        last: _pos == _order.length - 1,
+        last: _pos == _order.length - 1 &&
+            (_reviewing || _order.every((i) => i == _current || _answers.containsKey(i))),
         reviewing: _reviewing,
         onSummary: () => setState(() => _reviewing = false),
       );
@@ -310,6 +354,8 @@ class _QuestionView extends StatelessWidget {
     required this.index,
     required this.number,
     required this.chosen,
+    required this.revealed,
+    required this.onReveal,
     required this.hint,
     required this.onChoose,
     required this.onHint,
@@ -325,7 +371,8 @@ class _QuestionView extends StatelessWidget {
   final Quiz quiz;
   final int index, number;
   final int? chosen;
-  final bool hint, last;
+  final bool hint, last, revealed;
+  final VoidCallback onReveal;
   final ValueChanged<int> onChoose;
   final VoidCallback onHint, onExplain, onNext;
   final VoidCallback? onPrev;
@@ -382,23 +429,61 @@ class _QuestionView extends StatelessWidget {
                   onRef: (r) => openRef(context, r, lectureId: quiz.lectureId),
                 ),
                 const SizedBox(height: Space.xl),
-                for (var i = 0; i < x.options.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Space.sm),
-                    child: OptionRow(
-                      letter: String.fromCharCode(65 + i),
-                      option: x.options[i],
-                      lectureId: quiz.lectureId,
-                      state: !answered
-                          ? OptionState.open
-                          : i == x.answer
-                          ? OptionState.correct
-                          : i == chosen
-                          ? OptionState.wrong
-                          : OptionState.other,
-                      onTap: answered ? null : () => onChoose(i),
+                if (x.referencePoints.isNotEmpty) ...[
+                  if (x.kind == 'short_answer')
+                    TextField(
+                      key: ValueKey(index),
+                      maxLines: 3,
+                      maxLength: 2000,
+                      readOnly: revealed,
+                      decoration: InputDecoration(labelText: l10n.recallPrompt),
                     ),
-                  ),
+                  if (!revealed)
+                    FilledButton.tonal(
+                      onPressed: onReveal,
+                      child: Text(l10n.revealPoints),
+                    )
+                  else ...[
+                    for (final point in x.referencePoints)
+                      SelectableText('• $point'),
+                    const SizedBox(height: Space.md),
+                    Text(l10n.recallAssess),
+                    Wrap(
+                      spacing: Space.md,
+                      children: [
+                        for (final i in [0, 1])
+                          OutlinedButton.icon(
+                            onPressed: answered ? null : () => onChoose(i),
+                            icon: Icon(
+                              i == chosen
+                                  ? Icons.check_circle
+                                  : Icons.circle_outlined,
+                            ),
+                            label: Text(
+                              i == 0 ? l10n.recallKnown : l10n.recallAgain,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ] else
+                  for (var i = 0; i < x.options.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Space.sm),
+                      child: OptionRow(
+                        letter: String.fromCharCode(65 + i),
+                        option: x.options[i],
+                        lectureId: quiz.lectureId,
+                        state: !answered
+                            ? OptionState.open
+                            : i == x.answer
+                            ? OptionState.correct
+                            : i == chosen
+                            ? OptionState.wrong
+                            : OptionState.other,
+                        onTap: answered ? null : () => onChoose(i),
+                      ),
+                    ),
                 if (x.hint.isNotEmpty && !answered)
                   Align(
                     alignment: Alignment.centerLeft,

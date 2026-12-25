@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/core/api.dart';
@@ -19,6 +22,8 @@ class MarketApi extends Api {
   bool installed = false;
   String notice = '';
   bool listed = true;
+  String? failure;
+  List<dynamic>? preview;
   final calls = <String>[];
 
   Map<String, dynamic> get _plugin => {
@@ -46,6 +51,12 @@ class MarketApi extends Api {
   @override
   Future<dynamic> get(String path, [Map<String, String>? query]) async {
     calls.add('GET $path');
+    if (path == '/api/sources/market') {
+      if (failure != null) throw ApiError(400, failure!);
+      if (preview != null) {
+        return {'configured': true, 'plugins': preview, 'notice': ''};
+      }
+    }
     return switch (path) {
       '/api/sources/market' => {
         'configured': true,
@@ -105,7 +116,7 @@ class _App extends AppState {
   Future<void> loadCourses({bool sync = false, bool quiet = false}) async {}
 }
 
-Future<_App> pump(WidgetTester tester, MarketApi api) async {
+Future<_App> _pump(WidgetTester tester, MarketApi api) async {
   tester.view.physicalSize = const Size(1000, 1200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -126,6 +137,23 @@ Future<_App> pump(WidgetTester tester, MarketApi api) async {
 }
 
 void main() {
+  testWidgets('offline catalog renders signed preview cards', (tester) async {
+    final data = jsonDecode(
+      File('../scripts/preview/offline-index.json').readAsStringSync(),
+    ) as Map;
+    expect(data['schemaVersion'], 1);
+    final api = MarketApi()..preview = data['plugins'] as List<dynamic>;
+    await _pump(tester, api);
+    expect(find.textContaining('离线预览'), findsNWidgets(3));
+    expect(find.byIcon(Icons.cloud_off_rounded), findsNothing);
+  });
+  for (final error in ['格式不受支持', '无法读取插件目录：格式不受支持']) {
+    testWidgets('single error prefix for $error', (tester) async {
+      await _pump(tester, MarketApi()..failure = error);
+      expect(find.text('无法读取插件目录：格式不受支持'), findsOneWidget);
+      expect(find.textContaining('无法读取插件目录：无法读取插件目录'), findsNothing);
+    });
+  }
   testWidgets('plugin glyphs render image icons and symbol names', (
     tester,
   ) async {
@@ -152,7 +180,7 @@ void main() {
     tester,
   ) async {
     final api = MarketApi();
-    await pump(tester, api);
+    await _pump(tester, api);
     expect(find.text('示例大学'), findsOneWidget);
     expect(find.text('Coursive 官方'), findsOneWidget);
     expect(find.text('版本 0.1.0'), findsOneWidget);
@@ -176,7 +204,7 @@ void main() {
     tester,
   ) async {
     final api = MarketApi()..installed = true;
-    await pump(tester, api);
+    await _pump(tester, api);
     expect(find.text('未登录'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, '登录'), findsOneWidget);
 
@@ -198,7 +226,7 @@ void main() {
     testWidgets('the market notes a $notice index (listed: $listed)', (
       tester,
     ) async {
-      await pump(
+      await _pump(
         tester,
         MarketApi()
           ..notice = notice
@@ -211,7 +239,7 @@ void main() {
   }
 
   testWidgets('a verified index shows no note', (tester) async {
-    await pump(tester, MarketApi());
+    await _pump(tester, MarketApi());
     expect(find.byIcon(Icons.gpp_maybe_outlined), findsNothing);
   });
 }

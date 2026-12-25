@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/walkerkiller/coursive/daemon/internal/pdftest"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/pdftest"
 )
 
 func TestStudyPopplerRealPDF(t *testing.T) {
@@ -21,14 +23,14 @@ func TestStudyPopplerRealPDF(t *testing.T) {
 	pdftest.WriteTwoPagePDF(t, source)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if err := renderStudyPoppler(ctx, source, dir); err != nil {
+	if err := canvas.RenderStudyPoppler(ctx, source, dir); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "pages.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pages []studyPDFPage
+	var pages []canvas.RasterPage
 	if err = json.Unmarshal(b, &pages); err != nil || len(pages) != 2 {
 		t.Fatalf("invalid real pages: %v", err)
 	}
@@ -41,7 +43,7 @@ func TestStudyPopplerRealPDF(t *testing.T) {
 			t.Fatalf("page %d missing raster", i+1)
 		}
 	}
-	if _, err = studyPDFCommand(ctx, "pdfinfo", filepath.Join(dir, "missing.pdf")); err == nil || strings.Contains(err.Error(), dir) {
+	if _, err = canvas.StudyPDFCommand(ctx, "pdfinfo", filepath.Join(dir, "missing.pdf")); err == nil || strings.Contains(err.Error(), dir) {
 		t.Fatal("PDF failures must redact filesystem paths")
 	}
 }
@@ -52,14 +54,14 @@ func TestStageStudyPDFKeepsValidatedBytesAndLimit(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stageStudyPDF(strings.NewReader(bytes), dir, int64(len(bytes))-1); !errors.Is(err, ErrStudyLimit) {
+	if _, err := canvas.StageStudyPDF(strings.NewReader(bytes), dir, int64(len(bytes))-1); !errors.Is(err, canvas.ErrStudyLimit) {
 		t.Fatalf("oversize copy must fail: %v", err)
 	}
-	file, err := stageStudyPDF(strings.NewReader(bytes), dir, int64(len(bytes)))
+	file, err := canvas.StageStudyPDF(strings.NewReader(bytes), dir, int64(len(bytes)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = stageStudyPDF(strings.NewReader("different"), dir, 20); !errors.Is(err, os.ErrExist) {
+	if _, err = canvas.StageStudyPDF(strings.NewReader("different"), dir, 20); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("second copy replaced a staged PDF: %v", err)
 	}
 	got, err := os.ReadFile(file)
@@ -70,15 +72,15 @@ func TestStageStudyPDFKeepsValidatedBytesAndLimit(t *testing.T) {
 
 func TestStudyPDFMissingToolsAndOutputBound(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	err := renderStudyPoppler(t.Context(), "source.pdf", t.TempDir())
+	err := canvas.RenderStudyPoppler(t.Context(), "source.pdf", t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "设置 → 诊断") {
 		t.Fatal("missing dependency must provide a setup action")
 	}
-	var output limitedPDFOutput
+	var output canvas.LimitedPDFOutput
 	if _, err := output.Write(make([]byte, 1<<20)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := output.Write([]byte("x")); err != ErrStudyLimit || output.Len() != 1<<20 {
+	if _, err := output.Write([]byte("x")); err != canvas.ErrStudyLimit || output.Len() != 1<<20 {
 		t.Fatal("oversized subprocess output was retained")
 	}
 }
@@ -99,7 +101,7 @@ func TestStudyPDFPageLimitBeforeRasterization(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", dir)
-	if err := renderStudyPoppler(t.Context(), "source.pdf", dir); err == nil || !strings.Contains(err.Error(), "1–100") {
+	if err := canvas.RenderStudyPoppler(t.Context(), "source.pdf", dir); err == nil || !strings.Contains(err.Error(), "1–100") {
 		t.Fatal("oversized PDF was not rejected")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -140,7 +142,7 @@ func TestStudyPagedPDFRealSelectionAndRestore(t *testing.T) {
 	if e != nil || !strings.Contains(second.Text, "Second") || len(second.Boxes) == 0 {
 		t.Fatal(e, second)
 	}
-	context, e := l.StudyContext(ctx, "one", StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: StudySelection{ObjectID: first.ID, Start: 0, End: 6}})
+	context, e := l.StudyContext(ctx, "one", canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: canvas.StudySelection{ObjectID: first.ID, Start: 0, End: 6}})
 	if e != nil || len(context.Sources) != 1 || context.Sources[0].Text != "Second" || context.Sources[0].Anchor.Page != 2 {
 		t.Fatal(e, context)
 	}
@@ -148,9 +150,9 @@ func TestStudyPagedPDFRealSelectionAndRestore(t *testing.T) {
 		t.Fatal("paged PDF anchor cannot be persisted", context.Sources[0].Anchor.Kind)
 	}
 	// Box a region around "page learning" on the second page from its real text geometry.
-	var words []StudyTextBox
+	var words []canvas.StudyTextBox
 	for _, b := range second.Boxes {
-		if w, _ := studySlice(second.Text, b.Start, b.End); w == "page" || w == "learning" {
+		if w, _ := canvas.StudySlice(second.Text, b.Start, b.End); w == "page" || w == "learning" {
 			words = append(words, b)
 		}
 	}
@@ -160,15 +162,15 @@ func TestStudyPagedPDFRealSelectionAndRestore(t *testing.T) {
 	x0, y0 := math.Min(words[0].X, words[1].X), math.Min(words[0].Y, words[1].Y)
 	x1, y1 := math.Max(words[0].X+words[0].W, words[1].X+words[1].W), math.Max(words[0].Y+words[0].H, words[1].Y+words[1].H)
 	region := []float64{x0 - .002, y0 - .002, x1 - x0 + .004, y1 - y0 + .004}
-	boxed, e := l.StudyContext(ctx, "one", StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: StudySelection{ObjectID: first.ID, Region: region}})
+	boxed, e := l.StudyContext(ctx, "one", canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: canvas.StudySelection{ObjectID: first.ID, Region: region}})
 	if e != nil || len(boxed.Sources) != 1 || boxed.Sources[0].Text != "page learning" || boxed.Sources[0].Availability != "text" || boxed.Sources[0].Anchor.Start != words[0].Start || boxed.Sources[0].Anchor.End != words[1].End {
 		t.Fatal("region did not read the words under it", e, boxed)
 	}
-	blank, e := l.StudyContext(ctx, "one", StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: StudySelection{ObjectID: first.ID, Region: []float64{.05, .9, .1, .05}}})
+	blank, e := l.StudyContext(ctx, "one", canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{first.ID}, ObjectPages: map[string]int{first.ID: 2}, Selection: canvas.StudySelection{ObjectID: first.ID, Region: []float64{.05, .9, .1, .05}}})
 	if e != nil || len(blank.Sources) != 1 || blank.Sources[0].Text != "" || blank.Sources[0].Availability != "vision_required" {
 		t.Fatal("blank region invented text", e, blank)
 	}
-	note := StudyObject{ID: "excerpt", Type: "text", Layer: first.Layer, W: 300, H: 200, Text: "Selected page", Sources: []StudyAnchor{context.Sources[0].Anchor}}
+	note := canvas.StudyObject{ID: "excerpt", Type: "text", Layer: first.Layer, W: 300, H: 200, Text: "Selected page", Sources: []canvas.StudyAnchor{context.Sources[0].Anchor}}
 	d.Objects = append(d.Objects, note)
 	if _, e = l.SaveStudyCanvas(ctx, "one", d); e != nil {
 		t.Fatal("PDF source reference rejected on save", e)
@@ -225,7 +227,7 @@ func TestNotebookPagedPDFImportSaveAndReopen(t *testing.T) {
 	if e != nil || !strings.Contains(second.Text, "Second") {
 		t.Fatal(e, second)
 	}
-	if _, e = l.NotebookPDFPage(ctx, other.ID, card.Source, 2); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.NotebookPDFPage(ctx, other.ID, card.Source, 2); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("cross-notebook read", e)
 	}
 	foreign, e := l.NotebookCanvas(ctx, other.ID, nil)
@@ -233,7 +235,7 @@ func TestNotebookPagedPDFImportSaveAndReopen(t *testing.T) {
 		t.Fatal(e)
 	}
 	foreign.Objects = append(foreign.Objects, card)
-	if _, e = l.NotebookCanvas(ctx, other.ID, &foreign); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.NotebookCanvas(ctx, other.ID, &foreign); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("cross-notebook save", e)
 	}
 }
@@ -273,7 +275,7 @@ func TestPagedCanvasRetainsTextAndAnchorsWithoutOriginal(t *testing.T) {
 	if err != nil || reopened.Objects[1].Path != "" || reopened.Objects[1].Source != card.Source {
 		t.Fatal("media descriptor lost during reopen", err)
 	}
-	context, err := l.StudyContext(ctx, "one", StudyContextRequest{Revision: doc.Revision, Objects: []string{card.ID}})
+	context, err := l.StudyContext(ctx, "one", canvas.StudyContextRequest{Revision: doc.Revision, Objects: []string{card.ID}})
 	if err != nil || len(context.Sources) != 1 {
 		t.Fatal("could not read the lightweight context", err)
 	}
@@ -288,16 +290,16 @@ func TestPagedCanvasRetainsTextAndAnchorsWithoutOriginal(t *testing.T) {
 }
 
 func TestPDFSelectionBoxesPreserveQuoteAndClipToPaper(t *testing.T) {
-	p := StudyPDFPage{Text: "A🌱B", Boxes: []StudyTextBox{
-		{1, 3, -.1, .5, .35, .6}, {1, 2, .2, 0, .3, .2}, {2, 3, .2, 0, .3, .2},
-		{-1, 2, 0, 0, .1, .1}, {3, 5, 0, 0, .2, .2}, {3, 4, 1.1, 0, .1, .2}, {3, 4, 0, 0, math.NaN(), .2},
+	p := canvas.StudyPDFPage{Text: "A🌱B", Boxes: []canvas.StudyTextBox{
+		{Start: 1, End: 3, X: -.1, Y: .5, W: .35, H: .6}, {Start: 1, End: 2, X: .2, Y: 0, W: .3, H: .2}, {Start: 2, End: 3, X: .2, Y: 0, W: .3, H: .2},
+		{Start: -1, End: 2, X: 0, Y: 0, W: .1, H: .1}, {Start: 3, End: 5, X: 0, Y: 0, W: .2, H: .2}, {Start: 3, End: 4, X: 1.1, Y: 0, W: .1, H: .2}, {Start: 3, End: 4, X: 0, Y: 0, W: math.NaN(), H: .2},
 	}}
-	p.normalizeBoxes()
+	p.NormalizeBoxes()
 	if len(p.Boxes) != 1 {
 		t.Fatal(p.Boxes)
 	}
 	box := p.Boxes[0]
-	quote, err := studySlice(p.Text, box.Start, box.End)
+	quote, err := canvas.StudySlice(p.Text, box.Start, box.End)
 	if err != nil || quote != "🌱" || box.X != 0 || math.Abs(box.W-.25) > 1e-9 || box.Y != .5 || box.H != .5 {
 		t.Fatal(quote, box, err)
 	}

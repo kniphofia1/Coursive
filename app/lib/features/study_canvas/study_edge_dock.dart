@@ -1,4 +1,14 @@
-part of 'study_canvas.dart';
+import '../../theme/glass.dart';
+import '../../theme/tokens.dart';
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'study_theme.dart';
 
 enum StudyDockEdge { top, right, bottom, left }
 
@@ -9,8 +19,7 @@ class StudyDockPlacement {
   const StudyDockPlacement(this.edge, [this.offset = .5]);
   final StudyDockEdge edge;
   final double offset;
-  bool get vertical =>
-      edge == StudyDockEdge.left || edge == StudyDockEdge.right;
+  bool get vertical => edge == StudyDockEdge.left || edge == StudyDockEdge.right;
   Alignment get alignment => switch (edge) {
     StudyDockEdge.top => Alignment(offset * 2 - 1, -1),
     StudyDockEdge.bottom => Alignment(offset * 2 - 1, 1),
@@ -20,9 +29,7 @@ class StudyDockPlacement {
   Map<String, dynamic> json() => {'edge': edge.name, 'offset': offset};
   static StudyDockPlacement parse(dynamic data, StudyDockPlacement fallback) {
     if (data is! Map) return fallback;
-    final edge = StudyDockEdge.values
-        .where((e) => e.name == data['edge'])
-        .firstOrNull;
+    final edge = StudyDockEdge.values.where((e) => e.name == data['edge']).firstOrNull;
     final offset = data['offset'];
     if (edge == null || offset is! num || !offset.isFinite) return fallback;
     return StudyDockPlacement(edge, offset.toDouble().clamp(0, 1));
@@ -65,8 +72,7 @@ class StudyEdgeDock extends StatefulWidget {
   State<StudyEdgeDock> createState() => _StudyEdgeDockState();
 }
 
-class _StudyEdgeDockState extends State<StudyEdgeDock>
-    with TickerProviderStateMixin {
+class _StudyEdgeDockState extends State<StudyEdgeDock> with TickerProviderStateMixin {
   _DockGroupState? _group;
   late final _snap = AnimationController(vsync: this, duration: Motion.medium1)
     ..addListener(() => _group?.relayout.value++)
@@ -85,14 +91,8 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
 
   /// Grows the dock in when it changes form: the ball under the finger on
   /// pickup, the full dock from its edge once it has snapped.
-  late final _form = AnimationController(
-    vsync: this,
-    duration: Motion.medium2,
-    value: 1,
-  );
-  void _bloom() => MediaQuery.disableAnimationsOf(context)
-      ? _form.value = 1
-      : _form.forward(from: 0);
+  late final _form = AnimationController(vsync: this, duration: Motion.medium2, value: 1);
+  void _bloom() => MediaQuery.disableAnimationsOf(context) ? _form.value = 1 : _form.forward(from: 0);
   Offset? _center;
   final _settledSizes = <bool, Size>{};
   StudyDockPlacement? _target;
@@ -124,8 +124,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
   }
 
   void _moveTo(Offset global) {
-    final stage =
-        _group?.stage.currentContext?.findRenderObject() as RenderBox?;
+    final stage = _group?.stage.currentContext?.findRenderObject() as RenderBox?;
     if (stage == null) return;
     final point = stage.globalToLocal(global), size = stage.size;
     final center = Offset(
@@ -138,14 +137,9 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
       StudyDockEdge.bottom: size.height - center.dy,
       StudyDockEdge.left: center.dx,
     };
-    final edge = distances.entries
-        .reduce((a, b) => a.value <= b.value ? a : b)
-        .key;
+    final edge = distances.entries.reduce((a, b) => a.value <= b.value ? a : b).key;
     final vertical = edge == StudyDockEdge.left || edge == StudyDockEdge.right;
-    final dockSize =
-        _settledSizes[vertical] ??
-        _settledSizes[!vertical]?.flipped ??
-        const Size(52, 52);
+    final dockSize = _settledSizes[vertical] ?? _settledSizes[!vertical]?.flipped ?? const Size(52, 52);
     final length = vertical ? dockSize.height : dockSize.width;
     final screenLength = vertical ? size.height : size.width;
     final low = vertical ? 64.0 : widget.startInset + 12.0;
@@ -155,9 +149,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
       _center = center;
       _target = StudyDockPlacement(
         edge,
-        high <= low
-            ? .5
-            : ((along - length / 2 - low) / (high - low)).clamp(0, 1),
+        high <= low ? .5 : ((along - length / 2 - low) / (high - low)).clamp(0, 1),
       );
     });
     _group!.relayout.value++;
@@ -226,12 +218,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
           final extent = math.min(
             widget.maxLength ?? double.infinity,
             vertical
-                ? math.max(
-                    1.0,
-                    size.maxHeight -
-                        math.max(64.0, _group?.widget.topInset ?? 0) -
-                        64,
-                  )
+                ? math.max(1.0, size.maxHeight - math.max(64.0, _group?.widget.topInset ?? 0) - 64)
                 : math.max(1.0, size.maxWidth - widget.startInset - 24),
           );
           final strip = Flex(
@@ -247,9 +234,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
                         children: widget.children(vertical),
                       )
                     : SingleChildScrollView(
-                        scrollDirection: vertical
-                            ? Axis.vertical
-                            : Axis.horizontal,
+                        scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
                         child: Flex(
                           direction: vertical ? Axis.vertical : Axis.horizontal,
                           mainAxisSize: MainAxisSize.min,
@@ -262,10 +247,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
           );
           // Pickup scales from the finger; the docked form from its edge.
           final grow = floating ? Alignment.center : widget.placement.alignment;
-          final form = CurvedAnimation(
-            parent: _form,
-            curve: Motion.emphasizedDecelerate,
-          );
+          final form = CurvedAnimation(parent: _form, curve: Motion.emphasizedDecelerate);
           return Listener(
             onPointerCancel: (_) => _cancel(),
             child: GestureDetector(
@@ -278,66 +260,44 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
               child: FadeTransition(
                 opacity: Tween(begin: .4, end: 1.0).animate(form),
                 child: ScaleTransition(
-                  scale: Tween(
-                    begin: floating ? .7 : .86,
-                    end: 1.0,
-                  ).animate(form),
+                  scale: Tween(begin: floating ? .7 : .86, end: 1.0).animate(form),
                   alignment: grow,
                   child: SizedBox(
                     key: ValueKey('study-dock-${widget.id}'),
-                    width: floating
-                        ? 52
-                        : (vertical ? widget.thickness * widget.scale : null),
-                    height: floating
-                        ? 52
-                        : (vertical ? null : widget.thickness * widget.scale),
+                    width: floating ? 52 : (vertical ? widget.thickness * widget.scale : null),
+                    height: floating ? 52 : (vertical ? null : widget.thickness * widget.scale),
                     child: FittedBox(
                       fit: BoxFit.contain,
                       child: GlassSurface(
                         key: widget.surfaceKey,
                         selected: floating,
-                        radius: floating
-                            ? 26
-                            : (widget.centerHandle
-                                  ? Corners.lg
-                                  : widget.thickness / 2),
+                        radius: floating ? 26 : (widget.centerHandle ? Corners.lg : widget.thickness / 2),
                         child: floating
                             ? SizedBox(
                                 width: 52,
                                 height: 52,
                                 child: Icon(
                                   widget.dragIcon,
-                                  key: ValueKey(
-                                    'study-dock-floating-${widget.id}',
-                                  ),
+                                  key: ValueKey('study-dock-floating-${widget.id}'),
                                 ),
                               )
                             : ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxWidth: vertical
-                                      ? widget.thickness
-                                      : extent / widget.scale,
-                                  maxHeight: vertical
-                                      ? extent / widget.scale
-                                      : widget.thickness,
+                                  maxWidth: vertical ? widget.thickness : extent / widget.scale,
+                                  maxHeight: vertical ? extent / widget.scale : widget.thickness,
                                 ),
                                 child: centered && widget.showHandle
                                     ? Stack(
                                         children: [
                                           Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: _gripInset,
-                                            ),
+                                            padding: const EdgeInsets.only(top: _gripInset),
                                             child: strip,
                                           ),
                                           Positioned(
                                             top: 0,
                                             left: 0,
                                             right: 0,
-                                            child: _handle(
-                                              vertical,
-                                              centered: true,
-                                            ),
+                                            child: _handle(vertical, centered: true),
                                           ),
                                         ],
                                       )
@@ -358,15 +318,15 @@ class _StudyEdgeDockState extends State<StudyEdgeDock>
 
 /// All dock sizes are measured together, so collapsing, rotating and resizing
 /// cannot make independently positioned controls cover one another.
-class _DockGroup extends StatefulWidget {
-  const _DockGroup({required this.children, this.topInset = 0});
+class CanvasDockGroup extends StatefulWidget {
+  const CanvasDockGroup({super.key, required this.children, this.topInset = 0});
   final double topInset;
   final List<StudyEdgeDock> children;
   @override
-  State<_DockGroup> createState() => _DockGroupState();
+  State<CanvasDockGroup> createState() => _DockGroupState();
 }
 
-class _DockGroupState extends State<_DockGroup> {
+class _DockGroupState extends State<CanvasDockGroup> {
   final stage = GlobalKey();
   final docks = <String, _StudyEdgeDockState>{};
   final relayout = ValueNotifier(0);
@@ -382,10 +342,7 @@ class _DockGroupState extends State<_DockGroup> {
       group: this,
       child: CustomMultiChildLayout(
         key: stage,
-        delegate: _DockGroupLayout(
-          this,
-          widget.children.map((c) => c.id).toList(),
-        ),
+        delegate: _DockGroupLayout(this, widget.children.map((c) => c.id).toList()),
         children: widget.children,
       ),
     ),
@@ -408,36 +365,21 @@ class _DockGroupLayout extends MultiChildLayoutDelegate {
   @override
   void performLayout(Size size) {
     final occupied = <Rect>[
-      if (group.widget.topInset > 0)
-        Rect.fromLTWH(0, 0, size.width, group.widget.topInset - 4),
-      if (size.width >= 600)
-        Rect.fromLTWH(size.width - 196, size.height - 68, 196, 68),
+      if (group.widget.topInset > 0) Rect.fromLTWH(0, 0, size.width, group.widget.topInset - 4),
+      if (size.width >= 600) Rect.fromLTWH(size.width - 196, size.height - 68, 196, 68),
     ];
     for (final id in ids) {
       final state = group.docks[id]!;
       final child = layoutChild(id, BoxConstraints.loose(size));
-      if (state._center == null)
+      if (state._center == null) {
         state._settledSizes[state.widget.placement.vertical] = child;
+      }
       final placement = state._target ?? state.widget.placement;
-      final docked = studyDockRect(
-        size,
-        child,
-        placement,
-        occupied,
-        inset: state.widget.startInset,
-      );
+      final docked = studyDockRect(size, child, placement, occupied, inset: state.widget.startInset);
       Rect rect = docked;
       if (state._center != null) {
-        final free = Rect.fromCenter(
-          center: state._center!,
-          width: child.width,
-          height: child.height,
-        );
-        rect = Rect.lerp(
-          free,
-          docked,
-          Motion.emphasizedDecelerate.transform(state._snap.value),
-        )!;
+        final free = Rect.fromCenter(center: state._center!, width: child.width, height: child.height);
+        rect = Rect.lerp(free, docked, Motion.emphasizedDecelerate.transform(state._snap.value))!;
       } else {
         occupied.add(rect);
       }
@@ -451,13 +393,7 @@ class _DockGroupLayout extends MultiChildLayoutDelegate {
 
 /// Prefer the requested position, then slide along the edge; if the edge is
 /// full, use another inward lane. Includes corner and zoom-control avoidance.
-Rect studyDockRect(
-  Size size,
-  Size child,
-  StudyDockPlacement p,
-  List<Rect> occupied, {
-  double inset = 0,
-}) {
+Rect studyDockRect(Size size, Size child, StudyDockPlacement p, List<Rect> occupied, {double inset = 0}) {
   final freeX = math.max(0.0, size.width - child.width);
   final freeY = math.max(0.0, size.height - child.height);
   final left = math.min(freeX, p.vertical ? studyDockMargin : inset + 12);
@@ -469,13 +405,10 @@ Rect studyDockRect(
   final desired = low + (high - low) * p.offset;
   final positions = <double>{desired, low, high};
   for (final r in occupied) {
-    positions.add(
-      ((p.vertical ? r.top : r.left) - length - 8).clamp(low, high),
-    );
+    positions.add(((p.vertical ? r.top : r.left) - length - 8).clamp(low, high));
     positions.add(((p.vertical ? r.bottom : r.right) + 8).clamp(low, high));
   }
-  final sorted = positions.toList()
-    ..sort((a, b) => (a - desired).abs().compareTo((b - desired).abs()));
+  final sorted = positions.toList()..sort((a, b) => (a - desired).abs().compareTo((b - desired).abs()));
   Rect? fallback;
   for (var lane = 0; lane <= occupied.length; lane++) {
     final shift = lane * ((p.vertical ? child.width : child.height) + 8);

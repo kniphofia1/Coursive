@@ -32,7 +32,7 @@ Exclusive rename performs the move in one operation on filesystems that support 
 
 ## Links
 
-- [Rooted move implementation](../../daemon/internal/filecommit/move.go)
+- [Rooted move implementation](../../daemon/internal/vault/filecommit/move.go)
 - [macOS rename flags](https://raw.githubusercontent.com/apple-oss-distributions/xnu/main/bsd/man/man2/rename.2)
 - [Linux renameat2 contract](https://man7.org/linux/man-pages/man2/rename.2.html)
 - [Windows FILE_RENAME_INFORMATION contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)

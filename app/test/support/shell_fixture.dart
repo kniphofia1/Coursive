@@ -33,12 +33,13 @@ class ShellFixtureApi extends FixtureApi {
   List<Map> canvases = [];
   List<Map> searchHits = [];
   final bundles = <int>[];
+  final playbackWrites = <int>[];
   @override
   Future<dynamic> importCanvasBundle(Stream<List<int>> data, int length) async {
     await for (final chunk in data) {
       bundles.addAll(chunk);
     }
-    return {'id': 'nb:$fixtureNotebook', 'kind': 'notebook', 'title': 'Pack'};
+    return {'id': fixtureNotebook, 'kind': 'notebook', 'title': 'Pack'};
   }
 
   @override
@@ -51,24 +52,39 @@ class ShellFixtureApi extends FixtureApi {
 
   @override
   Future<dynamic> get(String path, [Map<String, String>? query]) async {
-    if (path == '/api/canvases/nb%3A$fixtureNotebook/document')
+    if(path==canvasPath(fixtureNotebook))return {'id':fixtureNotebook,'kind':'notebook','title':'Exam map'};
+    if (path == '/api/canvases/$fixtureNotebook/document') {
       return studyCanvas(fixtureNotebook);
+    }
     return super.get(path, query);
   }
 
   int reindexes = 0;
+  @override
+  Future<dynamic> saveStudyCanvas(String id, Map<String,dynamic> document) async {
+    if(failSaves)throw StateError('offline');
+    return super.saveStudyCanvas(id, document);
+  }
   bool failSaves = false;
+  bool rejectBranch = false;
   @override
   Future<dynamic> put(String path, Object body) async {
-    if (path == '/api/canvases/nb%3A$fixtureNotebook/document') {
+    if (path == '/api/canvases/$fixtureNotebook/document') {
       if (failSaves) throw StateError('offline');
       return saveStudyCanvas(fixtureNotebook, body as Map<String, dynamic>);
+    }
+    if (path.endsWith('/playback') && path.startsWith('/api/lectures/')) {
+      playbackWrites.add((body as Map)['position_ms'] as int);
+      return responses[path] ?? {'ok': true};
     }
     return super.put(path, body);
   }
 
   @override
   Future<dynamic> post(String path, [Object? body, Duration? timeout]) async {
+    if (rejectBranch && path.endsWith('/branch')) {
+      throw Exception('private diagnostic');
+    }
     if (path.endsWith('/course-items')) {
       placements.add({'canvas': path, ...body as Map});
       return {
@@ -115,7 +131,7 @@ class ShellFixtureApi extends FixtureApi {
   @override
   Future<dynamic> createCanvas({String? title, List<String>? packIds}) async {
     created.add(title);
-    return {'id': 'nb:$fixtureNotebook', 'title': title ?? l10n.canvasUntitled};
+    return {'id': fixtureNotebook, 'title': title ?? l10n.canvasUntitled};
   }
 
   @override
@@ -165,7 +181,7 @@ Future<(ShellFixtureApi, AssistantController)> pump(
         ..searchHits = searchHits;
   final app = _FixtureApp(api);
   app.courses = [
-    Course({'id': 'new', 'title': 'Current Pack', 'term': '2026'}),
+    Course({'id': 'new','spaceId':'course:new', 'title': 'Current Pack', 'term': '2026'}),
     Course({'id': 'old', 'title': 'History Pack', 'term': '2025'}),
   ];
   final agent = _Agent(app);

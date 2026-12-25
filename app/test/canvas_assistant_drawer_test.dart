@@ -1,9 +1,9 @@
+import 'package:coursive/features/study_canvas/study_ink_cluster.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:coursive/core/api.dart';
 import 'package:coursive/l10n/l10n.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:flutter/material.dart';
@@ -12,230 +12,174 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/canvas_assistant_drawer.dart';
 import 'support/study_canvas.dart' as fixture;
 import 'support/study_citations.dart' as citations;
 
-class DrawerApi extends fixture.FixtureApi {
-  DrawerApi(super.doc);
-  final signals = <Map>[], reads = <String>[], proposals = <Map>[];
-  final actions = <String>[];
-  Completer<Map>? pending;
-  Completer<List<String>>? restoring;
-  @override
-  Future<List<String>> canvasSessions(String id) =>
-      restoring?.future ?? super.canvasSessions(id);
-
-  String answer = '页表记录虚拟页与物理页框的对应关系。';
-  String? keepIntent;
-  List<Map> evidence = [];
-  Map<String, dynamic> starting = {}, finished = {};
-  bool reject = false;
-  Future<Map> Function(Map body)? quizUndo;
-  int? fileError;
-  int? verifiedEnd;
-  String pageText = citations.pageText;
-  int pageReads = 0;
-  @override
-  Future<Map> verifyMaterialPassage(
-    String id,
-    String path, {
-    required int offset,
-    required int end,
-    required String fingerprint,
-  }) async {
-    verifiedEnd = end;
-    if (fileError != null) throw ApiError(fileError!, 'fixture');
-    return {
-      'offset': offset,
-      'end': end,
-      'fingerprint': fingerprint,
-      'text': 'verified preview',
-    };
-  }
-
-  @override
-  Future<dynamic> studyPDFPage(String id, String source, int page) async {
-    pageReads++;
-    return {
-      'file': 'page-$page.png',
-      'width': 600,
-      'height': 800,
-      'count': 2,
-      'text': pageText,
-      'boxes': [],
-    };
-  }
-
-  @override
-  Future<Map> listCanvasFolder(
-    String id, [
-    String path = '',
-    String query = '',
-  ]) async {
-    reads.add(query);
-    return {
-      'items': [
-        {'path': '讲义/虚拟内存.md', 'directory': false},
-      ],
-    };
-  }
-
-  @override
-  Future<dynamic> startCanvasRun(Map<String, dynamic> value) async {
-    if (reject) throw StateError('queue full');
-    request = value;
-    expect(
-      conversations[value['conversation_id']]!['turns'].last['id'],
-      value['turn_id'],
-    );
-    return {'id': 'job', 'state': 'running', ...starting};
-  }
-
-  @override
-  Future<dynamic> canvasRun(String id) async =>
-      pending?.future ??
-      Future.value({
-        'id': id,
-        'state': 'done',
-        'answer': answer,
-        if (keepIntent != null) 'keep_intent': keepIntent,
-        'schema_version': 2,
-        'evidence': evidence,
-        ...finished,
-      });
-  @override
-  Future<Map> canvasSignal(String id, Map<String, dynamic> event) async {
-    signals.add(event);
-    return {'id': 'receipt', 'state': 'queued'};
-  }
-
-  @override
-  Future<dynamic> get(String path, [Map<String, String>? query]) async {
-    if (path.endsWith('/drafts')) return proposals;
-    return super.get(path, query);
-  }
-
-  @override
-  Future<dynamic> post(String path, [Object? body, Duration? timeout]) async {
-    if (path.endsWith('/workspace-quiz/undo')) return quizUndo!(body as Map);
-    if (path.contains('/drafts/')) {
-      final id = path.split('/drafts/').last.split('/').first;
-      if (path.endsWith(id)) {
-        proposals.add({
-          ...body as Map,
-          'id': id,
-          'origin': 'built_in',
-          'decision': {'state': 'pending'},
-        });
-      } else {
-        final action = path.split('/').last;
-        actions.add(action);
-        proposals.single['decision'] = {'state': action};
-      }
-      return {'task': id, 'retained': []};
-    }
-    return super.post(path, body, timeout);
-  }
-}
-
-Finder byKey(String k) => find.byKey(ValueKey(k));
-Future<void> show(WidgetTester t) async {
-  await t.tap(byKey('drawer-capsule'));
-  await t.pumpAndSettle();
-}
-
-Future<void> query(WidgetTester t, String question) async {
-  await t.enterText(byKey('drawer-input'), question);
-  await t.tap(find.byTooltip('发送问题'));
-  await t.pump();
-  await t.pump(const Duration(milliseconds: 400));
-  await t.pump();
-}
-
-Future<void> addFile(WidgetTester t) async {
-  await t.enterText(byKey('drawer-input'), '@虚拟');
-  await t.pump(const Duration(milliseconds: 200));
-  await t.pump();
-  await t.tap(find.text('讲义/虚拟内存.md'));
-  await t.pump();
-}
-
-StudyDocument board() => StudyDocument()
-  ..camera = Offset.zero
-  ..zoom = 1
-  ..cards.add(
-    StudyCard(
-      id: 'notes',
-      type: 'text',
-      layer: 'main',
-      rect: const Rect.fromLTWH(150, 185, 420, 220),
-      title: '操作系统 · 虚拟内存',
-      text: '虚拟页由页表映射到物理页框。',
-    ),
-  );
 void main() {
-  testWidgets('ambient PDF focus follows the reader page and dismisses for the current position', (t) async {
-    final doc = StudyDocument()..cards.add(StudyCard(id: 'book', type: 'pdfdoc', layer: 'main', title: 'Worksheet.pdf',
-      source: 'source.pdf', path: 'page-1.png', page: 1, pageCount: 3, rect: const Rect.fromLTWH(280,190,570,470)));
-    final api = DrawerApi(doc.json());
-    final state = (await fixture.open(t, api)).currentState!;
-    await t.tap(find.byTooltip(l10n.studyOpenMaterial));
-    await t.pumpAndSettle();
-    await show(t);
-    final focus = byKey('drawer-ambient-focus');
-    expect(find.descendant(of: focus, matching: find.textContaining('P1')), findsOneWidget);
-    t.widget<InputChip>(focus).onDeleted!();
-    await t.pumpAndSettle();
-    expect(focus, findsNothing);
-    state.document!.cards.first.page = 2;
-    state.document!.changed();
-    await t.pumpAndSettle();
-    expect(find.descendant(of: focus, matching: find.textContaining('P2')), findsOneWidget);
-    await query(t, '这一页的题目怎么做？');
-    await t.pumpAndSettle();
-    expect(api.request!['drawer']['ambient_focus']['anchor']['page'],2);
-    expect(api.request!['drawer']['chips'],isEmpty);
-    await fixture.close(t);
-  });
-  testWidgets('resource menu groups card and folder hits, and attaches the selected card', (t) async {
-    final api = DrawerApi(board().json());
-    await fixture.open(t, api); await show(t);
-    await t.enterText(byKey('drawer-input'), '@虚拟');
-    await t.pump(const Duration(milliseconds: 220)); await t.pump();
-    expect(find.text(l10n.workspaceCards), findsOneWidget);
-    expect(find.text(l10n.workspaceMaterials), findsOneWidget);
-    expect(find.text('讲义/虚拟内存.md'), findsOneWidget);
-    await t.tap(find.widgetWithText(ListTile,'操作系统 · 虚拟内存'));
-    await t.pumpAndSettle(); await query(t,'展开'); await t.pumpAndSettle();
-    expect(api.request!['drawer']['chips'].single['object_id'],'notes');
-    await fixture.close(t);
-  });
-  testWidgets('live activities collapse at completion and a receipt undoes the batch', (t) async {
+ testWidgets('drawer ink uses a local preview and opt-in image', (t)async{
+   final api=DrawerApi(board().json());
+   final state=(await fixture.open(t,api)).currentState!;
+   final doc=state.document!;
+   final stroke=StudyStroke(id:'new-ink',layer:'main',points:const [
+     InkPoint(Offset(80,80),.5),InkPoint(Offset(140,130),.7)
+   ],color:0xff000000,width:2);
+   doc.addStroke(stroke);
+   InkJournal.of(doc).commit([stroke]);
+   await show(t);
+   await t.tap(find.textContaining(l10n.drawerRecentInk));
+   await t.pumpAndSettle();
+   expect(find.text(l10n.drawerLasso),findsOneWidget);
+   await t.tap(find.text(l10n.drawerConfirmInk));
+   await t.runAsync(()async{await Future<void>.delayed(const Duration(milliseconds:150));});
+   await t.pumpAndSettle();
+   expect(api.request,isNull);
+   expect(t.widget<FilterChip>(byKey('drawer-image-consent-0')).selected,isFalse);
+   expect(find.text(l10n.drawerHintIntent),findsOneWidget);
+   api.answer=r'$$x+2=5$$ 【存疑】';
+   await t.tap(byKey('drawer-image-consent-0'));
+   await t.pumpAndSettle();
+   final fairCopy=find.text(l10n.inkFairCopy);
+   await t.ensureVisible(fairCopy);
+   await t.pumpAndSettle();
+   await t.tap(fairCopy);
+   await t.pumpAndSettle();
+   expect(api.request!['drawer']['intent'],'transcribe');
+   expect(doc.cards.last.text,api.answer);
+   expect(doc.cards.last.format,'markdown');
+   expect(doc.strokeById(stroke.id),isNotNull);
+   await doc.undo();
+   await t.pumpAndSettle();
+   expect(doc.cards.length,1);
+   expect(doc.strokeById(stroke.id),isNotNull);
+   await fixture.close(t);
+ });
+
+  testWidgets(
+    'ambient PDF focus follows the reader page and dismisses for the current position',
+    (t) async {
+      final doc = StudyDocument()
+        ..cards.add(
+          StudyCard(
+            id: 'book',
+            type: 'pdfdoc',
+            layer: 'main',
+            title: 'Worksheet.pdf',
+            source: 'source.pdf',
+            path: 'page-1.png',
+            page: 1,
+            pageCount: 3,
+            rect: const Rect.fromLTWH(280, 190, 570, 470),
+          ),
+        );
+      final api = DrawerApi(doc.json());
+      final state = (await fixture.open(t, api)).currentState!;
+      await t.tap(find.byTooltip(l10n.studyOpenMaterial));
+      await t.pumpAndSettle();
+      await show(t);
+      final focus = byKey('drawer-ambient-focus');
+      expect(
+        find.descendant(of: focus, matching: find.textContaining('P1')),
+        findsOneWidget,
+      );
+      t.widget<InputChip>(focus).onDeleted!();
+      await t.pumpAndSettle();
+      expect(focus, findsNothing);
+      state.document!.cards.first.page = 2;
+      state.document!.changed();
+      await t.pumpAndSettle();
+      expect(
+        find.descendant(of: focus, matching: find.textContaining('P2')),
+        findsOneWidget,
+      );
+      await query(t, '这一页的题目怎么做？');
+      await t.pumpAndSettle();
+      expect(api.request!['drawer']['ambient_focus']['anchor']['page'], 2);
+      expect(api.request!['drawer']['chips'], isEmpty);
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
+    'resource menu groups card and folder hits, and attaches the selected card',
+    (t) async {
+      final api = DrawerApi(board().json());
+      await fixture.open(t, api);
+      await show(t);
+      await t.enterText(byKey('drawer-input'), '@虚拟');
+      await t.pump(const Duration(milliseconds: 220));
+      await t.pump();
+      expect(find.text(l10n.workspaceCards), findsOneWidget);
+      expect(find.text(l10n.workspaceMaterials), findsOneWidget);
+      expect(find.text('讲义/虚拟内存.md'), findsOneWidget);
+      await t.tap(find.widgetWithText(ListTile, '操作系统 · 虚拟内存'));
+      await t.pumpAndSettle();
+      await query(t, '展开');
+      await t.pumpAndSettle();
+      expect(api.request!['drawer']['chips'].single['object_id'], 'notes');
+      await fixture.close(t);
+    },
+  );
+  testWidgets(
+    'live activities collapse at completion and a receipt undoes the batch',
+    (t) async {
+      final api = DrawerApi(board().json())
+        ..pending = Completer<Map>()
+        ..starting = {
+          'activities': [
+            {'summary': '查看原件', 'status': 'done'},
+            {'summary': '制作笔记', 'status': 'running'},
+          ],
+        };
+      await fixture.open(t, api);
+      await show(t);
+      await query(t, '请制作笔记卡');
+      await t.tap(find.text('制作笔记…'));
+      await t.pump();
+      expect(find.text('查看原件'), findsOneWidget);
+      api.proposals.add({
+        'id': 'batch',
+        'title': '笔记',
+        'operations': [],
+        'decision': {'state': 'accepted'},
+      });
+      api.pending!.complete({
+        'state': 'done',
+        'answer': '已添加笔记卡。',
+        'activities': [
+          {'summary': '查看原件', 'status': 'done'},
+          {'summary': '制作笔记', 'status': 'done'},
+        ],
+        'canvas_receipt': {
+          'task': 'batch',
+          'state': 'accepted',
+          'added': 1,
+          'title': '笔记',
+          'card_id': 'notes',
+        },
+      });
+      await t.pumpAndSettle();
+      expect(find.text('查看原件'), findsNothing);
+      expect(find.text(l10n.workspaceSteps(2)), findsOneWidget);
+      await t.tap(find.text(l10n.workspaceUndo));
+      await t.pumpAndSettle();
+      expect(api.actions, contains('undone'));
+      await fixture.close(t);
+    },
+  );
+  testWidgets('quiz undo persists only after the daemon confirms removal', (
+    t,
+  ) async {
     final api = DrawerApi(board().json())
-      ..pending = Completer<Map>()
-      ..starting = {'activities':[{'summary':'查看原件','status':'done'},{'summary':'制作笔记','status':'running'}]};
-    await fixture.open(t, api); await show(t); await query(t,'请制作笔记卡');
-    await t.tap(find.text('制作笔记…')); await t.pump();
-    expect(find.text('查看原件'),findsOneWidget);
-    api.proposals.add({'id':'batch','title':'笔记','operations':[], 'decision':{'state':'accepted'}});
-    api.pending!.complete({'state':'done','answer':'已添加笔记卡。','activities':[{'summary':'查看原件','status':'done'},{'summary':'制作笔记','status':'done'}],
-      'canvas_receipt':{'task':'batch','state':'accepted','added':1,'title':'笔记','card_id':'notes'}});
-    await t.pumpAndSettle();
-    expect(find.text('查看原件'),findsNothing);
-    expect(find.text(l10n.workspaceSteps(2)),findsOneWidget);
-    await t.tap(find.text(l10n.workspaceUndo)); await t.pumpAndSettle();
-    expect(api.actions,contains('undone'));
-    await fixture.close(t);
-  });
-  testWidgets('quiz undo persists only after the daemon confirms removal', (t) async {
-    final api = DrawerApi(board().json())
-      ..finished = {'quiz': {'quiz_id': 'quiz-1', 'title': '练习一', 'count': 1}};
+      ..finished = {
+        'quiz': {'quiz_id': 'quiz-1', 'title': '练习一', 'count': 1},
+      };
     await fixture.open(t, api);
     await show(t);
     await query(t, '请出一道练习题');
     await t.pumpAndSettle();
     final session = api.request!['conversation_id'];
-    Map savedQuiz() => api.conversations[session]!['turns'].single['result']['quiz'] as Map;
+    Map savedQuiz() =>
+        api.conversations[session]!['turns'].single['result']['quiz'] as Map;
     final undo = find.widgetWithText(TextButton, l10n.workspaceUndo);
     Future<void> tapUndo() async {
       await t.ensureVisible(undo);
@@ -253,14 +197,19 @@ void main() {
     await t.pumpAndSettle();
     api.quizUndo = (_) async => throw StateError('offline');
     await tapUndo();
-    expect(find.textContaining('offline'), findsOneWidget);
+    expect(find.text(l10n.studyUndoFailure), findsOneWidget);
+    expect(find.textContaining('offline'), findsNothing);
     expect(savedQuiz()['undone'], isNot(true));
     expect(undo, findsOneWidget);
 
     await t.pump(const Duration(seconds: 3));
     await t.pumpAndSettle();
     api.quizUndo = (body) async {
-      expect(body, {'session_id': session, 'turn_id': api.request!['turn_id'], 'quiz_id': 'quiz-1'});
+      expect(body, {
+        'session_id': session,
+        'turn_id': api.request!['turn_id'],
+        'quiz_id': 'quiz-1',
+      });
       return {'undone': true};
     };
     await tapUndo();
@@ -275,49 +224,74 @@ void main() {
     await fixture.close(t);
   });
 
-  testWidgets('visual recovery enables images and retries the same turn', (t) async {
-    final api = DrawerApi(board().json())..finished={'recovery_action':{'type':'enable_visuals'}};
-    await fixture.open(t, api); await show(t);
-    await t.tap(byKey('drawer-visuals')); await t.pump();
-    await query(t,'扫描页里写了什么？'); await t.pumpAndSettle();
-    final id=api.request!['turn_id'];
-    expect(api.request!['drawer']['allow_visuals'],isFalse);
-    api.finished={'recovery_action':{'type':'configure_vision'}};
-    await t.tap(find.text(l10n.workspaceEnableRetry)); await t.pumpAndSettle();
-    expect(api.request!['drawer']['allow_visuals'],isTrue);
-    expect(api.request!['turn_id'],id);
-    expect(find.text(l10n.workspaceConfigureVision),findsOneWidget);
-    await fixture.close(t);
-  });
-  testWidgets('streaming across 400 characters and drawer reflow preserve reading position', (t) async {
-    final api = DrawerApi(board().json())..answer = 'Previous answer with text wrapping across the drawer. ' * 100;
+  testWidgets('visual recovery enables images and retries the same turn', (
+    t,
+  ) async {
+    final api = DrawerApi(board().json())
+      ..finished = {
+        'recovery_action': {'type': 'enable_visuals'},
+      };
     await fixture.open(t, api);
     await show(t);
-    await query(t, 'Previous question');
-    await t.pumpAndSettle();
-    api.pending = Completer<Map>();
-    await query(t, 'Anchored question');
-    final question = byKey("drawer-turn-${api.request!['turn_id']}");
-    final position = Scrollable.of(t.element(question)).position;
-    Future<void> partial(int length) async {
-      api.pending!.complete({'id': 'job', 'state': 'running', 'partial_answer': 'w' * length});
-      api.pending = Completer<Map>();
-      await t.pump(const Duration(milliseconds: 180));
-      await t.pump(const Duration(milliseconds: 180));
-      await t.pump();
-    }
-    await partial(399);
-    final extent = position.maxScrollExtent;
-    await partial(400);
-    expect((position.maxScrollExtent - extent).abs(), lessThan(40));
-    final y = t.getTopLeft(question).dy;
-    await t.drag(byKey('drawer-resize-handle'), const Offset(-100, 0));
+    await t.tap(byKey('drawer-visuals'));
     await t.pump();
-    expect(t.getTopLeft(question).dy, closeTo(y, 2));
-    api.pending!.complete({'id': 'job', 'state': 'done', 'answer': 'Finished'});
+    await query(t, '扫描页里写了什么？');
     await t.pumpAndSettle();
+    final id = api.request!['turn_id'];
+    expect(api.request!['drawer']['allow_visuals'], isFalse);
+    api.finished = {
+      'recovery_action': {'type': 'configure_vision'},
+    };
+    await t.tap(find.text(l10n.workspaceEnableRetry));
+    await t.pumpAndSettle();
+    expect(api.request!['drawer']['allow_visuals'], isTrue);
+    expect(api.request!['turn_id'], id);
+    expect(find.text(l10n.workspaceConfigureVision), findsOneWidget);
     await fixture.close(t);
   });
+  testWidgets(
+    'streaming across 400 characters and drawer reflow preserve reading position',
+    (t) async {
+      final api = DrawerApi(board().json())
+        ..answer =
+            'Previous answer with text wrapping across the drawer. ' * 100;
+      await fixture.open(t, api);
+      await show(t);
+      await query(t, 'Previous question');
+      await t.pumpAndSettle();
+      api.pending = Completer<Map>();
+      await query(t, 'Anchored question');
+      final question = byKey("drawer-turn-${api.request!['turn_id']}");
+      final position = Scrollable.of(t.element(question)).position;
+      Future<void> partial(int length) async {
+        api.pending!.complete({
+          'id': 'job',
+          'state': 'running',
+          'partial_answer': 'w' * length,
+        });
+        api.pending = Completer<Map>();
+        await t.pump(const Duration(milliseconds: 180));
+        await t.pump(const Duration(milliseconds: 180));
+        await t.pump();
+      }
+
+      await partial(399);
+      final extent = position.maxScrollExtent;
+      await partial(400);
+      expect((position.maxScrollExtent - extent).abs(), lessThan(40));
+      final y = t.getTopLeft(question).dy;
+      await t.drag(byKey('drawer-resize-handle'), const Offset(-100, 0));
+      await t.pump();
+      expect(t.getTopLeft(question).dy, closeTo(y, 2));
+      api.pending!.complete({
+        'id': 'job',
+        'state': 'done',
+        'answer': 'Finished',
+      });
+      await t.pumpAndSettle();
+      await fixture.close(t);
+    },
+  );
 
   testWidgets('Enter sends a non-composing drawer question', (t) async {
     final api = DrawerApi(board().json());
@@ -330,6 +304,46 @@ void main() {
     await fixture.close(t);
   });
 
+  testWidgets('single teaching block pin inherits state, deduplicates and undoes once', (t) async {
+    final api = DrawerApi(citations.canvas().json())
+      ..evidence = [citations.evidence('e1', 'far', end: 4, quote: 'Far ')]
+      ..answer = '```ui:steps\ntitle: Lesson\n1. Start | detail [[e:e1]]\n```\n```ui:actions\n- ask: more\n```';
+    final key = await fixture.open(t, api);
+    await show(t);
+    await query(t, 'Explain');
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ActionChip, 'more'));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(byKey('drawer-input')).controller!.text, 'more');
+    expect(api.request?['question'], 'Explain');
+    await t.tap(find.text('Start', findRichText: true).last);
+    await t.pumpAndSettle();
+    final doc = key.currentState!.document!;
+    final before = doc.camera;
+    await t.tap(find.text('[1]').first);
+    await t.pumpAndSettle();
+    expect(doc.camera, isNot(before));
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.byTooltip(l10n.fabricPin));
+      await t.pumpAndSettle();
+    }
+    final pinned = doc.cards.where((c) => c.pinnedAnswer).single;
+    expect(pinned.text, startsWith('# Lesson\n\n```ui:steps'));
+    expect(pinned.text, isNot(contains('actions')));
+    expect(pinned.text, isNot(contains('[[e:')));
+    expect(pinned.responses.values, contains('1'));
+    final mounted = byKey('study-card/${pinned.id}');
+    expect(find.descendant(of: mounted, matching: find.text('Lesson', findRichText: true)), findsOneWidget);
+    expect(find.descendant(of: mounted, matching: find.text(l10n.fabricSteps)), findsOneWidget);
+    expect(pinned.sources.single.objectId, 'far');
+    expect(pinned.sources.single.quote, 'Far ');
+    expect(api.signals.single['kind'], 'answer_pasted');
+    expect(api.signals.single['source_id'],matches(RegExp(r'#[a-f0-9]{16}$')));
+    await doc.undo();
+    await t.pumpAndSettle();
+    expect(doc.cards.where((c) => c.pinnedAnswer), isEmpty);
+    await fixture.close(t);
+  });
   testWidgets('a long sectioned explanation can be pasted as one note', (
     t,
   ) async {
@@ -565,14 +579,20 @@ void main() {
       expect(parts.map((p) => p['height']), [850, 260, 260]);
       for (var i = 1; i < parts.length; i++) {
         expect(parts[i]['x'], parts.first['x']);
-        expect(parts[i]['y'], greaterThan(parts[i-1]['y'] + parts[i-1]['height']));
+        expect(
+          parts[i]['y'],
+          greaterThan(parts[i - 1]['y'] + parts[i - 1]['height']),
+        );
       }
       expect(api.signals, isEmpty);
       expect(key.currentState!.document!.cards, hasLength(1));
       await t.tap(byKey('study-tool-pen'));
       await t.pumpAndSettle();
       final start = t.getCenter(find.text('全部接受'));
-      final stylus = await t.startGesture(start, kind: ui.PointerDeviceKind.stylus);
+      final stylus = await t.startGesture(
+        start,
+        kind: ui.PointerDeviceKind.stylus,
+      );
       await stylus.moveBy(const Offset(3, 1));
       await stylus.up();
       expect(key.currentState!.document!.strokes, isEmpty);
@@ -749,7 +769,7 @@ void main() {
       await fixture.open(t, api, fullscreen: true);
       expect(byKey('drawer-input'), findsNothing);
       expect(api.conversations[session]!['draft'], 'before fullscreen');
-      api.responses[api.notebookCanvasPath('other') + '/document'] = board()
+      api.responses['${api.canvasPath('other')}/document'] = board()
           .json();
       await fixture.open(t, api, notebookId: 'other');
       await show(t);
@@ -888,8 +908,8 @@ void main() {
             'status': 'verified',
             'anchor': {
               'id': 'lecture-video',
-              'workspace_id': 'fixture',
-              'object_id': 'video',
+              'canvasId': 'lec:fixture',
+              'objectId': 'video',
               'kind': 'video',
               'time_start_ms': 512000,
               'time_end_ms': 515000,
@@ -927,7 +947,7 @@ void main() {
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
       expect(byKey('canvas-drawer'), findsNothing);
-      api.responses[api.notebookCanvasPath('different') + '/document'] = board()
+      api.responses['${api.canvasPath('different')}/document'] = board()
           .json();
       await fixture.open(t, api, notebookId: 'different');
       await show(t);
@@ -1092,7 +1112,10 @@ void main() {
       });
       api.pending = Completer<Map>();
       await t.pump(const Duration(milliseconds: 160));
-      expect(find.textContaining('流式第一段内容', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('流式第一段内容', findRichText: true),
+        findsOneWidget,
+      );
       expect(byKey('drawer-generating'), findsOneWidget);
       expect(byKey('drawer-thinking-$firstTurnId'), findsOneWidget);
       expect(find.text('先思考定义和直觉'), findsNothing);
@@ -1129,7 +1152,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 200));
       await t.pumpAndSettle();
       expect(api.request!['question'], '讲讲这个概念');
-      expect(find.textContaining('重新生成后的精简回答', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('重新生成后的精简回答', findRichText: true),
+        findsOneWidget,
+      );
 
       // 5. Drag left edge handle to resize drawer wider
       final beforeWidth = t.getSize(byKey('canvas-drawer')).width;
@@ -1147,7 +1173,25 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      expect(find.textContaining('重新生成后的精简回答', findRichText: true), findsNothing);
+      expect(
+        find.textContaining('重新生成后的精简回答', findRichText: true),
+        findsNothing,
+      );
+      await query(t, 'fresh independent question');
+      await t.pumpAndSettle();
+      final fresh = api.conversations[api.request!['conversation_id']]!;
+      expect(fresh['turns'].single['question'], 'fresh independent question');
+      expect(fresh['inactiveTurns'] ?? [], isEmpty);
+      expect(fresh['turnOrder'], hasLength(1));
+      expect(find.text('2/2'), findsNothing);
+      expect(
+        api.conversations.values.any(
+          (c) =>
+              c['turns'].any((v) => v['id'] == firstTurnId) ||
+              (c['inactiveTurns'] ?? []).any((v) => v['id'] == firstTurnId),
+        ),
+        isTrue,
+      );
       await fixture.close(t);
     },
   );

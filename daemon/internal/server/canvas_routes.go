@@ -3,30 +3,14 @@ package server
 import (
 	"net/http"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 type canvasHTTPAction = func(http.ResponseWriter, *http.Request) (any, error)
 
-// Register each operation once for the typed canvas ID and its original URLs.
-// Old clients can still stream a request body directly to the same handler.
 func (s *Server) registerStudyCanvasRoutes(handle func(string, canvasHTTPAction)) {
 	register := func(method, operation string, action canvasHTTPAction, lectureOnly bool) {
-		handle(method+" /api/canvases/{id}/"+operation, canvasRequest("", lectureOnly, action))
-
-		suffix := "/" + operation
-		if operation == "document" {
-			suffix = ""
-		}
-		handle(method+" /api/lectures/{id}/study-canvas"+suffix, canvasRequest("lecture", lectureOnly, action))
-		if lectureOnly {
-			return
-		}
-		prefix := "/api/notebooks/{id}/canvas"
-		if operation == "assets" || operation == "pdf-page" {
-			prefix = "/api/notebooks/{id}"
-		}
-		handle(method+" "+prefix+suffix, canvasRequest("notebook", false, action))
+		handle(method+" /api/canvases/{id}/"+operation, s.canvasRequest(lectureOnly, action))
 	}
 
 	register("GET", "document", s.studyCanvas, false)
@@ -43,6 +27,7 @@ func (s *Server) registerStudyCanvasRoutes(handle func(string, canvasHTTPAction)
 	register("POST", "attachments", s.studyAttachmentUpload, false)
 	register("GET", "attachments/{attachment}", s.studyAttachmentRead, false)
 	register("GET", "attachments/{attachment}/image", s.studyAttachmentRead, false)
+	register("POST", "media-binding", s.mediaBinding, false)
 	register("POST", "media", s.studyMedia, false)
 	register("GET", "media/{media}", s.studyMedia, false)
 	register("DELETE", "media/{media}", s.studyMedia, false)
@@ -53,22 +38,19 @@ func (s *Server) registerStudyCanvasRoutes(handle func(string, canvasHTTPAction)
 	register("POST", "material", s.studyMaterial, true)
 }
 
-func canvasRequest(legacyKind string, lectureOnly bool, action canvasHTTPAction) canvasHTTPAction {
+func (s *Server) canvasRequest(lectureOnly bool, action canvasHTTPAction) canvasHTTPAction {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
-		kind, id := legacyKind, r.PathValue("id")
-		if kind == "" {
-			var err error
-			kind, id, err = library.SplitCanvasID(id)
-			if err != nil {
-				return nil, studyError(err)
-			}
-			r.SetPathValue("id", id)
+		kind, id, err := s.Lib.Boards.ResolveCanvas(r.PathValue("id"))
+		if err != nil {
+			return nil, studyError(err)
 		}
+		r.SetPathValue("kind", kind)
+		r.SetPathValue("id", id)
 		if kind == "notebook" {
 			if lectureOnly {
 				return nil, apiError{404, "此操作需要关联课次"}
 			}
-			r = r.WithContext(library.WithNotebook(r.Context(), id))
+			r = r.WithContext(canvas.StandaloneContext(r.Context(), id))
 		}
 		return action(w, r)
 	}

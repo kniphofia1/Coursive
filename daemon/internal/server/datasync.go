@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,18 +81,61 @@ func (s *Server) homeStateChanged() {
 // DataArrived refreshes what reads files that came from another device.
 func (s *Server) DataArrived(ctx context.Context, scope datasync.RefreshScope) datasync.RefreshScope {
 	var failed datasync.RefreshScope
-	if scope.Canvases {
-		s.canvasChanged("")
-	}
-	if scope.Library {
-		if _, err := s.Lib.Reindex(ctx); err != nil {
-			slog.Warn("reindex after sync", "err", err)
-			failed.Library = true
+	var delta spaces.ChangeSet
+	var before *spaces.Graph
+	if scope.Library || scope.Canvases {
+		var err error
+		if changes := s.Data.IndexChanges(); len(changes) > 0 {
+			before = s.Lib.Native.Snapshot()
+			delta, err = s.Lib.Courses.ApplyIndexChanges(ctx, changes)
+		} else if scope.Library {
+			// A restore or a legacy pending receipt has no entity list.
+			_, err = s.Lib.Courses.Reindex(ctx)
 		} else {
+			var r *os.Root
+			if r, err = os.OpenRoot(s.Lib.Root); err == nil {
+				err = s.Lib.Native.Refresh(r)
+				r.Close()
+			}
+		}
+		if err != nil {
+			slog.Warn("refresh after sync", "err", err)
+			failed.Library, failed.Canvases = scope.Library, scope.Canvases
+		} else if scope.Library {
 			for _, kind := range []string{"courses_changed", "lecture_changed", "notes_changed", "schedule_changed",
 				"activity_changed", "quizzes_changed"} {
 				s.Bus.Publish(kind, map[string]string{"reason": "sync"})
 			}
+		}
+	}
+	if (scope.Canvases || scope.Library) && !failed.Library && !failed.Canvases {
+		if before == nil {
+			s.canvasChanged("")
+		} else {
+			after := s.Lib.Native.Snapshot()
+			for _, g := range []*spaces.Graph{before, after} {
+				for _, conv := range g.Conversations {
+					if delta.Conversations[conv.ID] {
+						delta.Spaces[conv.SpaceID] = true
+						if conv.CanvasID != "" {
+							delta.Canvases[conv.CanvasID] = true
+						}
+					}
+				}
+				for id := range delta.Canvases {
+					if b, ok := g.Canvases[id]; ok {
+						delta.Spaces[b.SpaceID] = true
+					}
+				}
+				for id := range delta.Materials {
+					if m, ok := g.Materials[id]; ok {
+						delta.Spaces[m.SpaceID] = true
+					}
+				}
+			}
+			event := map[string]any{"reason": "sync", "spaceIds": slices.Sorted(maps.Keys(delta.Spaces)), "canvasIds": slices.Sorted(maps.Keys(delta.Canvases))}
+			s.Bus.Publish("canvas_changed", event)
+			s.Bus.Publish("notes_changed", event)
 		}
 	}
 	if scope.Assistant {
@@ -138,7 +184,16 @@ func (s *Server) syncConfigure(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	st, err := s.Data.Configure(r.Context(), in)
+	if in.Cancel != 0 {
+		return s.Data.CancelSwitch(in.Cancel), nil
+	}
+	var st datasync.Status
+	var err error
+	if in.Switch {
+		st, err = s.Data.BeginSwitch(s.Ctx, in)
+	} else {
+		st, err = s.Data.Configure(r.Context(), in)
+	}
 	if err != nil {
 		return nil, dataErr(err)
 	}
@@ -168,12 +223,17 @@ func validSessionID(id string) bool {
 
 func (s *Server) editAgentSession(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("session")
-	if !validSessionID(id) {
+	if id == "" || len(id) > 1024 || strings.ContainsAny(id, "\x00\r\n") {
 		return nil, badRequest("会话标识无效")
 	}
 	var kind *datasync.SessionKind
-	logName := ""
 	if r.Method == http.MethodPut {
+		// A new grant can precede its first message. Retain the grant ID
+		// contract, while allowing an existing imported conversation to be
+		// reclassified by its opaque ID. Deletion only forgets a map key.
+		if !validSessionID(id) && (s.Lib == nil || s.Lib.Native == nil || !s.Lib.Native.Snapshot().HasAssistant(id)) {
+			return nil, badRequest("会话标识无效")
+		}
 		kind = &datasync.SessionKind{}
 		if err := decode(r, kind); err != nil {
 			return nil, err
@@ -183,11 +243,11 @@ func (s *Server) editAgentSession(_ http.ResponseWriter, r *http.Request) (any, 
 		default:
 			return nil, badRequest("未知会话类型")
 		}
-	} else {
-		logName = r.URL.Query().Get("log")
+	} else if r.URL.Query().Has("log") {
+		return nil, apiError{409, "请使用会话标识和版本删除会话"}
 	}
-	if err := s.Data.EditSessionKind(r.Context(), id, kind, logName); err != nil {
-		if errors.Is(err, datasync.ErrSessionLogMismatch) || errors.Is(err, datasync.ErrSessionOwner) {
+	if err := s.Data.EditSessionKind(r.Context(), id, kind); err != nil {
+		if errors.Is(err, datasync.ErrSessionOwner) {
 			return nil, apiError{http.StatusConflict, err.Error()}
 		}
 		return nil, dataErr(err)
@@ -236,7 +296,7 @@ func (s *Server) syncRun(action string) (any, error) {
 		if !st.Configured || !st.Auto {
 			return st, nil
 		}
-		run = s.Data.SyncFolderOnResume
+		run = s.Data.Resume
 		if action == "flush" {
 			return s.flushSync(st)
 		}
@@ -247,13 +307,13 @@ func (s *Server) syncRun(action string) (any, error) {
 	case st.Running:
 		return st, nil
 	}
-	go func() {
+	s.spawn(func() {
 		ctx, cancel := context.WithTimeout(s.Ctx, 2*time.Hour)
 		defer cancel()
 		if _, err := run(ctx); err != nil && !errors.Is(err, datasync.ErrBusy) {
 			slog.Warn("sync", "err", err)
 		}
-	}()
+	})
 	st.Running = true
 	return st, nil
 }
@@ -263,11 +323,14 @@ func (s *Server) flushSync(st datasync.Status) (any, error) {
 	if err := s.Data.MarkPending(); err != nil {
 		return nil, dataErr(err)
 	}
-	go func() {
+	s.spawn(func() {
 		ctx, cancel := context.WithTimeout(s.Ctx, 2*time.Hour)
 		defer cancel()
-		_, _ = s.Data.Flush(ctx)
-	}()
+		if _, err := s.Data.Flush(ctx); err != nil && !errors.Is(err, datasync.ErrBusy) && !errors.Is(err, context.Canceled) {
+			// MarkPending retained the intent. Do not log a remote URL or credential.
+			slog.Warn("could not flush pending library sync")
+		}
+	})
 	return st, nil
 }
 
@@ -318,7 +381,7 @@ func (s *Server) cacheEntries(ctx context.Context) (all, stale []string, err err
 			transcribing = true
 		}
 	}
-	dir := s.Lib.Abs(".cache")
+	dir := s.Lib.Boards.Abs(".cache")
 	ents, _ := os.ReadDir(dir)
 	for _, e := range ents {
 		p := filepath.Join(dir, e.Name())
@@ -393,7 +456,7 @@ func (s *Server) storage(_ http.ResponseWriter, r *http.Request) (any, error) {
 		rep.Cleanable["cache"] += dirSize(p)
 	}
 	rep.Cleanable["sync"] = cats["sync"].Bytes
-	if wal, err := os.Stat(s.Lib.Abs("library.db-wal")); err == nil {
+	if wal, err := os.Stat(s.Lib.Boards.Abs("library.db-wal")); err == nil {
 		rep.Cleanable["index"] = wal.Size() // at least; VACUUM may free more
 	}
 	if s.Local != nil {
@@ -432,7 +495,7 @@ func (s *Server) storageClean(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	if in.Sync {
 		for _, d := range []string{datasync.ConflictDir, datasync.TrashDir} {
-			p := s.Lib.Abs(d)
+			p := s.Lib.Boards.Abs(d)
 			n := dirSize(p)
 			if os.RemoveAll(p) == nil {
 				freed += n
@@ -443,7 +506,7 @@ func (s *Server) storageClean(_ http.ResponseWriter, r *http.Request) (any, erro
 		size := func() int64 {
 			var n int64
 			for _, f := range []string{"library.db", "library.db-wal"} {
-				if fi, err := os.Stat(s.Lib.Abs(f)); err == nil {
+				if fi, err := os.Stat(s.Lib.Boards.Abs(f)); err == nil {
 					n += fi.Size()
 				}
 			}

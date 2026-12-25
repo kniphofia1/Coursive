@@ -12,7 +12,7 @@ async function fixture(t, login) {
  const directory = await mkdtemp(join(tmpdir(), "coursive-login-test-"));
  t.after(() => rm(directory, { recursive: true, force: true }));
  const selected = [];
- const pipeline = { prefs: {model:"unavailable"}, runtime: {login, getAvailable: async () => [{provider:"other",id:"first"},{provider:"openai",id:"catalog-gpt"}]}, setPrefs: async p => selected.push(p) };
+ const pipeline = { chooseOpenAI: async mode => assert.equal(mode,"oauth"), prefs: {model:"unavailable"}, loginRuntime: async () => ({login, getAvailable: async () => [{provider:"other",id:"first"},{provider:"openai",id:"catalog-gpt"}]}), setPrefs: async p => selected.push(p) };
  return {flow:chatGPTLogin(pipeline,directory),directory,selected};
 }
 async function done(flow, status) {
@@ -79,8 +79,25 @@ test("a busy loopback port fails before the bundled SDK opens a browser", {timeo
  const {openaiChatGPTOAuth} = await import(chunk);
  const bundled = {login: (_provider, _type, interaction, options) => openaiChatGPTOAuth.login(interaction, options)};
  for (const sdk of [runtime, bundled]) {
-  const flow = chatGPTLogin({runtime: sdk}, directory);
+  const flow = chatGPTLogin({loginRuntime:async()=>sdk}, directory);
   await assert.rejects(flow.start(), /1455/);
   assert.equal(flow.status().phase, "callback_busy");
+ }
+});
+
+test("a failed catalog or preference check cannot publish a new billing choice",async t=>{
+ const {directory}=await fixture(t,async()=>{});
+ for (const empty of [true,false]) {
+  const calls=[];
+  const flow=chatGPTLogin({
+   prefs:{}, loginRuntime:async()=>({
+    login:async()=>{calls.push("login");},
+    getAvailable:async()=>{calls.push("catalog");return empty?[]:[{provider:"openai",id:"demo"}];}
+   }),
+   setPrefs:async()=>{calls.push("prefs");throw Error("disk full");},
+   chooseOpenAI:async()=>calls.push("publish"),
+  },directory);
+  await assert.rejects(flow.start(),/登录未完成/);
+  assert.deepEqual(calls,empty?["login","catalog"]:["login","catalog","prefs"]);
  }
 });

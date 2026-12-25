@@ -89,7 +89,7 @@ func TestWebDAVPasswordFollowsItsAddressAndAccount(t *testing.T) {
 				t.Run(attempt.name, func(t *testing.T) {
 					d := newDevice(t)
 					connect(t, d, current, false)
-					d.write(t, "library/courses/pilot/course.json", `{"id":"pilot"}`, time.Hour)
+					d.write(t, "library/"+testContent+"courses/pilot/course.json", `{"id":"pilot"}`, time.Hour)
 					err := flow.run(t.Context(), d.Service, Settings{
 						URL: attempt.base, User: attempt.user, Pass: attempt.password,
 						Folder: "Another collection",

@@ -321,15 +321,30 @@ func (t *WebTransport) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(resp.StatusCode)
 	controller := http.NewResponseController(w)
-	controller.Flush()
+	flush := func(chunk []byte) error {
+		if err := controller.SetWriteDeadline(time.Now().Add(10 * time.Second)); err == nil {
+			defer controller.SetWriteDeadline(time.Time{})
+		} else if !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		if len(chunk) > 0 {
+			if _, err := w.Write(chunk); err != nil {
+				return err
+			}
+		}
+		if err := controller.Flush(); !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		return nil
+	}
+	if flush(nil) != nil {
+		return
+	}
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buffer)
-		if n > 0 {
-			if _, e := w.Write(buffer[:n]); e != nil {
-				return
-			}
-			controller.Flush()
+		if n > 0 && flush(buffer[:n]) != nil {
+			return
 		}
 		if err != nil {
 			return

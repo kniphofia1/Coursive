@@ -328,6 +328,9 @@ func wait(ctx context.Context, poll func() (taskState, error), p Progress) (task
 
 // precise parses with the token API and unpacks the result zip into out.
 func (c *client) precise(ctx context.Context, file, out string, o Options, p Progress) (int, error) {
+	if err := CheckUploadReview(ctx); err != nil {
+		return 0, err
+	}
 	var created struct {
 		BatchID string   `json:"batch_id"`
 		URLs    []string `json:"file_urls"`
@@ -380,6 +383,9 @@ func (c *client) precise(ctx context.Context, file, out string, o Options, p Pro
 
 // flash parses with the token-free lightweight API (Markdown only).
 func (c *client) flash(ctx context.Context, file, out string, o Options, p Progress) (int, error) {
+	if err := CheckUploadReview(ctx); err != nil {
+		return 0, err
+	}
 	var created struct {
 		TaskID  string `json:"task_id"`
 		FileURL string `json:"file_url"`

@@ -1,5 +1,6 @@
 // Process boundary shared by model discovery and headless turns.
 import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +67,23 @@ function signalGroup(pid, signal) {
 	}
 }
 
+// Darwin can reject a signal while the leader is exiting. Wait for its
+// exit event, then probe the group before signalling any surviving children.
+async function signalGroupAfterExit(child, signal) {
+	try {
+		return signalGroup(child.pid, signal);
+	} catch (error) {
+		if (process.platform !== "darwin" || error.code !== "EPERM") throw error;
+		if (child.exitCode === null && child.signalCode === null) {
+			// A real permission error must not leave a live leader waiting for input.
+			child.kill("SIGKILL");
+			await once(child, "exit", { signal: AbortSignal.timeout(2000) });
+		}
+		if (!signalGroup(child.pid, 0)) return false;
+		return signal === 0 || signalGroup(child.pid, signal);
+	}
+}
+
 async function stopTree(child) {
 	if (!child.pid) return;
 	if (windows) {
@@ -75,15 +93,15 @@ async function stopTree(child) {
 		);
 		return;
 	}
-	if (!signalGroup(child.pid, "SIGTERM")) return;
+	if (!await signalGroupAfterExit(child, "SIGTERM")) return;
 	for (let i = 0; i < 10; i++) {
 		await delay(25);
-		if (!signalGroup(child.pid, 0)) return;
+		if (!await signalGroupAfterExit(child, 0)) return;
 	}
-	if (!signalGroup(child.pid, "SIGKILL")) return;
+	if (!await signalGroupAfterExit(child, "SIGKILL")) return;
 	// The group can outlive a leader whose stdio has already closed.
 	for (let i = 0; i < 80; i++) {
-		if (!signalGroup(child.pid, 0)) return;
+		if (!await signalGroupAfterExit(child, 0)) return;
 		await delay(25);
 	}
 	throw new Error("CLI_CLEANUP");
@@ -124,7 +142,10 @@ export async function runAgy(binary, args, { env, signal, timeoutMs, input, onLi
 		child.stderr.setEncoding("utf8").on("data", (chunk) => {
 			diagnostic += chunk.slice(0, 4096 - diagnostic.length);
 		});
-		child.stdin.on("error", () => {});
+		// A CLI may close stdin early and still send its final structured error.
+		child.stdin.on("error", (error) => {
+			if (error.code !== "EPIPE" && error.code !== "ECONNRESET") stop(error);
+		});
 		child.stdin.end(input);
 		const reading = readLines(child.stdout, onLine).catch(stop);
 		const [code] = await Promise.all([closed, reading]);

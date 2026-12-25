@@ -128,7 +128,7 @@ jobs:
           bundle=$(ls -d app/build/linux/*/release/bundle)
           cp daemon/bin/coursive-daemon "$bundle/"
           mkdir -p "$bundle/agent"
-          cp -r agent/src agent/plugins agent/package.json agent/package-lock.json "$bundle/agent/"
+          cp -r agent/src agent/plugins agent/skills agent/package.json agent/package-lock.json "$bundle/agent/"
           (cd "$bundle/agent" && npm ci --omit=dev)
           daemon/bin/coursive-daemon prune "$bundle/agent/node_modules"   # declarations and source maps
           cp LICENSE "$bundle/"
@@ -206,7 +206,7 @@ jobs:
           stage=app/build/windows/x64/runner/Release
           cp daemon/bin/coursive-daemon.exe "$stage/"
           mkdir -p "$stage/agent"
-          cp -r agent/src agent/plugins agent/package.json agent/package-lock.json "$stage/agent/"
+          cp -r agent/src agent/plugins agent/skills agent/package.json agent/package-lock.json "$stage/agent/"
           (cd "$stage/agent" && npm ci --omit=dev)
           daemon/bin/coursive-daemon.exe prune "$stage/agent/node_modules"
           cp LICENSE "$stage/"
@@ -298,7 +298,7 @@ jobs:
           cp daemon/bin/coursive-daemon daemon/bin/coursive-study-pdf "$app/Contents/MacOS/"
           test -x "$app/Contents/MacOS/coursive-study-pdf"
           mkdir -p "$res/agent"
-          cp -r agent/src agent/plugins agent/package.json agent/package-lock.json "$res/agent/"
+          cp -r agent/src agent/plugins agent/skills agent/package.json agent/package-lock.json "$res/agent/"
           (cd "$res/agent" && npm ci --omit=dev)
           daemon/bin/coursive-daemon prune "$res/agent/node_modules"
           mkdir -p "$res/pdf-notes"

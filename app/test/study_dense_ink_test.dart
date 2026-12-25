@@ -2,7 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_document.dart';
 
 StudyStroke mark(int id, {String anchor = '', Offset? position}) {
   final p = position ?? Offset(id * 100, 80);

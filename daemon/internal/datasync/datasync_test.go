@@ -70,6 +70,7 @@ func newDevice(t *testing.T) *device {
 	}
 	os.MkdirAll(d.Roots.Library, 0o755)
 	os.MkdirAll(d.Roots.Data, 0o700)
+	initSpace(t, d.Roots.Library)
 	return d
 }
 
@@ -121,7 +122,7 @@ func TestWebDAVSettingsFailurePreservesPendingSyncAndMediaBaseline(t *testing.T)
 	if _, err := d.Configure(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
-	const media = "library/courses/course/lecture/video.mp4"
+	const media = "library/" + testContent + "courses/course/lecture/video.mp4"
 	d.mu.Lock()
 	d.cfg.Base = map[string]Entry{media: {}}
 	d.mu.Unlock()
@@ -164,15 +165,15 @@ func TestScopeKeepsSecretsAndScratchOut(t *testing.T) {
 	r := Roots{Library: "/lib", Data: "/data"}
 	for _, p := range []string{
 		"library/../x", "library/.cache/1.mp4", "library/library.db", "library/a/video.mp4.part",
-		"library/courses/course/lecture/video.mp4.part.json", "library/courses/course/lecture/courseware/original.pdf.part.json",
-		"data/seal.key", "data/session.json", "data/agent/keys.json", "data/agent/auth.json", "data/agent/models.json",
+		"library/" + testContent + "courses/course/lecture/video.mp4.part.json", "library/" + testContent + "courses/course/lecture/courseware/original.pdf.part.json",
+		"data/agent/sessions/1.jsonl", "data/seal.key", "data/session.json", "data/agent/keys.json", "data/agent/auth.json", "data/agent/models.json",
 		"data/agent/plugins/x/storage.json", "/etc/passwd", "library//a", "library/a/../../b",
 	} {
 		if _, ok := r.Abs(p); ok {
 			t.Errorf("%s accepted", p)
 		}
 	}
-	for _, p := range []string{"library/courses/海洋/笔记.md", "data/agent/sessions/1.jsonl", "data/agent/bot/memory/a.md", "data/agent/tasks.json"} {
+	for _, p := range []string{"library/" + testContent + "courses/海洋/笔记.md", "library/" + testTranscript("1"), "data/agent/bot/memory/a.md", "data/agent/tasks.json"} {
 		if _, ok := r.Abs(p); !ok {
 			t.Errorf("%s rejected", p)
 		}
@@ -190,9 +191,9 @@ func TestWebDAVRefreshesLocallyMergedLogEvenWhenUploadIsCanceled(t *testing.T) {
 			a, b := newDevice(t), newDevice(t)
 			connect(t, a, url, false)
 			connect(t, b, url, false)
-			const file = "data/agent/sessions/focus.jsonl"
+			file := "library/" + testTranscript("first")
 			const before = "{\"id\":\"first\",\"type\":\"session\"}\n"
-			a.write(t, file, before, time.Hour)
+			putTranscript(t, a.Roots.Library, "first", before)
 			a.sync(t)
 			b.sync(t)
 			a.write(t, file, before+"{\"id\":\"peer\"}\n", 5*time.Minute)
@@ -213,7 +214,7 @@ func TestWebDAVRefreshesLocallyMergedLogEvenWhenUploadIsCanceled(t *testing.T) {
 			refreshes := 0
 			b.Changed = func(ctx context.Context, scope RefreshScope) RefreshScope {
 				refreshes++
-				if ctx.Err() != nil || scope.Library || !scope.Assistant || b.read(file) != want {
+				if ctx.Err() != nil || !scope.Library || !scope.Assistant || b.read(file) != want {
 					t.Errorf("refresh saw the wrong change: scope=%+v err=%v body=%q", scope, ctx.Err(), b.read(file))
 				}
 				if _, ok := ctx.Deadline(); !ok {
@@ -235,7 +236,7 @@ func TestWebDAVConnectionStaysStableDuringManifestPublication(t *testing.T) {
 	url := davServerForAccounts(t, map[string]string{"me": "secret", "other": "other-secret"}).URL
 	d := newDevice(t)
 	connect(t, d, url, true)
-	const note = "library/notes/local.md"
+	const note = "library/" + testContent + "notes/local.md"
 	d.write(t, note, "local review note", time.Hour)
 	started := make(chan struct{}, 1)
 	resume := make(chan struct{})
@@ -273,18 +274,18 @@ func TestWebDAVConnectionStaysStableDuringManifestPublication(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if st := d.Status(); st.Folder != "Coursive/备份" || !*st.Video || st.Files != 1 || st.Last == nil {
+	if st := d.Status(); st.Folder != "Coursive/备份" || !*st.Video || st.Files != 2 || st.Last == nil {
 		t.Errorf("finished round attached to the wrong connection: %+v", st)
 	}
 	unchanged := Settings{URL: url + "/dav/", Folder: "/Coursive/备份/", User: " me ", Video: new(true)}
-	if st, err := d.Configure(ctx, unchanged); err != nil || st.Files != 1 || st.Last == nil {
+	if st, err := d.Configure(ctx, unchanged); err != nil || st.Files != 2 || st.Last == nil {
 		t.Fatalf("saving the same connection lost its baseline: %+v, %v", st, err)
 	}
 	st, err := d.Configure(ctx, next)
 	if err != nil || st.Folder != next.Folder || *st.Video || st.Files != 0 || st.Last != nil {
 		t.Fatalf("connection did not start with a fresh baseline: %+v, %v", st, err)
 	}
-	if res := d.sync(t); res.Uploaded != 1 {
+	if res := d.sync(t); res.Uploaded != 2 {
 		t.Fatalf("new collection did not establish its own baseline: %+v", res)
 	}
 	pass := "other-secret"
@@ -306,8 +307,8 @@ func TestWebDAVProtocolSwitchKeepsLocalFiles(t *testing.T) {
 	d := newDevice(t)
 	pass := "secret"
 	ctx := t.Context()
-	const note = "library/courses/pilot/note.md"
-	d.write(t, "library/courses/pilot/course.json", `{"id":"pilot","title":"Review"}`, time.Hour)
+	const note = "library/" + testContent + "courses/pilot/note.md"
+	d.write(t, "library/"+testContent+"courses/pilot/course.json", `{"id":"pilot","title":"Review"}`, time.Hour)
 	d.write(t, note, "local review note", time.Hour)
 	in := Settings{Kind: "folder", URL: url + "/dav", Folder: "Coursive", User: "me", Pass: &pass}
 	if _, err := d.Configure(ctx, in); err != nil {
@@ -321,14 +322,14 @@ func TestWebDAVProtocolSwitchKeepsLocalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Files != 2 || st.Last == nil {
+	if st.Files != 3 || st.Last == nil {
 		t.Errorf("plain WebDAV lost the folder protocol baseline: %+v", st)
 	}
 	if after := d.sync(t); after.Deleted != 0 || after.Uploaded != 0 || d.read(note) != "local review note" {
 		t.Fatalf("a first sync removed local data after switching protocols: %+v, note=%q", after, d.read(note))
 	}
 	in.Kind = "folder"
-	if st, err := d.Configure(ctx, in); err != nil || st.Files != 2 || st.Last == nil {
+	if st, err := d.Configure(ctx, in); err != nil || st.Files != 3 || st.Last == nil {
 		t.Fatalf("folder lost the plain WebDAV status: %+v, %v", st, err)
 	}
 	if after := d.sync(t); after.Deleted != 0 || d.read(note) != "local review note" {
@@ -378,8 +379,8 @@ func TestRefreshRetryOnlyReopensTheFailedScope(t *testing.T) {
 		}
 		return RefreshScope{}
 	}
-	for range 2 {
-		if r := resumed.sync(t); r.Downloaded+r.Uploaded+r.Deleted != 0 || r.Partial || len(r.Errors) != 0 {
+	for i := range 2 {
+		if r := resumed.sync(t); r.Downloaded+r.Deleted != 0 || r.Uploaded != 1-i || r.Partial || len(r.Errors) != 0 {
 			t.Fatalf("refresh changed a transfer-free WebDAV round: %+v", r)
 		}
 	}
@@ -394,19 +395,19 @@ func TestWebDAVSyncBetweenDevices(t *testing.T) {
 	connect(t, a, srv.URL, false)
 	connect(t, b, srv.URL, false)
 
-	a.write(t, "library/notes/一.md", "first", time.Hour)
-	a.write(t, "library/notes/二.md", "second", time.Hour)
-	a.write(t, "library/courses/c/l/video.mp4", "big", time.Hour)
-	a.write(t, "data/agent/sessions/s1.jsonl", "{\"type\":\"session\",\"id\":\"s1\"}\n", time.Hour)
+	a.write(t, "library/"+testContent+"notes/一.md", "first", time.Hour)
+	a.write(t, "library/"+testContent+"notes/二.md", "second", time.Hour)
+	a.write(t, "library/"+testContent+"courses/c/l/video.mp4", "big", time.Hour)
+	putTranscript(t, a.Roots.Library, "s1", "{\"type\":\"session\",\"id\":\"s1\"}\n")
 	os.MkdirAll(filepath.Join(a.Roots.Library, ".cache"), 0o755)
 	os.WriteFile(filepath.Join(a.Roots.Library, ".cache", "x.mp3"), []byte("scratch"), 0o644)
-	if res := a.sync(t); res.Uploaded != 3 {
+	if res := a.sync(t); res.Uploaded != 5 {
 		t.Fatalf("first upload = %+v", res)
 	}
-	if res := b.sync(t); res.Downloaded != 3 || b.changedLib != 1 || b.changedData != 1 {
+	if res := b.sync(t); res.Downloaded != 4 || b.changedLib != 1 || b.changedData != 1 {
 		t.Fatalf("first download = %+v lib=%d data=%d", res, b.changedLib, b.changedData)
 	}
-	if b.read("library/notes/一.md") != "first" || b.read("library/courses/c/l/video.mp4") != "<missing>" {
+	if b.read("library/"+testContent+"notes/一.md") != "first" || b.read("library/"+testContent+"courses/c/l/video.mp4") != "<missing>" {
 		t.Fatal("files did not arrive, or media came without asking")
 	}
 	if res := b.sync(t); res.Uploaded+res.Downloaded+res.Deleted != 0 {
@@ -414,29 +415,29 @@ func TestWebDAVSyncBetweenDevices(t *testing.T) {
 	}
 
 	// An edit and a deletion on b reach a; the deleted file goes to the trash.
-	b.write(t, "library/notes/一.md", "edited on b", 0)
-	os.Remove(filepath.Join(b.Roots.Library, "notes", "二.md"))
+	b.write(t, "library/"+testContent+"notes/一.md", "edited on b", 0)
+	os.Remove(filepath.Join(b.Roots.Library, testContent+"notes", "二.md"))
 	b.sync(t)
 	a.sync(t)
-	if a.read("library/notes/一.md") != "edited on b" || a.read("library/notes/二.md") != "<missing>" {
-		t.Fatalf("a = %q, %q", a.read("library/notes/一.md"), a.read("library/notes/二.md"))
+	if a.read("library/"+testContent+"notes/一.md") != "edited on b" || a.read("library/"+testContent+"notes/二.md") != "<missing>" {
+		t.Fatalf("a = %q, %q", a.read("library/"+testContent+"notes/一.md"), a.read("library/"+testContent+"notes/二.md"))
 	}
-	trash, _ := filepath.Glob(filepath.Join(a.Roots.Library, TrashDir, "*", "library", "notes", "二.md"))
+	trash, _ := filepath.Glob(filepath.Join(a.Roots.Library, TrashDir, "*", "library", testContent+"notes", "二.md"))
 	if len(trash) != 1 {
 		t.Fatal("deleted file not kept in the trash")
 	}
 
 	// Both edit: the newer edit wins and the other is kept aside.
-	a.write(t, "library/notes/一.md", "older edit on a", 10*time.Minute)
-	b.write(t, "library/notes/一.md", "newer edit on b", time.Minute)
+	a.write(t, "library/"+testContent+"notes/一.md", "older edit on a", 10*time.Minute)
+	b.write(t, "library/"+testContent+"notes/一.md", "newer edit on b", time.Minute)
 	a.sync(t)
 	res := b.sync(t)
 	if res.ConflictDir != "" {
 		t.Fatalf("unexpected conflict copy: %+v", res)
 	}
 	a.sync(t)
-	if a.read("library/notes/一.md") != "newer edit on b" {
-		t.Fatalf("a kept %q", a.read("library/notes/一.md"))
+	if a.read("library/"+testContent+"notes/一.md") != "newer edit on b" {
+		t.Fatalf("a kept %q", a.read("library/"+testContent+"notes/一.md"))
 	}
 
 	// Logs changed on both sides keep every line.
@@ -557,16 +558,16 @@ func TestWebDAVStateMerges(t *testing.T) {
 func TestBackupRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	a, b := newDevice(t), newDevice(t)
-	a.write(t, "library/notes/n.md", "note", time.Hour)
-	a.write(t, "library/courses/c/l/slides/0001.jpg", "jpg", time.Hour)
-	a.write(t, "library/courses/c/l/video.mp4", "video", time.Hour)
+	a.write(t, "library/"+testContent+"notes/n.md", "note", time.Hour)
+	a.write(t, "library/"+testContent+"courses/c/l/slides/0001.jpg", "jpg", time.Hour)
+	a.write(t, "library/"+testContent+"courses/c/l/video.mp4", "video", time.Hour)
 	a.write(t, "data/agent/tasks.json", "[]", time.Hour)
 	os.WriteFile(filepath.Join(a.Roots.Data, "seal.key"), []byte("k"), 0o600)
 	var merged string
 	a.State = func(context.Context) ([]byte, error) { return []byte(`{"playback":{}}`), nil }
 	b.MergeState = func(_ context.Context, in []byte) (bool, error) { merged = string(in); return true, nil }
 
-	if e := a.Estimate(); e.Files != 3 || e.MediaFiles != 1 {
+	if e := a.Estimate(); e.Files != 4 || e.MediaFiles != 1 {
 		t.Fatalf("estimate = %+v", e)
 	}
 	var buf bytes.Buffer
@@ -580,20 +581,20 @@ func TestBackupRoundTrip(t *testing.T) {
 		}
 	}
 
-	b.write(t, "library/notes/n.md", "newer here", 0)
+	b.write(t, "library/"+testContent+"notes/n.md", "newer here", 0)
 	pv, err := b.Receive(ctx, bytes.NewReader(buf.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pv.Files != 3 || pv.New != 2 || pv.Older != 1 || !pv.State {
+	if pv.Files != 4 || pv.New != 2 || pv.Older != 1 || !pv.State {
 		t.Fatalf("preview = %+v", pv)
 	}
 	res, err := b.Restore(ctx, pv.ID, "merge")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Written != 2 || res.Kept != 1 || b.read("library/notes/n.md") != "newer here" || merged == "" {
-		t.Fatalf("merge restore = %+v, note %q, state %q", res, b.read("library/notes/n.md"), merged)
+	if res.Written != 2 || res.Kept != 2 || b.read("library/"+testContent+"notes/n.md") != "newer here" || merged == "" {
+		t.Fatalf("merge restore = %+v, note %q, state %q", res, b.read("library/"+testContent+"notes/n.md"), merged)
 	}
 	if b.read("data/agent/tasks.json") != "[]" || b.changedData != 1 {
 		t.Fatal("assistant data not restored")
@@ -601,10 +602,10 @@ func TestBackupRoundTrip(t *testing.T) {
 
 	pv, _ = b.Receive(ctx, bytes.NewReader(buf.Bytes()))
 	res, err = b.Restore(ctx, pv.ID, "overwrite")
-	if err != nil || b.read("library/notes/n.md") != "note" || res.Conflict == "" {
+	if err != nil || b.read("library/"+testContent+"notes/n.md") != "note" || res.Conflict == "" {
 		t.Fatalf("overwrite restore = %+v, %v", res, err)
 	}
-	if kept, _ := os.ReadFile(filepath.Join(res.Conflict, "notes", "n.md")); string(kept) != "newer here" {
+	if kept, _ := os.ReadFile(filepath.Join(res.Conflict, testContent+"notes", "n.md")); string(kept) != "newer here" {
 		t.Fatalf("replaced newer file not kept: %q", kept)
 	}
 }
@@ -616,7 +617,7 @@ func TestRestoreRejectsEscapingPaths(t *testing.T) {
 	zw := zip.NewWriter(&buf)
 	w, _ := zw.Create(manifestName)
 	w.Write([]byte(`{"format":"coursive-backup","version":1}`))
-	for _, name := range []string{"library/../../evil.txt", "data/seal.key", "data/agent/keys.json", "library/ok.md"} {
+	for _, name := range []string{"library/../../evil.txt", "data/agent/sessions/1.jsonl", "data/seal.key", "data/agent/keys.json", "library/" + testContent + "ok.md"} {
 		w, _ := zw.Create(name)
 		w.Write([]byte("x"))
 	}
@@ -625,7 +626,7 @@ func TestRestoreRejectsEscapingPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pv.Files != 1 || pv.Skipped != 3 {
+	if pv.Files != 1 || pv.Skipped != 4 {
 		t.Fatalf("preview = %+v", pv)
 	}
 	if _, err := d.Restore(ctx, pv.ID, "overwrite"); err != nil {
@@ -634,10 +635,12 @@ func TestRestoreRejectsEscapingPaths(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(d.Roots.Library), "evil.txt")); err == nil {
 		t.Fatal("zip slip")
 	}
-	if _, err := os.Stat(filepath.Join(d.Roots.Data, "seal.key")); err == nil {
-		t.Fatal("restored a key")
+	for _, rel := range []string{"seal.key", "agent/keys.json", "agent/sessions/1.jsonl"} {
+		if _, err := os.Stat(filepath.Join(d.Roots.Data, rel)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected private or obsolete entry %s: %v", rel, err)
+		}
 	}
-	if d.read("library/ok.md") != "x" {
+	if d.read("library/"+testContent+"ok.md") != "x" {
 		t.Fatal("valid entry not restored")
 	}
 	if _, err := d.Receive(ctx, strings.NewReader("not a zip")); err != ErrNotBackup {
@@ -700,7 +703,7 @@ func TestAssistantDataIsKeptAside(t *testing.T) {
 func TestCanvasConversationBackupRoundTrip(t *testing.T) {
 	a, b := newDevice(t), newDevice(t)
 	files := map[string]string{
-		"library/courses/c/l/study-conversations/thread.json": `{"version":1,"draft":"draft","turns":[{"question":"q","answer":"a","context_key":"scope"}]}`,
+		"library/" + testContent + "courses/c/l/study-conversations/thread.json": `{"version":1,"draft":"draft","turns":[{"question":"q","answer":"a","context_key":"scope"}]}`,
 	}
 	for p, value := range files {
 		a.write(t, p, value, time.Hour)
@@ -723,37 +726,27 @@ func TestCanvasConversationBackupRoundTrip(t *testing.T) {
 	}
 }
 
-func TestConfirmedWriteWaitsForSyncAndHonoursCancellation(t *testing.T) {
+func TestConfirmedWriteIndependentOfSync(t *testing.T) {
 	var s Service
-	if !s.runMu.TryLock() {
-		t.Fatal("operation gate already occupied")
+	if !s.control.TryLock() {
+		t.Fatal("control")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	defer s.control.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := s.WaitForLibraryWrite(ctx, func() error { t.Error("canceled write executed"); return nil }); err != context.Canceled {
+	if e := s.WaitForLibraryWrite(ctx, func() error { t.Fatal("canceled write"); return nil }); e != context.Canceled {
+		t.Fatal(e)
+	}
+	short, stop := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer stop()
+	if err := s.WaitForLibraryWrite(short, func() error { return nil }); err != nil {
 		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- s.WaitForLibraryWrite(context.Background(), func() error { return nil }) }()
-	select {
-	case <-done:
-		t.Fatal("write entered an active sync")
-	case <-time.After(75 * time.Millisecond):
-	}
-	s.runMu.Unlock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("write did not resume")
 	}
 }
 
 func TestRestoreWaitsForFolderSyncAndKeepsCanceledPreview(t *testing.T) {
 	a, b := newDevice(t), newDevice(t)
-	const note = "library/notes/demo.md"
+	const note = "library/" + testContent + "notes/demo.md"
 	a.write(t, note, "course demo", time.Hour)
 	var backup bytes.Buffer
 	if err := a.Export(t.Context(), &backup, false); err != nil {
@@ -763,7 +756,7 @@ func TestRestoreWaitsForFolderSyncAndKeepsCanceledPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !b.runMu.TryLock() {
+	if !b.control.TryLock() {
 		t.Fatal("could not simulate active folder sync")
 	}
 	wait, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
@@ -781,7 +774,7 @@ func TestRestoreWaitsForFolderSyncAndKeepsCanceledPreview(t *testing.T) {
 		t.Fatalf("restore finished during active sync: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
-	b.runMu.Unlock()
+	b.control.Unlock()
 	select {
 	case err := <-done:
 		if err != nil {

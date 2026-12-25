@@ -8,6 +8,9 @@ import '../../core/app_state.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/prefs.dart';
 import '../settings/models_page.dart';
+import '../settings/library_upgrade.dart';
+import '../materials/import_materials.dart';
+import '../library/notebooks.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/organic_shapes.dart';
 import '../courses/course_page.dart' show startLocalCourse;
@@ -127,22 +130,19 @@ class _FirstCoursePanelState extends State<FirstCoursePanel>
             ),
             const SizedBox(height: Space.xl),
             Wrap(
+              key: const ValueKey('onboarding-actions'),
               alignment: wide ? WrapAlignment.start : WrapAlignment.center,
               spacing: Space.md,
               runSpacing: Space.md,
               children: [
                 FilledButton.icon(
-                  onPressed: _assistantStep ? _finish : _market,
+                  onPressed: _assistantStep
+                      ? _finish
+                      : () => importMaterials(context),
                   style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-                  icon: Icon(
-                    _assistantStep
-                        ? Icons.arrow_forward
-                        : Icons.school_outlined,
-                  ),
+                  icon: Icon(_assistantStep ? Icons.arrow_forward : Icons.add),
                   label: Text(
-                    _assistantStep
-                        ? l10n.onboardStart
-                        : l10n.homeFirstCourseConnect,
+                    _assistantStep ? l10n.onboardStart : l10n.spaceImport,
                   ),
                 ),
                 OutlinedButton(
@@ -152,23 +152,37 @@ class _FirstCoursePanelState extends State<FirstCoursePanel>
                             builder: (_) => const ModelsPage(),
                           ),
                         )
-                      : () => startLocalCourse(
-                          context,
-                          onCreated: (_) => _next(),
-                        ),
+                      : () => startCanvas(context),
                   child: Text(
-                    _assistantStep
-                        ? l10n.settingsModels
-                        : l10n.localCourseCreate,
+                    _assistantStep ? l10n.settingsModels : l10n.canvasStartNew,
                   ),
                 ),
-                if (!_assistantStep)
-                  TextButton(
-                    onPressed: _finish,
-                    child: Text(l10n.onboardExplore),
-                  ),
               ],
             ),
+            if (!_assistantStep)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.sm),
+                child: Wrap(
+                  alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          startLocalCourse(context, onCreated: (_) => _next()),
+                      child: Text(l10n.localCourseCreate),
+                    ),
+                    TextButton(
+                      onPressed: _market,
+                      child: Text(l10n.homeFirstCourseConnect),
+                    ),
+                    const LibraryUpgradeActions(onboarding:true),
+                    TextButton(
+                      onPressed: _finish,
+                      child: Text(l10n.onboardExplore),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: Space.lg),
             Row(
               mainAxisSize: MainAxisSize.min,

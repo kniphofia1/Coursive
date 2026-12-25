@@ -26,6 +26,14 @@ Asking the assistant is user-triggered and uses the existing local assistant con
 
 The local package retains the pinned Flutter engine, runner and plugin dependency set required by [ADR 0018](../study-workspace-build.md). It contains application code and test-independent runtime assets, excluding library contents and secrets. It is ad-hoc signed for local use, delivered as a separate application, and does not overwrite `/Applications/Coursive.app`.
 
+### Native widget cards
+
+A card with `type: "widget"` carries nonempty UTF-8 source in `text` (at most 256 KiB) and `format: "html"` or `"svg"`. The optional `responses.widget_state` is a JSON object encoded as a string with a 16 KiB UTF-8 limit. Reject other response keys, invalid formats, invalid state and oversized input. The same limits apply to direct imports, reviewed edits and saves. A source replacement clears the old interaction state. Editing and undo preserve the document revision and ownership guards.
+
+SVG uses a native vector reader with an allowlist of drawing elements and local paint references. HTML starts as a cover. Selecting Run activates a single live view, displacing the previous view. Below 0.45 effective scale, during drawing and in unsupported environments the cover remains available. A focused view shares the same activation limit. The [offline host contract](0032-ui-extension-protocol.md#offline-canvas-host) owns runtime isolation.
+
+See [source and state boundaries](../../daemon/internal/canvas/widget_card_test.go), [concurrent format changes](../../daemon/internal/canvasfiles/responses_test.go) and [activation and pen input](../../app/test/generative_cards_test.dart).
+
 ## Plan
 
 Implement the document model and coursive-daemon storage/import boundary, mirror the client methods, and add the Flutter study canvas at the existing player route. Reuse the native player and assistant. Bundle a bounded PDFKit converter without introducing a new Flutter native plugin. Extend the existing native staging and packaging scripts to include these feature modules and the converter while retaining compatibility checks.

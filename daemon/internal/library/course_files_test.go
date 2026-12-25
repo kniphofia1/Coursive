@@ -11,14 +11,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 	l, _ := reviewFixture(t)
 	ctx := t.Context()
 	original := "source"
-	version := materialHash([]byte(original))
+	version := vault.MaterialHash([]byte(original))
 	asset, err := l.ImportCourseware(ctx, "one", "原课件.pdf", strings.NewReader(original), 1024)
 	if err != nil {
 		t.Fatal(err)
@@ -29,11 +32,11 @@ func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("parse fixture publication = %t, %v", changed, err)
 	}
-	asset, err = l.coursewareAt(ctx, "one", asset.Path)
+	asset, err = l.CoursewareAt(ctx, "one", asset.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	originalMD := CoursewareInfo(asset).Parse.MD
+	originalMD := canvas.CoursewareInfo(asset).Parse.MD
 	const provenance = `{"version":9007199254740993,"tool":"external"}`
 	const regions = `[{"page":2,"x":0.25}]`
 	var fields, parse map[string]json.RawMessage
@@ -65,7 +68,7 @@ func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 		if !ok || current.Path != active {
 			t.Fatalf("former address %q = %q, %t", former, current.Path, ok)
 		}
-		meta := CoursewareInfo(current)
+		meta := canvas.CoursewareInfo(current)
 		if meta.Parse == nil || meta.Parse.MD != md || meta.ParseInput != version {
 			t.Fatalf("parse reference = %+v", meta)
 		}
@@ -83,7 +86,7 @@ func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 		}
 		return current
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{{Op: "rename", Path: asset.Path, Name: "新课件.pdf", Version: version}})
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{{Op: "rename", Path: asset.Path, Name: "新课件.pdf", Version: version}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +94,7 @@ func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := strings.TrimSuffix(asset.Path, "原课件.pdf") + "新课件.pdf"
-	movedMD := ParsedDir(moved) + strings.TrimPrefix(originalMD, ParsedDir(asset.Path))
+	movedMD := canvas.ParsedDir(moved) + strings.TrimPrefix(originalMD, canvas.ParsedDir(asset.Path))
 	current := check(moved, asset.Path, movedMD)
 	if _, err := l.Reindex(ctx); err != nil {
 		t.Fatal(err)
@@ -103,7 +106,7 @@ func TestCourseFileMetadataSurvivesRenameReindexAndUndo(t *testing.T) {
 		if err := l.Store.PutAsset(ctx, edited); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.CommitCourseFileBatch(ctx, batch.ID, true); !errors.Is(err, ErrStudyConflict) {
+		if _, err := l.CommitCourseFileBatch(ctx, batch.ID, true); !errors.Is(err, canvas.ErrStudyConflict) {
 			t.Fatalf("undo accepted metadata change %s → %s: %v", old, new, err)
 		}
 	}
@@ -149,7 +152,7 @@ func TestCourseFilesOrganizeUndoAndReindex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inbox := course.Dir + "/" + courseInbox
+	inbox := course.Dir + "/" + courses.CourseInbox
 	if err := os.Mkdir(l.Abs(inbox), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -158,17 +161,17 @@ func TestCourseFilesOrganizeUndoAndReindex(t *testing.T) {
 		t.Fatal(err)
 	}
 	read, err := l.ReadCourseFile(ctx, "os", asset.Path, 0)
-	if err != nil || read.(map[string]any)["version"] != materialHash([]byte("original courseware")) {
+	if err != nil || read.(map[string]any)["version"] != vault.MaterialHash([]byte("original courseware")) {
 		t.Fatalf("read = %v, %v", read, err)
 	}
-	source, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: asset.Path}})
+	source, err := l.ReadStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: canvas.StudyCourseSource{Path: asset.Path}})
 	if err != nil || !strings.Contains(source.Text, "虚拟地址") {
 		t.Fatalf("source = %+v, %v", source, err)
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{
-		{Op: "move", Path: asset.Path, Version: materialHash([]byte("original courseware")), LectureID: "second", Name: "新讲义.pdf"},
-		{Op: "edit_markdown", Path: note.Path, Version: materialHash(oldNote), Old: "可替换", New: "已经修改"},
-		{Op: "import", Path: intake, Version: materialHash([]byte("supplement")), LectureID: "one"},
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{
+		{Op: "move", Path: asset.Path, Version: vault.MaterialHash([]byte("original courseware")), LectureID: "second", Name: "新讲义.pdf"},
+		{Op: "edit_markdown", Path: note.Path, Version: vault.MaterialHash(oldNote), Old: "可替换", New: "已经修改"},
+		{Op: "import", Path: intake, Version: vault.MaterialHash([]byte("supplement")), LectureID: "one"},
 	})
 	if err != nil || batch.State != "pending" || len(batch.Lines) != 3 {
 		t.Fatalf("preview = %+v, %v", batch, err)
@@ -176,7 +179,7 @@ func TestCourseFilesOrganizeUndoAndReindex(t *testing.T) {
 	if _, err := os.Stat(l.Abs(asset.Path)); err != nil {
 		t.Fatal("preview changed the source", err)
 	}
-	if _, err := os.Stat(l.Abs(courseBatchDir)); !os.IsNotExist(err) {
+	if _, err := os.Stat(l.Abs(courses.CourseBatchDir)); !os.IsNotExist(err) {
 		t.Fatalf("preview persisted a receipt: %v", err)
 	}
 	moved := dir + "/courseware/新讲义.pdf"
@@ -194,7 +197,7 @@ func TestCourseFilesOrganizeUndoAndReindex(t *testing.T) {
 	}
 	checkAlias := func(lib *Library) {
 		t.Helper()
-		result, err := lib.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: source})
+		result, err := lib.ResolveStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: source})
 		if err != nil || result.Path != moved || result.Text != source.Text {
 			t.Fatalf("source link = %+v, %v", result, err)
 		}
@@ -241,7 +244,7 @@ func TestCourseFilesOrganizeUndoAndReindex(t *testing.T) {
 	if assets, err := second.Courseware(ctx, "one"); err != nil || len(assets) != 1 || assets[0].Path != asset.Path {
 		t.Fatal("peer kept a stale asset after undo", assets, err)
 	}
-	archive, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{{Op: "archive", Path: asset.Path, Version: materialHash([]byte("original courseware"))}})
+	archive, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{{Op: "archive", Path: asset.Path, Version: vault.MaterialHash([]byte("original courseware"))}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,31 +263,31 @@ func TestCourseFileBatchRefusesStaleAndOutOfScopeChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	change := CourseFileEdit{Op: "rename", Path: asset.Path, Name: "改名.pdf", Version: materialHash([]byte("initial"))}
+	change := courses.CourseFileEdit{Op: "rename", Path: asset.Path, Name: "改名.pdf", Version: vault.MaterialHash([]byte("initial"))}
 	err = l.Store.UpsertCourse(ctx, store.Course{ID: "other", Title: "另一门课"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.PreviewCourseFiles(ctx, "other", []CourseFileEdit{change}); !errors.Is(err, ErrStudyInvalid) {
+	if _, err := l.PreviewCourseFiles(ctx, "other", []courses.CourseFileEdit{change}); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("course escape", err)
 	}
 	lec, _ := l.Store.Lecture(ctx, "one")
-	bad := CourseFileEdit{Op: "edit_markdown", Path: lec.Dir + "/transcript.md", Version: "wrong", Old: "abc", New: "def"}
-	if _, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{change, bad}); !errors.Is(err, ErrStudyConflict) {
+	bad := courses.CourseFileEdit{Op: "edit_markdown", Path: lec.Dir + "/transcript.md", Version: "wrong", Old: "abc", New: "def"}
+	if _, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{change, bad}); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatal("invalid batch was prepared", err)
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{change})
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{change})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(l.Abs(asset.Path), []byte("externally updated"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.CommitCourseFileBatch(ctx, batch.ID, false); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.CommitCourseFileBatch(ctx, batch.ID, false); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatal("stale preview applied", err)
 	}
-	change.Version = materialHash([]byte("externally updated"))
-	batch, err = l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{change})
+	change.Version = vault.MaterialHash([]byte("externally updated"))
+	batch, err = l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{change})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +298,7 @@ func TestCourseFileBatchRefusesStaleAndOutOfScopeChanges(t *testing.T) {
 	if err := os.WriteFile(l.Abs(active.Path), []byte("new edit after move"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.CommitCourseFileBatch(ctx, batch.ID, true); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.CommitCourseFileBatch(ctx, batch.ID, true); !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatal("undo overwrote the newer edit", err)
 	}
 	if b, err := os.ReadFile(l.Abs(active.Path)); err != nil || string(b) != "new edit after move" {
@@ -309,11 +312,11 @@ func TestCourseReceiptRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := ensureReceiptDir(root); err != nil {
+	if err := courses.EnsureReceiptDir(root); err != nil {
 		t.Fatal(err)
 	}
-	old, fresh := courseReceiptPath(NewID()), courseReceiptPath(NewID())
-	for _, name := range []string{old, fresh, courseBatchDir + "/keep.txt"} {
+	old, fresh := courses.CourseReceiptPath(canvas.NewID()), courses.CourseReceiptPath(canvas.NewID())
+	for _, name := range []string{old, fresh, courses.CourseBatchDir + "/keep.txt"} {
 		if err := root.WriteFile(name, []byte("receipt"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -323,13 +326,13 @@ func TestCourseReceiptRetention(t *testing.T) {
 	if err := root.Chtimes(old, past, past); err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneCourseReceipts(root, now); err != nil {
+	if err := courses.PruneCourseReceipts(root, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.Stat(old); !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	for _, name := range []string{fresh, courseBatchDir + "/keep.txt"} {
+	for _, name := range []string{fresh, courses.CourseBatchDir + "/keep.txt"} {
 		if _, err := root.Stat(name); err != nil {
 			t.Fatal(err)
 		}

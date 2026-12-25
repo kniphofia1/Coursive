@@ -5,15 +5,15 @@ import (
 	"net/http"
 	"strconv"
 
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/datasync"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
 )
 
 func (s *Server) canvasManifest(_ http.ResponseWriter, r *http.Request) (any, error) {
 	q := r.URL.Query()
-	var v *library.ManifestViewport
+	var v *board.ManifestViewport
 	if q.Has("x") || q.Has("y") || q.Has("w") || q.Has("h") {
-		v = &library.ManifestViewport{}
+		v = &board.ManifestViewport{}
 		for name, field := range map[string]*float64{"x": &v.X, "y": &v.Y, "w": &v.W, "h": &v.H} {
 			n, err := strconv.ParseFloat(q.Get(name), 64)
 			if err != nil {
@@ -22,7 +22,7 @@ func (s *Server) canvasManifest(_ http.ResponseWriter, r *http.Request) (any, er
 			*field = n
 		}
 	}
-	limit := library.DefaultManifestBytes
+	limit := board.DefaultManifestBytes
 	if q.Has("max_bytes") {
 		n, err := strconv.Atoi(q.Get("max_bytes"))
 		if err != nil {
@@ -30,13 +30,13 @@ func (s *Server) canvasManifest(_ http.ResponseWriter, r *http.Request) (any, er
 		}
 		limit = n
 	}
-	out, err := s.Lib.CanvasManifest(r.Context(), r.PathValue("id"), v, limit)
+	out, err := s.Lib.Boards.CanvasManifest(r.Context(), r.PathValue("id"), v, limit)
 	return out, studyError(err)
 }
 
 func (s *Server) canvasSessions(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	canvas, err := s.Lib.CanvasSummaryOf(r.Context(), id)
+	canvas, err := s.Lib.Boards.CanvasSummaryOf(r.Context(), id)
 	if err != nil {
 		return nil, studyError(err)
 	}
@@ -47,6 +47,11 @@ func (s *Server) canvasSessions(_ http.ResponseWriter, r *http.Request) (any, er
 	session := r.PathValue("session")
 	if !validSessionID(session) {
 		return nil, badRequest("会话标识无效")
+	}
+	for _, chat := range s.Lib.Native.Snapshot().Conversations {
+		if chat.Kind == "assistant" && chat.ID == session && chat.CanvasID != id {
+			return nil, apiError{409, datasync.ErrSessionOwner.Error()}
+		}
 	}
 	course := ""
 	if len(canvas.PackIDs) > 0 {

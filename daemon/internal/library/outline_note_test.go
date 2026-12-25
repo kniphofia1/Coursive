@@ -8,6 +8,8 @@ import (
 	"os"
 	"testing"
 
+	boardpkg "github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -47,7 +49,7 @@ func TestOutlineNoteSaveIsIdempotentAndGuarded(t *testing.T) {
 	}
 	stale := note
 	stale.BaseBody, stale.Body = &base, note.Body+"- 本机修改\n"
-	if _, e = l.SaveNote(ctx, stale); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.SaveNote(ctx, stale); !errors.Is(e, boardpkg.ErrStudyConflict) {
 		t.Fatal("stale base overwrote the other device", e)
 	}
 	kept, _ := os.ReadFile(l.Abs(first.Path))
@@ -72,7 +74,7 @@ func TestNoteSaveAndGuardUseTheBodyOnDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	onDisk, ok := parseNoteText(string(rawBytes))
+	onDisk, ok := courses.ParseNoteText(string(rawBytes))
 	if !ok || onDisk.Body != content || n.Body != onDisk.Body {
 		t.Fatalf("saved %q, disk %q", n.Body, onDisk.Body)
 	}
@@ -81,7 +83,7 @@ func TestNoteSaveAndGuardUseTheBodyOnDisk(t *testing.T) {
 	if _, err := l.SaveNote(ctx, n); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.SaveNote(ctx, n); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.SaveNote(ctx, n); !errors.Is(err, boardpkg.ErrStudyConflict) {
 		t.Fatalf("stale content accepted: %v", err)
 	}
 }
@@ -106,7 +108,7 @@ func TestGuardedNoteEditPreservesConcurrentRename(t *testing.T) {
 	if err := json.Unmarshal(request, &stale); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.SaveNote(ctx, stale); !errors.Is(err, ErrStudyConflict) {
+	if _, err := l.SaveNote(ctx, stale); !errors.Is(err, boardpkg.ErrStudyConflict) {
 		t.Fatalf("stale title accepted: %v", err)
 	}
 	indexed, err := l.Store.Note(ctx, original.ID)
@@ -114,7 +116,7 @@ func TestGuardedNoteEditPreservesConcurrentRename(t *testing.T) {
 		t.Fatalf("rejected edit changed the index: %+v, %v", indexed, err)
 	}
 	file, err := os.ReadFile(l.Abs(renamed.Path))
-	disk, ok := parseNoteText(string(file))
+	disk, ok := courses.ParseNoteText(string(file))
 	if err != nil || !ok || disk.Title != renamed.Title || disk.Body != original.Body {
 		t.Fatalf("rejected edit changed the Markdown: %s, %v", file, err)
 	}

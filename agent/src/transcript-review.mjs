@@ -118,7 +118,9 @@ export class TranscriptReviewer {
 		return r;
 	}
 	async start(id) {
+		if (this.closed) throw new Error("助手正在关闭，无法启动审校");
 		if (this.jobs.has(id)) {
+			await this.jobs.get(id).ready;
 			const current = await this.call("GET", endpoint(id));
 			if (!current.stale) return current;
 			await this.cancel(id);
@@ -126,40 +128,52 @@ export class TranscriptReviewer {
 		}
 		if (this.jobs.size >= 2) throw new Error("已有两节课正在审校，请稍后再试");
 		const ac = new AbortController();
-		this.jobs.set(id, { ac });
+		// Publish the completion barrier before any model or context lookup can suspend.
+		const ready = Promise.resolve().then(() => this.prepare(id, ac.signal));
+		const done = ready.then(
+			({ model, info, chunks, review }) => this.run(id, model, info, chunks, review, ac.signal),
+			() => undefined, // The initiating request reports preparation errors.
+		).finally(() => this.jobs.delete(id));
+		this.jobs.set(id, { ac, ready, done });
 		try {
-			const model = await this.pipeline.currentModel();
-			if (!model) throw new Error("所选模型不可用，请在设置中检查对应服务的登录或重新选择模型。");
-			const info = await this.call("GET", `${endpoint(id)}/context`);
-			if (!info.segments?.length) throw new Error("这节课还没有文字稿，请先转写");
-			const chunks = reviewChunks(info.segments);
-			const previous = await this.call("GET", endpoint(id));
-			const modelId = `${model.provider}/${model.id}`;
-			const resume =
-				["error", "cancelled", "interrupted"].includes(previous.state) &&
-				previous.fingerprint === info.fingerprint &&
-				previous.model === modelId &&
-				previous.total === chunks.length;
-			let review = await this.call("PUT", endpoint(id), {
-				run_id: randomUUID(),
-				base_run_id: previous.run_id ?? "",
-				fingerprint: info.fingerprint,
-				state: "running",
-				model: modelId,
-				completed: resume ? previous.completed : 0,
-				total: chunks.length,
-				suggestions: resume ? previous.suggestions : [],
-				rejected: resume ? (previous.rejected ?? 0) : 0,
-			});
-			const job = this.jobs.get(id);
-			job.done = this.run(id, model, info, chunks, review, ac.signal).finally(() => this.jobs.delete(id));
-			return review;
-		} catch (e) {
-			this.jobs.delete(id);
-			throw e;
+			return (await ready).review;
+		} catch (error) {
+			await done;
+			throw error;
 		}
 	}
+	async prepare(id, signal) {
+		signal.throwIfAborted();
+		const model = await this.pipeline.currentModel();
+		signal.throwIfAborted();
+		if (!model) throw new Error("所选模型不可用，请在设置中检查对应服务的登录或重新选择模型。");
+		const info = await this.call("GET", `${endpoint(id)}/context`, undefined, { signal });
+		signal.throwIfAborted();
+		if (!info.segments?.length) throw new Error("这节课还没有文字稿，请先转写");
+		const chunks = reviewChunks(info.segments);
+		const previous = await this.call("GET", endpoint(id), undefined, { signal });
+		signal.throwIfAborted();
+		const modelId = `${model.provider}/${model.id}`;
+		const resume =
+			["error", "cancelled", "interrupted"].includes(previous.state) &&
+			previous.fingerprint === info.fingerprint &&
+			previous.model === modelId &&
+			previous.total === chunks.length;
+		const review = await this.call("PUT", endpoint(id), {
+			run_id: randomUUID(),
+			base_run_id: previous.run_id ?? "",
+			fingerprint: info.fingerprint,
+			state: "running",
+			model: modelId,
+			completed: resume ? previous.completed : 0,
+			total: chunks.length,
+			suggestions: resume ? previous.suggestions : [],
+			rejected: resume ? (previous.rejected ?? 0) : 0,
+		});
+		return { model, info, chunks, review };
+	}
 	async close() {
+		this.closed = true;
 		const jobs = [...this.jobs.values()];
 		for (const job of jobs) job.ac.abort();
 		await Promise.allSettled(jobs.map((job) => job.done));
@@ -248,7 +262,10 @@ export class TranscriptReviewer {
 			const state = signal.aborted ? "cancelled" : "error";
 			// Provider diagnostics may contain request headers; persist a bounded generic error.
 			const error = state === "cancelled" ? "已取消，已检查部分的旁注仍保留" : "无法完成审校，请检查模型服务后重试；已保存部分结果";
-			await this.call("PUT", endpoint(id), { ...review, state, error }).catch(() => {});
+			await this.call("PUT", endpoint(id), { ...review, state, error }).catch(() => {
+				// A later status read repairs a running checkpoint whose job has left.
+				console.warn("无法保存审校结束状态，请重新打开审校页面。");
+			});
 		}
 	}
 }

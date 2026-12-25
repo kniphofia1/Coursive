@@ -7,6 +7,7 @@ import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/features/study_canvas/study_pdf_column.dart';
 import 'support/study_canvas.dart' as fixture;
 import 'support/study_pdf.dart';
+import 'support/study_plugins.dart' show fillWithPlugin;
 
 StudyStroke ink(String anchor, int page, Offset point) => StudyStroke(
   id: studyId(),
@@ -19,6 +20,26 @@ StudyStroke ink(String anchor, int page, Offset point) => StudyStroke(
 );
 
 void main() {
+  test('PDF pages share capacity with plugins even if space runs out during expansion', () {
+    final d = StudyDocument(), root = pdf();
+    addTearDown(d.dispose);
+    d.cards.add(root);
+    fillWithPlugin(d);
+    expect(() => d.beginPDFColumn(root), throwsFormatException);
+    expect(root.collapsed, isFalse);
+    d.cards.removeRange(1996, 1999);
+    d.beginPDFColumn(root);
+    d.cards.addAll([
+      for (int i = 0; i < 3; i++)
+        StudyCard(id: 'added-$i', type: 'text', layer: 'main', rect: const Rect.fromLTWH(0, 0, 80, 80)),
+    ]);
+    expect(() => d.appendPDFPage(root, 1, page(1)), throwsFormatException);
+    expect(d.pdfPages(root.id), isEmpty);
+    d.cards.removeLast();
+    d.appendPDFPage(root, 1, page(1));
+    expect(d.cards.length + d.pluginObjects.length, 2000);
+  });
+
   test(
     'erasing legacy PDF ink keeps pressure after rotation, save and undo',
     () {

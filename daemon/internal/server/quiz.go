@@ -36,7 +36,7 @@ func (s *Server) addQuiz(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	q, err := s.Lib.SaveQuiz(r.Context(), in)
+	q, err := s.Lib.Courses.SaveQuiz(r.Context(), in)
 	if err != nil {
 		return nil, quizErr(err)
 	}
@@ -46,7 +46,7 @@ func (s *Server) addQuiz(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *Server) deleteQuiz(_ http.ResponseWriter, r *http.Request) (any, error) {
 	id := r.PathValue("id")
-	if err := s.Lib.DeleteQuiz(r.Context(), id); err != nil {
+	if err := s.Lib.Courses.DeleteQuiz(r.Context(), id); err != nil {
 		return nil, err
 	}
 	s.quizzesChanged(id)
@@ -63,7 +63,7 @@ func (s *Server) addQuizAttempt(_ http.ResponseWriter, r *http.Request) (any, er
 		return nil, err
 	}
 	id := r.PathValue("id")
-	a, err := s.Lib.AddQuizAttempt(r.Context(), id, in.StartedAt, in.Answers)
+	a, err := s.Lib.Courses.AddQuizAttempt(r.Context(), id, in.StartedAt, in.Answers)
 	if err != nil {
 		return nil, quizErr(err)
 	}

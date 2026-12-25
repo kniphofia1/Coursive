@@ -65,7 +65,26 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     this.opensInCanvas = false,
     this.createDecoder = _createRecordingPlayer,
     this.attachVideo = VideoController.new,
-  });
+  }) {
+   _detachLibrary=api.leases.register(release:releaseForLibrarySwitch);
+  }
+  late final void Function() _detachLibrary;
+  Future<void>? _releasing;
+  bool _switching=false;
+  Future<void> releaseForLibrarySwitch()=>_releasing??=_drainLibrary();
+  Future<void> _drainLibrary()async{
+   _switching=true;
+   _focus.cancel(_ticket);
+   _saver?.cancel();
+   _watch?.stop();
+   // Silence playback before waiting for a slow progress write. Keep the
+   // library lease until the final position has been acknowledged or failed.
+   try {
+     await _focus.stop(this,_releaseDecoder);
+   } finally {
+     await save();
+   }
+  }
 
   void _bindMedia(Player player) {
     if (_subs.isNotEmpty || _disposed) return;
@@ -137,7 +156,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   final int? initialPositionMs;
   final bool opensInCanvas;
 
-  late final _watch = lectureId.isEmpty ? null : ActivityTracker.instance?.clock(
+  late final _watch = lectureId.isEmpty ? null : ActivityTracker.forApi(api)?.clock(
     'watch',
     lectureId: lectureId,
   );
@@ -174,6 +193,11 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   String? error;
 
   Lecture? lecture;
+  String get canvasId {
+    final id=lecture?.canvasId;
+    if(id==null || id.isEmpty) throw StateError('课次没有关联画布');
+    return id;
+  }
   Course? course;
   LectureMedia? media;
   List<Source> sources = [];
@@ -196,6 +220,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   final _subs = <StreamSubscription>[];
   Timer? _saver;
   int _lastSaved = -1;
+  Future<void>? _savingPosition;
   final _focus = PlaybackFocus.instance;
   int? _ticket, _starting;
   bool _disposed = false;
@@ -299,7 +324,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     loading = false;
     notifyListeners();
 
-    final start = playbackStartMs(
+    final start = !canSeek ? 0 : playbackStartMs(
       requested: initialPositionMs,
       saved: resumeMs,
       duration: duration.inMilliseconds,
@@ -317,7 +342,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
       slides = sl.map((e) => Slide((e as Map).cast<String, dynamic>())).toList()
         ..sort((a, b) => a.tSec - b.tSec);
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Slides are optional. Continue loading the transcript and courseware independently.
+    }
     await reloadTranscript();
     await reloadCourseware();
   }
@@ -329,7 +356,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
           .map((e) => Chapter((e as Map).cast<String, dynamic>()))
           .toList();
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Keep the last timeline when a background update fails.
+    }
   }
 
   Future<void> reloadCourseware() async {
@@ -339,7 +368,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
           .map((e) => CoursewareFile((e as Map).cast<String, dynamic>()))
           .toList();
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Preserve the last file list until the next refresh.
+    }
   }
 
   Future<List<Chapter>?> generateOutline({bool detailed = false}) async {
@@ -404,7 +435,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
           .map((e) => Segment((e as Map).cast<String, dynamic>()))
           .toList();
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Do not erase the current transcript on a failed read.
+    }
   }
 
   Future<void> reloadNotes() async {
@@ -414,7 +447,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
       );
       notes = ns.map((e) => Note((e as Map).cast<String, dynamic>())).toList();
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // Preserve loaded notes until the next note event.
+    }
   }
 
   Timer? _codecCheck;
@@ -475,7 +510,8 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
 
   Future<void> _openSource(Source next) async {
     final start = position.value, speed = rate, level = volume;
-    final player = _nativePlayer ??= createDecoder();
+    if(_switching||_disposed)return;
+ final player = _nativePlayer ??= createDecoder();
     _bindMedia(player);
     video ??= attachVideo(player);
     _codecCheck?.cancel();
@@ -487,7 +523,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     await video?.platform.future;
     if (_disposed) return;
     await player.open(Media(next.uri, httpHeaders: next.headers,
-        start: start > Duration.zero ? start : null), play: false);
+        start: canSeek && start > Duration.zero ? start : null), play: false);
     await player.setRate(speed);
     await player.setVolume(level);
     _openedSource = next;
@@ -511,7 +547,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
 
   /// Shows a second camera in a floating window, kept in sync with the main one.
   Future<void> setPip(int? index) async {
-    if (index == null) {
+    if (index == null || !canSeek) {
       await _focus.withOwner(this, _closePip);
       return;
     }
@@ -521,7 +557,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
       if (_disposed || index == pipIdx) return;
       await _closePip();
       if (_openedSource != source) await _openSource(source!);
-      if (_disposed || !_focus.current(ticket)) return;
+      if (_disposed || _switching || !_focus.current(ticket)) return;
       final companion = createDecoder();
       try {
         await companion.setVolume(0);
@@ -562,6 +598,15 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     if (drift > 1200) p.seek(main);
   }
 
+  Future<void> playRestored() async {
+    if (_disposed || _switching) return;
+    final at = positionMs;
+    await _loadMedia(l10n.commonLocal, at, null);
+    if (_disposed || _switching || sources.isEmpty) return;
+    position.value = Duration(milliseconds: at);
+    await play();
+  }
+
   Future<void> openCitedTime(int ms) async {
     if (media?.transcriptOnly != true) {
       seekTo(ms);
@@ -577,8 +622,11 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     }
   }
 
+  bool get canSeek => source?.local == true || media?.allowDrag != false;
+
   @override
   void seekTo(int ms) {
+    if (!canSeek) return;
     if (media?.transcriptOnly == true) return;
     if (_starting != null) _focus.cancel(_starting);
     unawaited(seek(ms));
@@ -602,7 +650,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
     buffering = playing = boosting = false;
     buffer.value = Duration.zero;
     notifyListeners();
-    await save();
+    if (!_switching) await save();
   }
 
   Future<void> pause() {
@@ -620,7 +668,8 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
       _start(ticket ?? _focus.request(), at: ms, autoplay: false);
 
   Future<void> _start(int ticket, {int? at, bool reopen = false, bool autoplay = true}) async {
-    if (_disposed || !_focus.current(ticket) || source == null) return;
+    if (_disposed || _switching || !_focus.current(ticket) || source == null) return;
+    if (!canSeek) at = null;
     _ticket = _starting = ticket;
     try {
       await _focus.start(ticket, this, release: _releaseDecoder, play: () async {
@@ -662,7 +711,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   }
 
   Future<void> seek(int ms) {
-    if (media?.transcriptOnly == true) return Future.value();
+    if (!canSeek || media?.transcriptOnly == true) return Future.value();
     final next = _setPosition(ms);
     return _focus.withOwner(this, () async {
       await _nativePlayer?.seek(next);
@@ -743,17 +792,34 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   // ---- persistence ----
 
   Future<void> save() async {
+    // Closing can race the periodic save. Read the latest position after the
+    // previous write finishes so a late response cannot rewind the next visit.
+    while (_savingPosition != null) {
+      await _savingPosition;
+    }
     if (lectureId.isEmpty) return;
     final ms = positionMs;
     if (ms <= 0 || (ms - _lastSaved).abs() < 2000) return;
-    _lastSaved = ms;
+    final write = _writePosition(ms);
+    _savingPosition = write;
+    try {
+      await write;
+    } finally {
+      _savingPosition = null;
+    }
+  }
+
+  Future<void> _writePosition(int ms) async {
     try {
       await api.put('/api/lectures/$lectureId/playback', {
         'position_ms': ms,
         'duration_ms': duration.inMilliseconds,
         'speed': rate,
       });
-    } catch (_) {}
+      _lastSaved = ms;
+    } catch (_) {
+      // Leave the previous acknowledgement intact so close can retry.
+    }
   }
 
   Future<void> reloadSyncedState() async {
@@ -769,7 +835,9 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
         reloadTranscript(),
         reloadCourseware(),
       ]);
-    } catch (_) {}
+    } catch (_) {
+      // Keep the prior snapshot on a failed sync refresh. No local writes depend on it.
+    }
   }
 
   static Future<Bookmark> bookmarkAt(Api api, String lectureId, int positionMs, [String label = '']) async {
@@ -791,11 +859,10 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   }
 
   Future<void> deleteBookmark(Bookmark b) async {
+    await api.delete('/api/bookmarks/${b.id}');
+    if (_disposed) return;
     bookmarks = bookmarks.where((x) => x.id != b.id).toList();
     notifyListeners();
-    try {
-      await api.delete('/api/bookmarks/${b.id}');
-    } catch (_) {}
   }
 
   @override
@@ -806,10 +873,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
   Future<void> close() async {
     if (_disposed) return;
     _disposed = true;
-    _focus.cancel(_ticket);
-    _watch?.stop();
-    await save();
-    await _focus.stop(this, _releaseDecoder);
+    try{await releaseForLibrarySwitch();}finally{_detachLibrary();}
     panelTab.dispose();
     seekEvents.dispose();
     position.dispose();

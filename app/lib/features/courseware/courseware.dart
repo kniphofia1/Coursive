@@ -33,10 +33,10 @@ Future<int> pickAndUploadCourseware(BuildContext context, String lectureId) asyn
       ok++;
       queued = queued || (r is Map && r['parse_queued'] == true);
     } catch (e) {
-      if (context.mounted) showSnack(context, l10n.coursewareUploadFailed(p.basename(f.path), e));
+      if (context.mounted) showToast(context, l10n.coursewareUploadFailed(p.basename(f.path), e), kind: ToastKind.error);
     }
   }
-  if (ok > 0 && context.mounted) showSnack(context, queued ? l10n.coursewareUploadedParsing(ok) : l10n.coursewareUploaded(ok));
+  if (ok > 0 && context.mounted) showToast(context, queued ? l10n.coursewareUploadedParsing(ok) : l10n.coursewareUploaded(ok));
   return ok;
 }
 
@@ -163,7 +163,7 @@ class _FileCard extends StatelessWidget {
     };
     Future<void> parse() async {
       await app.enqueue([lectureId], ['parse']);
-      if (context.mounted) showSnack(context, l10n.coursewareParseQueuedToast);
+      if (context.mounted) showToast(context, l10n.coursewareParseQueuedToast);
     }
 
     Future<void> readParsed() => openCoursewareReader(

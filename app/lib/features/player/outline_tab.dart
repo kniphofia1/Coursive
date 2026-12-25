@@ -59,7 +59,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
     await widget.ctl.generateOutline(detailed: context.read<UiPrefs>().outlineDetailed);
     if (!mounted) return;
     final e = widget.ctl.outlineError;
-    if (e != null) showSnack(context, l10n.outlineFailed(e));
+    if (e != null) showToast(context, l10n.outlineFailed(e), kind: ToastKind.error);
   }
 
   /// Changes how finely outlines are cut; an existing outline is rewritten
@@ -74,9 +74,9 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
     final saved = await ctl.generateOutline(detailed: detailed);
     if (!mounted) return;
     final e = ctl.outlineError;
-    if (e != null) return showSnack(context, l10n.outlineFailed(e));
+    if (e != null) return showToast(context, l10n.outlineFailed(e), kind: ToastKind.error);
     if (saved == null) return;
-    showSnack(
+    showToast(
       context,
       l10n.outlineRedone(detailed ? l10n.outlineDetailed : l10n.outlineConcise),
       action: l10n.commonUndo,
@@ -96,7 +96,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
       await widget.ctl.restoreOutline(previous, expected);
       return true;
     } catch (error) {
-      if (mounted) showSnack(context, l10n.outlineFailed('$error'));
+      if (mounted) showToast(context, l10n.outlineFailed('$error'), kind: ToastKind.error);
       return false;
     }
   }
@@ -135,7 +135,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
           action: FilledButton.tonalIcon(
             onPressed: () async {
               await context.read<AppState>().enqueue([ctl.lectureId], ['transcript']);
-              if (context.mounted) showSnack(context, l10n.asrQueued);
+              if (context.mounted) showToast(context, l10n.asrQueued);
             },
             icon: const Icon(Icons.subject_rounded),
             label: Text(l10n.asrStart),
@@ -172,7 +172,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
                 leadingIcon: const Icon(Icons.copy_rounded),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: ctl.chapters.map((c) => l10n.outlineChapterLine(skillClock(c.startMs), skillClock(c.endMs), c.title)).join('\n')));
-                  showSnack(context, l10n.outlineCopied);
+                  showToast(context, l10n.outlineCopied, kind: ToastKind.success);
                 },
                 child: Text(l10n.commonCopy),
               ),
@@ -184,9 +184,9 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
                         final old = ctl.chapters;
                         await ctl.deleteOutline();
                         if (!context.mounted) return;
-                        showSnack(context, l10n.outlineDeleted, action: l10n.commonUndo, onAction: () async {
+                        showToast(context, l10n.outlineDeleted, action: l10n.commonUndo, onAction: () async {
                           await _restoreOutline(old, const []);
-                        });
+                        }, kind: ToastKind.success);
                       },
                 child: Text(l10n.commonDelete),
               ),
@@ -337,7 +337,7 @@ class _DraftingState extends State<_Drafting> with SingleTickerProviderStateMixi
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context)) {
+    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.valuesOf(context).enabled) {
       _pulse.stop();
       _pulse.value = 1;
     } else if (!_pulse.isAnimating) {

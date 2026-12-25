@@ -1,3 +1,4 @@
+import 'package:coursive/features/study_canvas/study_evidence.dart' show CanvasCitationMark;
 import 'dart:async';
 import 'dart:convert';
 
@@ -17,7 +18,7 @@ Map<String, dynamic> evidence(int number) => {
   'fingerprint': 'fingerprint-$number',
   'offset': 0,
   'end': 18,
-  'offset_unit': 'rune',
+  'offset_unit': 'utf16',
   'representation': 'file_text',
   'kind': 'txt',
   'availability': 'readable',
@@ -101,7 +102,7 @@ class NavigationApi extends fixture.FixtureApi {
 /// Numbered citation [n] in an answer; course citations saved as links by
 /// the first course-scope builds load as schema 2 evidence.
 Finder mark(int n) => find.descendant(
-  of: find.byWidgetPredicate((w) => '${w.runtimeType}' == '_CitationMark'),
+  of: find.byType(CanvasCitationMark),
   matching: find.text('$n'),
 );
 
@@ -116,12 +117,12 @@ void main() {
         final api = NavigationApi();
         final turns = api.conversations['saved']!['turns'] as List;
         final citations = (turns.single['result'] as Map)['citations'] as List;
-        final longer = '${evidence(1)['text']} with additional context';
-        api.texts['file-1:0:${longer.runes.length}'] = longer;
+        final longer = '${evidence(1)['text']} 😀 with additional context';
+        api.texts['file-1:0:${longer.length}'] = longer;
         citations[1]['source'] = {
           ...evidence(1),
           'text': longer,
-          'end': longer.runes.length,
+          'end': longer.length,
         };
         final key = await fixture.open(t, api);
         if (!concurrent) {

@@ -29,7 +29,9 @@ class BackgroundWork {
 
   void _update() {
     final active = app.jobs.values.where((j) => j.state == 'running' || j.state == 'queued').length;
-    final text = active > 0
+    final text = app.importing||app.upgrade['state']=='upgrading'||app.frozen
+        ? l10n.upgradeInspect
+        : active > 0
         ? l10n.backgroundJobs(active)
         : _syncing
             ? l10n.backgroundSyncing

@@ -123,11 +123,25 @@ func BuiltinProviders(f BuiltinFacts) []Provider {
 func MinerUProvider(available Availability) Provider {
 	return Provider{ID: "core/mineru", Service: Service{
 		ID: "document.parse", Version: "1", Owner: BuiltinOwner, Title: "MinerU", Scope: ScopeCanvas,
-		Input: Schema{Ref: "coursive/document.parse.input@1", Fields: []Field{
-			{Name: "object_id", Type: "string", Required: true}, {Name: "first_page", Type: "number", Required: true},
-			{Name: "last_page", Type: "number", Required: true}, {Name: "mode", Type: "string", Required: true}}},
-		Output:      Schema{Ref: "coursive/document.parse.output@1", Fields: []Field{{Name: "pages", Type: "array", Required: true, Note: "{page, markdown}"}}},
+		Input: documentInput(), Output: documentOutput(),
 		Permissions: []string{"library.read", "network"}, Cost: Cost{Tier: CostMetered, Detail: "按页计入解析用量"},
 		Availability: available, Boundary: BoundaryCloud, Priority: 10,
+	}}
+}
+
+func documentInput() Schema {
+	return Schema{Ref: "coursive/document.parse.input@1", Fields: []Field{
+		{Name: "object_id", Type: "string", Required: true}, {Name: "first_page", Type: "number", Required: true},
+		{Name: "last_page", Type: "number", Required: true}, {Name: "mode", Type: "string", Required: true}}}
+}
+func documentOutput() Schema {
+	return Schema{Ref: "coursive/document.parse.output@1", Fields: []Field{{Name: "pages", Type: "array", Required: true, Note: "{page, markdown}"}}}
+}
+
+func LocalOCRProvider(owner, version string) Provider {
+	return Provider{ID: owner + "/document.parse", Service: Service{
+		ID: "document.parse", Version: version, Owner: owner, Title: owner, Scope: ScopeCanvas,
+		Input: documentInput(), Output: documentOutput(), Permissions: []string{"library.read"},
+		Cost: Cost{Tier: CostFree}, Availability: Availability{State: StateReady}, Boundary: BoundaryLocal, Priority: 20,
 	}}
 }

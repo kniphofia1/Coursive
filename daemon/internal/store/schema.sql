@@ -117,51 +117,11 @@ CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
   INSERT INTO notes_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
 END;
 
--- Persistent task queue (downloads, transcription).
-CREATE TABLE IF NOT EXISTS jobs (
-  id          TEXT PRIMARY KEY,
-  course_id   TEXT NOT NULL,
-  lecture_id  TEXT NOT NULL,
-  kind        TEXT NOT NULL,             -- video | slides | courseware | transcript | parse
-  title       TEXT NOT NULL DEFAULT '',
-  state       TEXT NOT NULL,             -- queued | running | paused | done | failed | canceled
-  done_bytes  INTEGER NOT NULL DEFAULT 0,
-  total_bytes INTEGER NOT NULL DEFAULT 0,
-  progress    REAL NOT NULL DEFAULT 0,
-  error       TEXT NOT NULL DEFAULT '',
-  created_at  INTEGER NOT NULL,
-  updated_at  INTEGER NOT NULL,
-  desk_owner TEXT NOT NULL DEFAULT '',
-  verify_legacy_parse INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs(state, created_at);
-
-CREATE TABLE IF NOT EXISTS playback (
-  lecture_id  TEXT PRIMARY KEY,
-  position_ms INTEGER NOT NULL,
-  duration_ms INTEGER NOT NULL DEFAULT 0,
-  speed       REAL NOT NULL DEFAULT 1,
-  updated_at  INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS bookmarks (
-  id         INTEGER PRIMARY KEY,
-  lecture_id TEXT NOT NULL,
-  t_ms       INTEGER NOT NULL,
-  label      TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS bookmarks_by_lecture ON bookmarks(lecture_id, t_ms);
-
-CREATE TABLE IF NOT EXISTS settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL                    -- JSON
-);
-
 -- Dated items (homework, exams, activities) marked by the user or the
 -- assistant. quote keeps the words that mention the date; t_ms points at
 -- them in the lecture recording (-1 when they came from elsewhere).
 CREATE TABLE IF NOT EXISTS schedule (
+  import_hash TEXT NOT NULL DEFAULT '',
   id         TEXT PRIMARY KEY,
   kind       TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('homework','exam','activity','deadline','task')),
   title      TEXT NOT NULL,
@@ -201,13 +161,6 @@ CREATE TABLE IF NOT EXISTS activity (
   PRIMARY KEY (day, kind, course_id, lecture_id)
 );
 
--- Ids of applied activity reports, so a retried report is counted once
--- (kept for store.ReportsKept; not mirrored).
-CREATE TABLE IF NOT EXISTS activity_reports (
-  id TEXT PRIMARY KEY,
-  at INTEGER NOT NULL
-);
-
 -- Practice quizzes (docs/specs/0002-tutor-quiz-cards.md), mirrored to quizzes/<id>.json.
 CREATE TABLE IF NOT EXISTS quizzes (
   canvas_id TEXT NOT NULL DEFAULT '',
@@ -236,18 +189,4 @@ CREATE INDEX IF NOT EXISTS quiz_attempts_by_quiz ON quiz_attempts(quiz_id);
 CREATE TABLE IF NOT EXISTS mirror_commits (
   token TEXT PRIMARY KEY,
   at    INTEGER NOT NULL
-);
-
--- Explicit canvas visits are independent of playback position and background reads.
-CREATE TABLE IF NOT EXISTS canvas_visits (
-  kind TEXT NOT NULL CHECK(kind IN ('lecture','notebook')),
-  id TEXT NOT NULL,
-  opened_at INTEGER NOT NULL,
-  PRIMARY KEY(kind,id)
-);
-
--- Device-local canvas views reported by the foreground app.
-CREATE TABLE IF NOT EXISTS desk_viewports (
-  canvas_id TEXT PRIMARY KEY,
-  x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL
 );

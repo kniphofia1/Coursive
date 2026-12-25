@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
-	"strings"
+
 	"testing"
 )
 
@@ -131,13 +131,13 @@ func TestSourceColumnsUpgradeAndKeep(t *testing.T) {
 	}
 }
 
-func TestExistingParseJobsDoNotOptIntoLegacyRefresh(t *testing.T) {
+func TestExistingQueuedJobSurvivesSplit(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "old.db")
 	db, err := sql.Open("sqlite", "file:"+filename)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSchema := strings.Replace(schema, ",\n  verify_legacy_parse INTEGER NOT NULL DEFAULT 0", "", 1)
+	oldSchema := `CREATE TABLE jobs(id TEXT PRIMARY KEY,course_id TEXT,lecture_id TEXT,kind TEXT,title TEXT DEFAULT '',state TEXT,done_bytes INTEGER DEFAULT 0,total_bytes INTEGER DEFAULT 0,progress REAL DEFAULT 0,error TEXT DEFAULT '',created_at INTEGER,updated_at INTEGER);`
 	_, err = db.Exec(oldSchema)
 	if err == nil {
 		_, err = db.Exec(`INSERT INTO jobs(id,course_id,lecture_id,kind,state,created_at,updated_at)
@@ -153,7 +153,74 @@ func TestExistingParseJobsDoNotOptIntoLegacyRefresh(t *testing.T) {
 	}
 	defer st.Close()
 	j, err := st.Job(t.Context(), "job")
-	if err != nil || j.State != "queued" || j.VerifyLegacyParse {
+	if err != nil || j.State != "queued" {
 		t.Fatalf("legacy parse job = %+v, %v", j, err)
+	}
+}
+
+func TestDeviceTranscriptPolicyMigration(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "library.db")
+	open := func() *Store {
+		st, err := Open(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		return st
+	}
+	st := open()
+	ctx := t.Context()
+	if err := st.PutJob(ctx, Job{ID: "old", State: "queued", Kind: "transcript", LectureID: "l", CourseID: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("ALTER TABLE device.jobs DROP COLUMN local_transcript"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		st = open()
+		var mode bool
+		var state string
+		if err := st.DB.QueryRow("SELECT local_transcript,state FROM device.jobs WHERE id='old'").Scan(&mode, &state); err != nil || mode != (i != 0) || state != "queued" {
+			t.Fatal("reopen", i, err, mode, state)
+		}
+		if i == 0 {
+			if _, err := st.DB.Exec("UPDATE device.jobs SET local_transcript=1 WHERE id='old'"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAdditiveDeviceColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.db")
+	for i := 0; i < 3; i++ {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			_, err = s.DB.Exec(`DROP TABLE device.media_bindings;
+CREATE TABLE device.media_bindings(library_id TEXT,media_id TEXT,path TEXT,PRIMARY KEY(library_id,media_id));
+INSERT INTO device.media_bindings VALUES('library','id','local');`)
+		} else {
+			var path, sample string
+			var offset int
+			err = s.DB.QueryRow("SELECT path,sample_sha256,offset_ms FROM device.media_bindings WHERE media_id='id'").Scan(&path, &sample, &offset)
+			if path != "local" || sample != "" || offset != 0 {
+				t.Fatal(path, sample, offset, err)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

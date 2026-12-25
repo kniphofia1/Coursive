@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/widgets/glass_dock.dart';
+import 'package:coursive/widgets/glass_dock.dart';
 
 void main() {
   Widget dock({int selected = 0, bool minimized = false, ValueChanged<int>? onSelected, VoidCallback? onExpand}) => MaterialApp(

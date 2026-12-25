@@ -1,14 +1,30 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_tool_widgets.dart';
+import '../../core/models.dart' hide Source;
+import '../../l10n/l10n.dart';
+import '../player/lecture_player.dart';
+import '../player/pdf_dock.dart';
 
-class _PDFBody extends StatefulWidget {
-  const _PDFBody({required this.owner, required this.card});
-  final StudyCanvasState owner;
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import 'study_canvas_papers.dart';
+import 'study_document.dart';
+import 'study_pdf_column.dart';
+
+class CanvasPDFBody extends StatefulWidget {
+  const CanvasPDFBody({super.key, required this.owner, required this.card});
+  final CanvasScope owner;
   final StudyCard card;
   @override
-  State<_PDFBody> createState() => _PDFBodyState();
+  State<CanvasPDFBody> createState() => _PDFBodyState();
 }
 
-class _PDFBodyState extends State<_PDFBody> {
+class _PDFBodyState extends State<CanvasPDFBody> {
   bool busy = false;
   String? error;
   String? _preview;
@@ -30,10 +46,7 @@ class _PDFBodyState extends State<_PDFBody> {
       error = null;
     });
     try {
-      final out = await widget.owner._loadPDFPage(
-        widget.card,
-        number,
-      );
+      final out = await widget.owner.edits.loadPDFPage(widget.card, number);
       if (!mounted) return;
       _preview = out['file'] as String;
       if (previewOnly) return;
@@ -71,19 +84,16 @@ class _PDFBodyState extends State<_PDFBody> {
                   ),
                   fit: BoxFit.contain,
                   errorBuilder: (_, e, s) => Center(
-                    child: TextButton(
-                      onPressed: () => page(card.page),
-                      child: const Text('重载此页'),
-                    ),
+                    child: TextButton(onPressed: () => page(card.page), child: const Text('重载此页')),
                   ),
                 ),
               ),
-              if (!busy && widget.owner._tool == StudyTool.select && card.pageAspect > 0)
+              if (!busy && widget.owner.tools.activeTool == StudyTool.select && card.pageAspect > 0)
                 Positioned.fill(
                   child: Center(
                     child: AspectRatio(
                       aspectRatio: card.pageAspect,
-                      child: widget.owner._pdfTextLayer(card, card.page),
+                      child: widget.owner.reader.pdfTextLayer(card, card.page),
                     ),
                   ),
                 ),
@@ -91,34 +101,22 @@ class _PDFBodyState extends State<_PDFBody> {
             ],
           ),
         ),
-        if (error != null)
-          Text(
-            error!,
-            maxLines: 2,
-            style: const TextStyle(fontSize: 11, color: Colors.red),
-          ),
+        if (error != null) Text(error!, maxLines: 2, style: const TextStyle(fontSize: 11, color: Colors.red)),
         SizedBox(
           height: 36,
           child: Row(
             children: [
               IconButton(
                 tooltip: '上一页',
-                style: _canvasToolFeedback(context),
-                onPressed: busy || card.page <= 1
-                    ? null
-                    : () => page(card.page - 1),
+                style: canvasToolFeedback(context),
+                onPressed: busy || card.page <= 1 ? null : () => page(card.page - 1),
                 icon: const Icon(Icons.chevron_left, size: 18),
               ),
-              Text(
-                '${card.page} / ${card.pageCount}',
-                style: const TextStyle(fontSize: 12),
-              ),
+              Text('${card.page} / ${card.pageCount}', style: const TextStyle(fontSize: 12)),
               IconButton(
                 tooltip: '下一页',
-                style: _canvasToolFeedback(context),
-                onPressed: busy || card.page >= card.pageCount
-                    ? null
-                    : () => page(card.page + 1),
+                style: canvasToolFeedback(context),
+                onPressed: busy || card.page >= card.pageCount ? null : () => page(card.page + 1),
                 icon: const Icon(Icons.chevron_right, size: 18),
               ),
             ],
@@ -130,86 +128,105 @@ class _PDFBodyState extends State<_PDFBody> {
 }
 
 /// The local screenshot deck uses one page per timestamped slide, in order.
-int? studySlidePage(String path,List<Slide> slides,int pages,int ms){
-  if(!path.endsWith('_课件截图版.pdf') || pages!=slides.length || slides.isEmpty) return null;
-  final directory=slides.first.path.split('/slides/');
-  if(directory.length!=2 || !path.startsWith('${directory.first}/courseware/')) return null;
-  int selected=1;
-  for(var i=0;i<slides.length;i++){
-    final s=slides[i];
-    if(s.idx!=i+1 || !s.path.startsWith('${directory.first}/slides/')) return null;
-    if(s.tSec*1000<=ms) selected=i+1;
+int? studySlidePage(String path, List<Slide> slides, int pages, int ms) {
+  if (!path.endsWith('_课件截图版.pdf') || pages != slides.length || slides.isEmpty) return null;
+  final directory = slides.first.path.split('/slides/');
+  if (directory.length != 2 || !path.startsWith('${directory.first}/courseware/')) return null;
+  int selected = 1;
+  for (var i = 0; i < slides.length; i++) {
+    final s = slides[i];
+    if (s.idx != i + 1 || !s.path.startsWith('${directory.first}/slides/')) return null;
+    if (s.tSec * 1000 <= ms) selected = i + 1;
   }
   return selected;
 }
 
 /// A paper viewport inside a canvas card. Its parent owns the frame and title bar.
-class _CanvasPdf extends StatefulWidget {
-  const _CanvasPdf({
-    super.key,
-    required this.owner,
-    required this.card,
-    this.root,
-  });
+class CanvasPdf extends StatefulWidget {
+  const CanvasPdf({super.key, required this.owner, required this.card, this.root});
   final StudyCard? root;
-  final StudyCanvasState owner;
+  final CanvasScope owner;
   final StudyCard card;
   @override
-  State<_CanvasPdf> createState() => _CanvasPdfState();
+  State<CanvasPdf> createState() => CanvasPdfState();
 }
 
-class _CanvasPdfState extends State<_CanvasPdf> {
-  final _reader = GlobalKey<PDFDockState>();
+class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
+  @override
+  final reader = GlobalKey<PDFDockState>();
   LecturePlayer? _linked;
   int? _pendingMs;
-  bool _scheduled=false;
+  bool _scheduled = false;
   void _scheduleFollow() {
-    if(_pendingMs==null || _scheduled) return;
-    _scheduled=true;
+    if (_pendingMs == null || _scheduled) return;
+    _scheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled=false;
-      if(!mounted || _pendingMs==null) return;
-      final player=_linked;
-      final reader=_reader.currentState;
-      if(player==null || reader==null || player.slides.isEmpty || _doc==null) return;
-      final ms=_pendingMs!;
-      _pendingMs=null;
-      final card=widget.card;
-      if(!player.prefs.slideFollow || widget.root!=null || card.collapsed || reader.writing) return;
-      final page=studySlidePage(card.originalPath,player.slides,_doc!.sizes.length,ms);
-      if(page!=null) reader.jumpToPage(page);
+      _scheduled = false;
+      if (!mounted || _pendingMs == null) return;
+      final player = _linked;
+      final reader = this.reader.currentState;
+      if (player == null || reader == null || player.slides.isEmpty || _doc == null) return;
+      final ms = _pendingMs!;
+      _pendingMs = null;
+      final card = widget.card;
+      if (!player.prefs.slideFollow || widget.root != null || card.collapsed || reader.writing) return;
+      final page = studySlidePage(card.originalPath, player.slides, _doc!.sizes.length, ms);
+      if (page != null) reader.jumpToPage(page);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
-  void _seek(){ _pendingMs=_linked?.positionMs; _scheduleFollow(); }
-  void _bind(){
-    final next=widget.root==null && widget.card.originalPath.endsWith('_课件截图版.pdf') ? widget.owner.widget._player : null;
-    if(identical(next,_linked)) return;
+
+  void _seek() {
+    _pendingMs = _linked?.positionMs;
+    _scheduleFollow();
+  }
+
+  void _bind() {
+    final next = widget.root == null && widget.card.originalPath.endsWith('_课件截图版.pdf')
+        ? widget.owner.widget.player
+        : null;
+    if (identical(next, _linked)) return;
     _linked?.seekEvents.removeListener(_seek);
     _linked?.removeListener(_scheduleFollow);
-    _linked=next;
+    _linked = next;
     next?.seekEvents.addListener(_seek);
     next?.addListener(_scheduleFollow);
     _seek();
   }
+
   @override
-  void initState(){super.initState();_bind();}
+  void initState() {
+    super.initState();
+    _bind();
+  }
+
   @override
-  void didUpdateWidget(_CanvasPdf old){super.didUpdateWidget(old);_bind();}
+  void didUpdateWidget(CanvasPdf oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _bind();
+  }
+
   @override
-  void dispose(){
+  void dispose() {
     _linked?.seekEvents.removeListener(_seek);
     _linked?.removeListener(_scheduleFollow);
     unawaited(_lease?.release());
     super.dispose();
   }
-  late Future<DockPDF> _opening = _open();
+
+  @override
+  StudyCard get card => widget.card;
+  @override
+  StudyCard? get root => widget.root;
+  @override
+  late Future<DockPDF> opening = _open();
   DockPDF? _doc;
-  Future<bool> flush() async => await _reader.currentState?.flush() ?? true;
+  @override
+  Future<bool> flush() async => await reader.currentState?.flush() ?? true;
 
   StudyPaperLease? _lease;
   Future<DockPDF> _open() async {
-    final lease = widget.owner._acquirePaper(widget.root ?? widget.card);
+    final lease = widget.owner.edits.acquirePaper(widget.root ?? widget.card);
     _lease = lease;
     try {
       return await lease.document;
@@ -219,13 +236,7 @@ class _CanvasPdfState extends State<_CanvasPdf> {
     }
   }
 
-  void _eraseLegacy(
-    int page,
-    List<Offset> trail,
-    Size size,
-    double radius,
-    String mode,
-  ) {
+  void _eraseLegacy(int page, List<Offset> trail, Size size, double radius, String mode) {
     widget.owner.document!.erasePDFInk(
       widget.card,
       page,
@@ -239,55 +250,49 @@ class _CanvasPdfState extends State<_CanvasPdf> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<DockPDF>(
-    future: _opening,
+    future: opening,
     builder: (context, s) {
-      if (s.hasError)
+      if (s.hasError) {
         return Center(
           child: TextButton(
-            onPressed: () => setState(() => _opening = _open()),
+            onPressed: () => setState(() => opening = _open()),
             child: Text('${s.error}\n${l10n.commonRetry}'),
           ),
         );
+      }
       if (!s.hasData) return const Center(child: CircularProgressIndicator());
       _doc = s.data!;
       _scheduleFollow();
-      final reading = widget.owner._focusedMaterial?.id == widget.card.id;
+      final reading = widget.owner.reader.focusedMaterial?.id == widget.card.id;
       final zoom = reading ? 1.0 : widget.owner.document!.zoom * widget.card.contentScale;
       return ValueListenableBuilder<bool>(
-        valueListenable: widget.owner._pinching,
+        valueListenable: widget.owner.input.pinching,
         builder: (_, pinching, _) => PDFDock(
-          key: _reader,
+          key: reader,
           freezeScroll: pinching,
-          textLayer: widget.owner._tool == StudyTool.select && !widget.owner._snapshotting
-              ? (page) => widget.owner._pdfTextLayer(widget.card, page, root: widget.root, pdf: s.data)
+          textLayer: widget.owner.tools.activeTool == StudyTool.select && !widget.owner.transfer.snapshotting
+              ? (page) => widget.owner.reader.pdfTextLayer(widget.card, page, root: widget.root, pdf: s.data)
               : null,
-          brush: widget.owner._brush,
-          penButtons: widget.owner._penButtons,
-          onPenDown: reading ? null : widget.owner._preemptTouch,
+          brush: widget.owner.tools.brush,
+          penButtons: widget.owner.input.penButtons,
+          onPenDown: reading ? null : widget.owner.input.preemptTouch,
           embedded: !reading,
-          shapeAssist:
-              widget.owner._presets[widget.owner._presetIndex].shapeAssist,
-          pressureThreshold: widget.owner._pressureEraser
-              ? widget.owner._pressureThreshold
-              : null,
+          shapeAssist: widget.owner.tools.presets[widget.owner.tools.presetIndex].shapeAssist,
+          pressureThreshold: widget.owner.input.pressureEraser ? widget.owner.input.pressureThreshold : null,
           canvasZoom: zoom,
           pdf: s.data!,
           horizontal: widget.card.pdfPaged || (reading && widget.root != null),
           firstPage: widget.card.page,
           singlePage: reading || widget.root == null ? null : widget.card.page,
-          allowMouseInk:
-              widget.owner._ink ||
-              widget.owner._tool == StudyTool.eraser,
-          erasing: widget.owner._tool == StudyTool.eraser,
-          inkColor: Color(widget.owner._color)
-              .withValues(alpha: widget.owner._brush.opacity),
-          penWidth: widget.owner._penWidth,
-          squareTip: widget.owner._brush.squareTip,
-          marker: widget.owner._brush.family == 'highlighter',
-          eraseMode: widget.owner._eraserMode,
-          eraseRadius: widget.owner._eraserSize / zoom,
-          onTool: (eraser) =>
-              widget.owner._chooseTool(eraser ? StudyTool.eraser : StudyTool.pen),
+          allowMouseInk: widget.owner.viewport.inking || widget.owner.tools.activeTool == StudyTool.eraser,
+          erasing: widget.owner.tools.activeTool == StudyTool.eraser,
+          inkColor: Color(widget.owner.tools.penColor).withValues(alpha: widget.owner.tools.brush.opacity),
+          penWidth: widget.owner.tools.penWidth,
+          squareTip: widget.owner.tools.brush.squareTip,
+          marker: widget.owner.tools.brush.family == 'highlighter',
+          eraseMode: widget.owner.tools.eraserMode,
+          eraseRadius: widget.owner.tools.eraserSize / zoom,
+          onTool: (eraser) => widget.owner.tools.chooseTool(eraser ? StudyTool.eraser : StudyTool.pen),
           onEraseLegacy: _eraseLegacy,
           onPage: (page) {
             if (widget.root != null || widget.card.page == page) return;
@@ -296,12 +301,9 @@ class _CanvasPdfState extends State<_CanvasPdf> {
           },
           legacyInk: (page, size) {
             final card = widget.card, doc = widget.owner.document!;
-            final strokes = doc.inkOnCard(card.id)
-                .where(
-                  (s) =>
-                      doc.visible(s.layer) &&
-                      (s.page == page || (s.page == 0 && card.page == page)),
-                )
+            final strokes = doc
+                .inkOnCard(card.id)
+                .where((s) => doc.visible(s.layer) && (s.page == page || (s.page == 0 && card.page == page)))
                 .toList();
             if (strokes.isEmpty) return null;
             return _LegacyPageInk(
@@ -339,6 +341,5 @@ class _LegacyPageInk extends CustomPainter {
 
   @override
   bool shouldRepaint(_LegacyPageInk old) =>
-      paper != old.paper || center != old.center || angle != old.angle ||
-      !listEquals(strokes, old.strokes);
+      paper != old.paper || center != old.center || angle != old.angle || !listEquals(strokes, old.strokes);
 }

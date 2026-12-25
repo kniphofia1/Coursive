@@ -1,4 +1,4 @@
-part of 'study_canvas.dart';
+import 'package:flutter/material.dart';
 
 /// Canvas chrome colours, derived from the app's [ColorScheme] so the study
 /// workspace follows the same surfaces, lines and accents as the rest of the

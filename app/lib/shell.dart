@@ -19,6 +19,9 @@ import 'features/assistant/task_inbox.dart';
 import 'features/assistant/tasks_page.dart';
 import 'features/materials/materials_page.dart';
 import 'features/downloads/downloads_page.dart';
+import 'features/settings/app_update.dart';
+import 'features/settings/library_sync_page.dart';
+import 'features/settings/settings_focus.dart';
 import 'features/home/home_page.dart';
 import 'features/home/external_action_inbox.dart';
 import 'features/library/notebooks.dart';
@@ -81,7 +84,7 @@ class _AppShellState extends State<AppShell> {
     _detachNavigation = ShellNav.attach(_navKeys, _select, () => _index);
     // Plugin notices (coursive.notify) show wherever the user is.
     _notices = context.read<PluginStore>().notices.listen((m) {
-      if (mounted) showSnack(context, m);
+      if (mounted) showToast(context, m, icon: Icons.extension_outlined);
     });
     // The bot's app operations (docs/specs/0007-resident-bot-and-course-agents.md)
     // and the preferences it may read.
@@ -96,13 +99,28 @@ class _AppShellState extends State<AppShell> {
         .listen((e) {
           if (!mounted) return;
           final n = (e['data'] as Map).cast<String, dynamic>();
-          showSnack(
+          showToast(
             context,
             '${n['title']}',
+            icon: notificationIcon('${n['kind']}'),
             action: l10n.commonView,
             onAction: () => openNotification(context, n),
           );
         });
+    // A new version, once a day at most (docs/specs/draft-in-app-updates.md).
+    context.read<AppUpdater?>()?.checkWhenReady(context.read<AppState>(), (r) {
+      if (!mounted) return;
+      showToast(
+        context,
+        l10n.aboutUpdateFound(r.version),
+        icon: Icons.system_update_alt_rounded,
+        action: l10n.commonView,
+        onAction: () {
+          ShellNav.goTo(Tabs.settings);
+          context.read<SettingsFocus>().value = 'about';
+        },
+      );
+    });
     _prefs.addListener(_pushPrefs);
     _pushPrefs();
   }
@@ -149,13 +167,18 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(bindings:{
-      const SingleActivator(LogicalKeyboardKey.keyN,meta:true):()=>createDocument(context,''),
-      const SingleActivator(LogicalKeyboardKey.keyN,control:true):()=>createDocument(context,''),
-    },child:Focus(autofocus:true,child:_layout(context)));
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyN, meta: true): () =>
+            createDocument(context, ''),
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            createDocument(context, ''),
+      },
+      child: Focus(autofocus: true, child: _layout(context)),
+    );
   }
 
-  Widget _layout(BuildContext context){
+  Widget _layout(BuildContext context) {
     final sc = context.sizeClass;
     final app = context.watch<AppState>();
     final prefs = context.watch<UiPrefs>();
@@ -196,18 +219,23 @@ class _AppShellState extends State<AppShell> {
     Widget icon(int i, bool sel) {
       final d = _dests[i];
       final ic = Icon(sel ? d.selected : d.icon);
-      if (i == Tabs.downloads && downloads > 0)
+      if (i == Tabs.downloads && downloads > 0) {
         return Badge.count(count: downloads, child: ic);
-      if (i == Tabs.schedule && dueSoon > 0)
+      }
+      if (i == Tabs.schedule && dueSoon > 0) {
         return Badge.count(count: dueSoon, child: ic);
-      if (i == Tabs.tasks && unread > 0)
+      }
+      if (i == Tabs.tasks && unread > 0) {
         return Badge.count(count: unread, child: ic);
-      if (i == Tabs.plugins && attention > 0)
+      }
+      if (i == Tabs.plugins && attention > 0) {
         return Badge.count(count: attention, child: ic);
+      }
       if (i == Tabs.settings &&
           sc == SizeClass.compact &&
-          unread + attention > 0)
+          unread + attention > 0) {
         return Badge(child: ic);
+      }
       return ic;
     }
 
@@ -219,6 +247,104 @@ class _AppShellState extends State<AppShell> {
       ],
     );
 
+    final activities = <(IconData, String, int, VoidCallback)>[
+      if (downloads > 0)
+        (
+          Icons.downloading,
+          l10n.activityDownloading,
+          downloads,
+          () => _select(Tabs.downloads),
+        ),
+      if (app.syncing)
+        (
+          Icons.sync,
+          l10n.backgroundSyncing,
+          1,
+          () {
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const LibrarySyncPage()));
+          },
+        ),
+      if (app.parsing > 0)
+        (
+          Icons.document_scanner_outlined,
+          l10n.spaceOCR,
+          app.parsing,
+          () => _select(Tabs.materials),
+        ),
+    ];
+    final count = activities.fold(0, (n, entry) => n + entry.$3);
+    Future<void> showActivity() async {
+      if (activities.length == 1) {
+        activities.single.$4();
+        return;
+      }
+      final open = await showModalBottomSheet<VoidCallback>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (icon, title, n, go) in activities)
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(title),
+                  trailing: Text('$n'),
+                  onTap: () => Navigator.pop(sheet, go),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (mounted) open?.call();
+    }
+
+    Widget activity(double bottom) => Positioned(
+      left: Space.lg,
+      bottom: bottom,
+      child: AnimatedSwitcher(
+        duration: Motion.durationOf(context, Motion.medium2),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween(
+              begin: const Offset(0, .2),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: count == 0
+            ? const SizedBox.shrink()
+            : ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: (MediaQuery.sizeOf(context).width - 120)
+                      .clamp(96, 248)
+                      .toDouble(),
+                ),
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('background-activity'),
+                  onPressed: showActivity,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    elevation: 2,
+                  ),
+                  icon: Icon(
+                    activities.length == 1
+                        ? activities.single.$1
+                        : Icons.pending_actions_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    '$count · ${activities.length == 1 ? activities.single.$2 : l10n.activityRunning}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+      ),
+    );
     final content = NavigatorPopHandler(
       onPopWithResult: (_) => _navKeys[_index].currentState?.maybePop(),
       child: ShellScope(goTo: _select, child: body),
@@ -238,7 +364,9 @@ class _AppShellState extends State<AppShell> {
             final show = depth == 0 && !keyboard;
             final inset = mq.padding.bottom;
             // Pages scroll beneath the glass; their padding clears its top.
-            final clear = show ? inset + Space.sm + GlassNavDock.clearance : inset;
+            final clear = show
+                ? inset + Space.sm + GlassNavDock.clearance
+                : inset;
             return Stack(
               children: [
                 MediaQuery(
@@ -258,9 +386,20 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ),
-                if(show) Positioned(right:Space.md,bottom:clear+Space.sm,child:PageFabClearance(child:FloatingActionButton(
-                  heroTag:null,tooltip:l10n.canvasStartNew,onPressed:()=>createDocument(context,''),child:const Icon(Icons.add),
-                ))),
+                if (!keyboard) activity(clear + Space.md),
+                if (show)
+                  Positioned(
+                    right: Space.md,
+                    bottom: clear + Space.sm,
+                    child: PageFabClearance(
+                      child: FloatingActionButton(
+                        heroTag: null,
+                        tooltip: l10n.canvasStartNew,
+                        onPressed: () => createDocument(context, ''),
+                        child: const Icon(Icons.add),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: Space.lg,
                   right: Space.lg,
@@ -305,6 +444,31 @@ class _AppShellState extends State<AppShell> {
         sc.index >= SizeClass.expanded.index && prefs.assistantDocked;
     final railOrder = NavLayout.railOrder(prefs);
     final railMain = railOrder.take(NavLayout.railMain(prefs)).toList();
+    final railTools = [
+      for (final i in railOrder.skip(railMain.length))
+        if (i != Tabs.settings) i,
+    ];
+    // An unlabeled destination shows where the learner is with the same
+    // container the labeled ones use.
+    Widget railIcon(int i) => IconButton(
+      key: ValueKey('shell-rail-${Tabs.names[i]}'),
+      isSelected: i == _index,
+      tooltip: _dests[i].label,
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? cs.secondaryContainer
+              : null,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? cs.onSecondaryContainer
+              : cs.onSurfaceVariant,
+        ),
+      ),
+      icon: icon(i, i == _index),
+      onPressed: () => _select(i),
+    );
     return Scaffold(
       body: Row(
         children: [
@@ -320,40 +484,41 @@ class _AppShellState extends State<AppShell> {
               onSecondaryTap: () => showNavEditor(context, NavTarget.rail),
               onLongPress: () => showNavEditor(context, NavTarget.rail),
               child: GlassNavRail(
-              key: const ValueKey('shell-rail'),
-              selected: railMain.indexOf(_index),
-              onSelected: (i) => _select(railMain[i]),
-              brand: const _BrandMark(),
-              trailing: Column(
-                children: [
-                  for (final i in railOrder.skip(railMain.length))
-                    IconButton(
-                      isSelected: i == _index,
-                      tooltip: _dests[i].label,
-                      icon: icon(i, i == _index),
-                      onPressed: () => _select(i),
+                key: const ValueKey('shell-rail'),
+                selected: railMain.indexOf(_index),
+                onSelected: (i) => _select(railMain[i]),
+                brand: const _BrandMark(),
+                // Tools that report progress, then the app's own controls;
+                // space, not a line, separates the two groups.
+                trailing: Column(
+                  children: [
+                    for (final i in railTools) railIcon(i),
+                    if (railTools.isNotEmpty) const SizedBox(height: Space.lg),
+                    const NotificationBell(),
+                    if (!railMain.contains(Tabs.settings))
+                      railIcon(Tabs.settings),
+                    const SizedBox(height: Space.sm),
+                    Tooltip(
+                      message: l10n.shellProfileTooltip(
+                        userDisplayName(context),
+                      ),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => showProfileDialog(context),
+                        child: const UserAvatar(size: 40),
+                      ),
                     ),
-                  const NotificationBell(),
-                  const SizedBox(height: Space.sm),
-                  Tooltip(
-                    message: l10n.shellProfileTooltip(userDisplayName(context)),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => showProfileDialog(context),
-                      child: const UserAvatar(size: 40),
+                  ],
+                ),
+                items: [
+                  for (final i in railMain)
+                    GlassNavItem(
+                      icon: icon(i, false),
+                      selectedIcon: icon(i, true),
+                      label: _dests[i].label,
                     ),
-                  ),
                 ],
               ),
-              items: [
-                for (final i in railMain)
-                  GlassNavItem(
-                    icon: icon(i, false),
-                    selectedIcon: icon(i, true),
-                    label: _dests[i].label,
-                  ),
-              ],
-            ),
             ),
           ),
           Expanded(
@@ -370,6 +535,7 @@ class _AppShellState extends State<AppShell> {
                   child: Stack(
                     children: [
                       Positioned.fill(child: content),
+                      activity(Space.lg),
                       if (!docked)
                         const Positioned(
                           right: Space.lg,
@@ -602,7 +768,10 @@ class _DockedAssistant extends StatelessWidget {
       curve: Motion.emphasizedDecelerate,
       builder: (context, t, child) => Opacity(
         opacity: t,
-        child: Transform.translate(offset: Offset(24 * (1 - t), 0), child: child),
+        child: Transform.translate(
+          offset: Offset(24 * (1 - t), 0),
+          child: child,
+        ),
       ),
       child: AuroraEdge(
         active: busy,
@@ -646,9 +815,8 @@ class _ExpiredBanner extends StatelessWidget {
               ),
               Text(
                 l10n.loginSignInAgain,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: cs.onErrorContainer,
-                ),
+                style: Theme.of(context).textTheme.labelLarge
+                    ?.copyWith(color: cs.onErrorContainer),
               ),
               Icon(Icons.chevron_right_rounded, color: cs.onErrorContainer),
             ],

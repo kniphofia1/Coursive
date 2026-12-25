@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -20,14 +22,14 @@ func TestVideoDownloadSettlesRecordingRegistrationAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recording := lec.Dir + "/" + DownloadedVideoFilename
+	recording := lec.Dir + "/" + courses.DownloadedVideoFilename
 	manifest := l.Abs(lec.Dir + "/lecture.json")
 	previous, err := os.ReadFile(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	download := func(label string) error {
-		return l.DownloadVideo(ctx, lec.ID, LectureVideoMetadata{Stream: label, DurationS: 97, Thumb: "https://example.test/thumb"}, fetch)
+		return l.DownloadVideo(ctx, lec.ID, courses.LectureVideoMetadata{Stream: label, DurationS: 97, Thumb: "https://example.test/thumb"}, fetch)
 	}
 	allow := rejectMirrorCommit(t, l.Store.DB, "INSERT ON assets WHEN NEW.kind = 'video'")
 	requireMirrorCommitFailure(t, download("first stream"))
@@ -69,7 +71,7 @@ func TestVideoDownloadSettlesRecordingRegistrationAndManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var metadata LectureVideoMetadata
+	var metadata courses.LectureVideoMetadata
 	if err := json.Unmarshal(asset.Meta, &metadata); err != nil || metadata.Stream != "first stream" {
 		t.Fatalf("cache hit replaced the actual stream metadata: %s, %v", asset.Meta, err)
 	}
@@ -115,7 +117,7 @@ func TestVideoDownloadCannotReplaceAnIndependentlyOccupiedDestination(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	metadata := LectureVideoMetadata{Stream: "downloaded", DurationS: 97}
+	metadata := courses.LectureVideoMetadata{Stream: "downloaded", DurationS: 97}
 	err = l.DownloadVideo(ctx, lec.ID, metadata, func(dest string, publish func(string) error) error {
 		if err := os.WriteFile(dest+".part", []byte("completed transfer"), 0600); err != nil {
 			t.Fatal(err)
@@ -123,15 +125,15 @@ func TestVideoDownloadCannotReplaceAnIndependentlyOccupiedDestination(t *testing
 		if err := os.WriteFile(dest, []byte("another recording"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.RemoveAsset(ctx, lec.ID, "video"); !errors.Is(err, ErrStudyConflict) {
+		if _, err := l.RemoveAsset(ctx, lec.ID, "video"); !errors.Is(err, canvas.ErrStudyConflict) {
 			t.Fatalf("removal accessed the active checkpoint: %v", err)
 		}
 		return publish(dest + ".part")
 	})
-	if !errors.Is(err, ErrStudyConflict) {
+	if !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("publishing to an occupied path = %v", err)
 	}
-	rel := lec.Dir + "/" + DownloadedVideoFilename
+	rel := lec.Dir + "/" + courses.DownloadedVideoFilename
 	for file, want := range map[string]string{rel: "another recording", rel + ".part": "completed transfer"} {
 		if got, err := os.ReadFile(l.Abs(file)); err != nil || string(got) != want {
 			t.Fatalf("failed publication changed %s = %q, %v", file, got, err)
@@ -160,7 +162,7 @@ func TestVideoDownloadRecoverySettlesAnInterruptedPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			rel := dir + "/" + DownloadedVideoFilename
+			rel := dir + "/" + courses.DownloadedVideoFilename
 			part := rel + ".part"
 			const payload = "recorded video"
 			if err := root.WriteFile(part, []byte(payload), 0600); err != nil {
@@ -171,19 +173,19 @@ func TestVideoDownloadRecoverySettlesAnInterruptedPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			asset := store.Asset{LectureID: lec.ID, Kind: "video", Path: rel, Bytes: int64(len(payload)), Meta: json.RawMessage("{}")}
-			manifest, err := l.lectureAssetManifest(ctx, root, course, lec, []store.CourseAssetChange{{After: &asset}}, true)
+			manifest, err := l.LectureAssetManifest(ctx, root, course, lec, []store.CourseAssetChange{{After: &asset}}, true)
 			if err != nil {
 				t.Fatal(err)
 			}
-			mirror := l.beginMirror()
+			mirror := l.BeginMirror()
 			publish := func() error {
-				if err := mirror.publishArtifactFile(root, part, rel, true, nil); err != nil {
+				if err := mirror.PublishArtifactFile(root, part, rel, true, nil); err != nil {
 					return err
 				}
-				return mirror.replaceRooted(root, manifest.path, manifest.before, manifest.after)
+				return mirror.ReplaceRooted(root, manifest.Path, manifest.Before, manifest.After)
 			}
 			if committed {
-				err = l.Store.CommitVideoDownload(ctx, mirror.token(), asset, 0, "", publish)
+				err = l.Store.CommitVideoDownload(ctx, mirror.Token(), asset, 0, "", publish)
 			} else {
 				err = publish()
 			}
@@ -193,9 +195,9 @@ func TestVideoDownloadRecoverySettlesAnInterruptedPublication(t *testing.T) {
 			if _, err := Open(l.Root, l.Store); err != nil {
 				t.Fatal(err)
 			}
-			active, absent, wantManifest := part, rel, manifest.before
+			active, absent, wantManifest := part, rel, manifest.Before
 			if committed {
-				active, absent, wantManifest = rel, part, manifest.after
+				active, absent, wantManifest = rel, part, manifest.After
 			}
 			if b, err := root.ReadFile(active); err != nil || string(b) != payload {
 				t.Fatalf("recovered recording = %q, %v", b, err)
@@ -203,7 +205,7 @@ func TestVideoDownloadRecoverySettlesAnInterruptedPublication(t *testing.T) {
 			if _, err := root.Lstat(absent); !os.IsNotExist(err) {
 				t.Fatalf("unexpected second payload remains: %v", err)
 			}
-			if b, err := root.ReadFile(manifest.path); err != nil || !bytes.Equal(b, wantManifest) {
+			if b, err := root.ReadFile(manifest.Path); err != nil || !bytes.Equal(b, wantManifest) {
 				t.Fatalf("recovered inventory disagrees with commit outcome: %v", err)
 			}
 			if b, err := root.ReadFile(checkpoint); err != nil || string(b) != "resume state" || journals(t, l) != 0 {

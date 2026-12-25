@@ -97,6 +97,36 @@ void main() {
     expect(find.text('早间截止'), findsNothing);
   });
 
+  testWidgets('picking tasks pauses and deletes them together', (tester) async {
+    final calls = await pumpPage(tester, const Size(500, 900), [nightly(), morning()], history());
+    await tester.longPress(find.text('每晚复盘'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 项'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing); // rows pick instead of toggling
+    await tester.tap(find.text('早间截止'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 2 项'), findsOneWidget);
+
+    calls.clear();
+    await tester.tap(find.byTooltip('暂停'));
+    await tester.pumpAndSettle();
+    // Only the enabled task changes; picking ends.
+    expect(calls.where((c) => c.$1 != 'GET').map((c) => '${c.$1} ${c.$2} ${c.$3}'), ['PUT /agent/tasks/t1 {enabled: false}']);
+    expect(find.text('已选 2 项'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.checklist_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('全选'));
+    await tester.pumpAndSettle();
+    calls.clear();
+    await tester.tap(find.byTooltip('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除 2 项？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+    expect(calls.where((c) => c.$1 == 'DELETE').map((c) => c.$2), ['/agent/tasks/t1', '/agent/tasks/t2']);
+  });
+
   testWidgets('narrow window: cards with switches open a detail page', (tester) async {
     final calls = await pumpPage(tester, const Size(500, 900), [nightly(), morning()], history());
     expect(find.text('每天 21:30 · 下次 今天 21:30'), findsOneWidget);

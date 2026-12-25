@@ -67,7 +67,7 @@ Future<void> showAssistantSheet(BuildContext context) {
 Future<void> askInSheet(BuildContext context, String prompt) async {
   final a = context.read<AssistantController>();
   if (!a.ready || a.busy) {
-    showSnack(
+    showToast(
       context,
       a.busy ? l10n.quizAssistantBusy : l10n.quizAssistantNotReady,
     );

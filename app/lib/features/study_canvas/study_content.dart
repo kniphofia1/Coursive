@@ -7,6 +7,10 @@ class StudyAnchor {
     required this.objectId,
     required this.kind,
     this.workspaceId = '',
+    this.spaceId = '',
+    this.materialId = '',
+    this.snapshotMaterialId = '',
+    this.snapshotPage = false,
     this.documentId = '',
     this.sourceLectureId = '',
     this.originalPath = '',
@@ -28,18 +32,27 @@ class StudyAnchor {
       fingerprint,
       quote,
       workspaceId,
+      spaceId,
+      materialId,
+      snapshotMaterialId,
       sourceLectureId,
       originalPath;
   final int page, start, end, timeStartMs, timeEndMs;
+  final bool snapshotPage;
   final Rect? region;
+
   /// Selected part of the linked strokes, normalized to their combined bounds.
   final Rect? inkRegion;
   final List<String> strokeIds;
   Map<String, dynamic> json() => {
     'id': id,
-    'object_id': objectId,
+    'objectId': objectId,
     'kind': kind,
-    'workspace_id': workspaceId,
+    'canvasId': workspaceId,
+    if (spaceId.isNotEmpty) 'spaceId': spaceId,
+    if (materialId.isNotEmpty) 'materialId': materialId,
+    if (snapshotPage) 'snapshotPage': true,
+    if (snapshotMaterialId.isNotEmpty) 'snapshotMaterialId': snapshotMaterialId,
     'document_id': documentId,
     'source_lecture_id': sourceLectureId,
     'original_path': originalPath,
@@ -52,20 +65,29 @@ class StudyAnchor {
     'quote': quote,
     if (region != null)
       'region': [region!.left, region!.top, region!.width, region!.height],
-    if (inkRegion case final r?) 'ink_region': [r.left, r.top, r.width, r.height],
+    if (inkRegion case final r?)
+      'ink_region': [r.left, r.top, r.width, r.height],
     'stroke_ids': strokeIds,
   };
   factory StudyAnchor.fromJson(Map m, {Rect? inkRegion}) {
     Rect? readRect(dynamic value) => switch (value) {
-      [num x, num y, num w, num h] =>
-        Rect.fromLTWH(x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble()),
+      [num x, num y, num w, num h] => Rect.fromLTWH(
+        x.toDouble(),
+        y.toDouble(),
+        w.toDouble(),
+        h.toDouble(),
+      ),
       _ => null,
     };
     return StudyAnchor(
       id: '${m['id']}',
-      objectId: '${m['object_id']}',
+      objectId: '${m['objectId']}',
       kind: m['kind'] == 'pdfdoc' ? 'pdf' : '${m['kind']}',
-      workspaceId: '${m['workspace_id'] ?? ''}',
+      workspaceId: '${m['canvasId'] ?? ''}',
+      spaceId: m['spaceId'] ?? '',
+      materialId: m['materialId'] ?? '',
+      snapshotPage: m['snapshotPage'] == true,
+      snapshotMaterialId: m['snapshotMaterialId'] ?? '',
       documentId: '${m['document_id'] ?? ''}',
       sourceLectureId: '${m['source_lecture_id'] ?? ''}',
       originalPath: '${m['original_path'] ?? ''}',
@@ -194,7 +216,9 @@ class StudyConnection {
     '${m['to']}',
     '${m['label']}',
     color: (m['color'] as num?)?.toInt() ?? 0,
-    direction: const {'both', 'none'}.contains(m['direction']) ? m['direction'] as String : 'forward',
+    direction: const {'both', 'none'}.contains(m['direction'])
+        ? m['direction'] as String
+        : 'forward',
     showLabel: m['show_label'] == true,
     fromEdge: StudyCardEdge.values
         .where((edge) => edge.name == m['from_edge'])

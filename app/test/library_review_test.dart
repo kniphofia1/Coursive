@@ -139,13 +139,14 @@ void main() {
     var review = <String, dynamic>{'state': 'none', 'suggestions': []};
     Future<dynamic> call(String m, String p, [Object? b]) async {
       calls.add((m, p));
-      if (m == 'POST')
+      if (m == 'POST') {
         review = {
           'state': 'running',
           'completed': 1,
           'total': 3,
           'suggestions': [],
         };
+      }
       if (m == 'DELETE') review = {...review, 'state': 'cancelled'};
       return review;
     }

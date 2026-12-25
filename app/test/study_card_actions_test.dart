@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:coursive/l10n/l10n.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'support/study_canvas.dart' as fixture;
 import 'support/study_ink.dart' show sheet;
@@ -38,6 +39,164 @@ class _CropApi extends ToolsApi {
 }
 
 void main() {
+  testWidgets(
+    'a spreadsheet paste keeps an empty last cell but drops the final line break',
+    (t) async {
+      final source = card(type: 'knowledge')
+        ..blocks = [
+          StudyBlock(type: 'table', columns: ['A', 'B']),
+        ];
+      final key = await fixture.open(
+        t,
+        fixture.FixtureApi((sheet()..cards.add(source)).json()),
+      );
+      final doc = key.currentState!.document!;
+      await t.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('study-card/source')),
+          matching: find.byTooltip(l10n.studyCardMore),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.studyCardEditKnowledge));
+      await t.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      final fields = find.descendant(
+        of: dialog,
+        matching: find.byType(TextField),
+      );
+      await t.enterText(fields.last, '名称\t成绩\r\n甲\t89\r\n乙\t\r\n');
+      await t.tap(find.widgetWithText(FilledButton, '保存'));
+      await t.pumpAndSettle();
+      expect(dialog, findsNothing);
+      final block = doc.cards.single.blocks.single;
+      expect(block.columns, ['名称', '成绩']);
+      expect(block.rows, [
+        ['甲', '89'],
+        ['乙', ''],
+      ]);
+      await fixture.close(t);
+    },
+  );
+
+  testWidgets(
+    'a knowledge exercise validates the combined size and keeps all three fields',
+    (t) async {
+      final source = card(type: 'knowledge')
+        ..blocks = [
+          StudyBlock(type: 'exercise', text: 'Q', hint: 'H', answer: 'A'),
+        ];
+      final key = await fixture.open(
+        t,
+        fixture.FixtureApi((sheet()..cards.add(source)).json()),
+      );
+      final doc = key.currentState!.document!;
+      final frame = find.byKey(const ValueKey('study-card/source'));
+      Future<void> edit() async {
+        await t.tap(find.descendant(of: frame, matching: find.byTooltip(l10n.studyCardMore)));
+        await t.pumpAndSettle();
+        await t.tap(find.text(l10n.studyCardEditKnowledge));
+        await t.pumpAndSettle();
+      }
+
+      final submit = find.widgetWithText(FilledButton, '保存');
+      await edit();
+      await t.tap(submit);
+      await t.pumpAndSettle();
+      expect(doc.canUndo, isFalse);
+      await edit();
+      final dialog = find.byType(AlertDialog);
+      final fields = find.descendant(
+        of: dialog,
+        matching: find.byType(TextField),
+      );
+      final large = '大' * 16000;
+      await t.enterText(fields.last, large);
+      await t.tap(submit);
+      await t.pumpAndSettle();
+      expect(dialog, findsOneWidget);
+      expect(t.widget<TextField>(fields.last).controller!.text, large);
+      expect(t.widget<TextField>(fields.at(1)).controller!.text, 'Q');
+      expect(t.widget<TextField>(fields.at(2)).controller!.text, 'H');
+      expect(doc.canUndo, isFalse);
+      await t.enterText(fields.last, '解答');
+      await t.tap(submit);
+      await t.pumpAndSettle();
+      expect(doc.cards.single.blocks.single.answer, '解答');
+      expect(doc.debugUndoDepth, 1);
+      await fixture.close(t);
+    },
+  );
+
+  for (final bad in ['ragged', 'rows', 'bytes', 'valid']) {
+    testWidgets('knowledge table edit stays in place until valid ($bad)', (
+      t,
+    ) async {
+      final source = card(type: 'knowledge')
+        ..blocks = [
+          StudyBlock(
+            type: 'table',
+            columns: ['A', 'B'],
+            rows: [
+              ['old', '0'],
+            ],
+          ),
+        ];
+      final doc = sheet()..cards.add(source);
+      addTearDown(doc.dispose);
+      final api = fixture.FixtureApi(doc.json());
+      final state = (await fixture.open(t, api)).currentState!;
+      final d = state.document!;
+      final frame = find.byKey(const ValueKey('study-card/source'));
+      await t.tap(find.descendant(of: frame, matching: find.byTooltip(l10n.studyCardMore)));
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.studyCardEditKnowledge));
+      await t.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      final fields = find.descendant(
+        of: dialog,
+        matching: find.byType(TextField),
+      );
+      final submit = find.widgetWithText(FilledButton, '保存');
+      expect(fields, findsNWidgets(2));
+      await t.enterText(fields.first, '课后整理');
+      const corrected = 'A\tB\nnew\t42';
+      final value = switch (bad) {
+        'ragged' => 'A\tB\nnew',
+        'rows' => 'A\tB\n${List.filled(31, 'one\ttwo').join('\n')}',
+        'bytes' => 'A\tB\n${'字' * 2667}\t42',
+        _ => corrected,
+      };
+      await t.enterText(fields.last, value);
+      await t.tap(submit);
+      await t.pumpAndSettle();
+      if (bad != 'valid') {
+        expect(dialog, findsOneWidget);
+        expect(t.widget<TextField>(fields.first).controller!.text, '课后整理');
+        expect(t.widget<TextField>(fields.last).controller!.text, value);
+        expect(d.cards.single.title, '示例');
+        expect(d.canUndo, isFalse);
+        await t.enterText(fields.last, corrected);
+        await t.tap(submit);
+        await t.pumpAndSettle();
+      }
+      expect(dialog, findsNothing);
+      expect(d.cards.single.title, '课后整理');
+      expect(d.cards.single.blocks.single.rows.single, ['new', '42']);
+      expect(d.debugUndoDepth, 1);
+      expect(await state.flush(), isTrue);
+      expect(
+        StudyDocument.fromJson(api.doc).cards.single.blocks.single.rows.single,
+        ['new', '42'],
+      );
+      await d.undo();
+      expect(d.cards.single.title, '示例');
+      expect(d.cards.single.blocks.single.rows.single, ['old', '0']);
+      await t.pump(const Duration(milliseconds: 500));
+      await fixture.close(t);
+    });
+  }
+
   testWidgets('canvas tools highlight only their glyphs and retain their full touch targets', (t) async {
     final capture = GlobalKey();
     final key = await fixture.open(

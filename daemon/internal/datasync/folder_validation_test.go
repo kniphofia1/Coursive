@@ -46,15 +46,17 @@ func TestFolderRejectsLegacyDestinationInCurrentManifest(t *testing.T) {
 			remote := t.TempDir()
 			a, ar := folderFixture(t)
 			b, br := folderFixture(t)
-			writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"pilot"}`)
+			writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"pilot"}`)
 			configureTest(t, a, remote)
 			configureTest(t, b, remote)
 			runFolderTest(t, a)
-			editFolderManifest(t, remote, a.cfg.DeviceID, func(m *folderManifest) { m.Files[path] = m.Files["library/courses/pilot/course.json"] })
+			editFolderManifest(t, remote, a.cfg.DeviceID, func(m *folderManifest) {
+				m.Files[path] = m.Files["library/"+testContent+"courses/pilot/course.json"]
+			})
 			if _, err := b.Sync(t.Context()); err == nil {
 				t.Fatal("accepted forbidden path", path)
 			}
-			if _, err := os.Stat(filepath.Join(br, "courses/pilot/course.json")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(br, testContent+"courses/pilot/course.json")); !os.IsNotExist(err) {
 				t.Fatal("partially applied", err)
 			}
 		})
@@ -63,7 +65,7 @@ func TestFolderRejectsLegacyDestinationInCurrentManifest(t *testing.T) {
 func TestFolderRefusesMalformedCourseIndex(t *testing.T) {
 	a, ar := folderFixture(t)
 	configureTest(t, a, t.TempDir())
-	writeFolderTest(t, ar, "courses/pilot/course.json", "invalid")
+	writeFolderTest(t, ar, testSpace+"space.json", "invalid")
 	if _, err := a.Sync(t.Context()); err == nil {
 		t.Fatal("published malformed course index")
 	}
@@ -80,18 +82,18 @@ func TestFolderRejectsOversizedGenerationBeforeObjectRead(t *testing.T) {
 			remote := t.TempDir()
 			a, ar := folderFixture(t)
 			b, br := folderFixture(t)
-			writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+			writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 			configureTest(t, a, remote)
 			configureTest(t, b, remote)
 			runFolderTest(t, a)
 			editFolderManifest(t, remote, a.cfg.DeviceID, func(m *folderManifest) {
 				for i, size := range tc.sizes {
 					e := Entry{Hash: strings.Repeat(string(rune('a'+i)), 64), Size: size}
-					p := "library/courses/pilot/video" + string(rune('a'+i)) + ".mp4"
+					p := "library/" + testContent + "courses/pilot/video" + string(rune('a'+i)) + ".mp4"
 					if tc.alternative {
-						v := m.Files["library/courses/pilot/course.json"]
+						v := m.Files["library/"+testContent+"courses/pilot/course.json"]
 						v.Frontier = []operation{{v.Entry, v.Clock}, {e, map[string]uint64{"remote": 1}}}
-						m.Files["library/courses/pilot/course.json"] = v
+						m.Files["library/"+testContent+"courses/pilot/course.json"] = v
 					} else {
 						m.Files[p] = folderEntry{Entry: e, Clock: map[string]uint64{"remote": 1}}
 					}
@@ -101,7 +103,7 @@ func TestFolderRejectsOversizedGenerationBeforeObjectRead(t *testing.T) {
 			if err == nil || (!strings.Contains(err.Error(), "大小") && !strings.Contains(err.Error(), "暂存")) {
 				t.Fatalf("must reject budget before opening missing object, got %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(br, "courses/pilot/course.json")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(br, testContent+"courses/pilot/course.json")); !os.IsNotExist(err) {
 				t.Fatal("partial generation installed")
 			}
 			staging, _ := filepath.Glob(filepath.Join(b.Roots.Data, "folder-stage-*"))
@@ -115,23 +117,23 @@ func TestFolderCourseRecordsRoundTrip(t *testing.T) {
 	remote := t.TempDir()
 	a, ar := folderFixture(t)
 	b, br := folderFixture(t)
-	writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
+	writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
 	quiz := `{"quiz":{"course_id":"local-pilot"},"attempts":[]}`
 	chat := "{\"type\":\"session\",\"id\":\"shared\"}\n{\"id\":\"first\"}\n"
-	writeFolderTest(t, ar, "quizzes/shared.json", quiz)
+	writeFolderTest(t, ar, testSpace+"quizzes/shared.json", quiz)
 	writeFolderTest(t, a.Roots.Data, "agent/sessions-meta.json", `{"shared":{"course_id":"local-pilot","kind":"course"}}`)
-	writeFolderTest(t, a.Roots.Data, "agent/sessions/shared.jsonl", chat)
+	putTranscript(t, ar, "shared", chat)
 	configureTest(t, a, remote)
 	configureTest(t, b, remote)
 	runFolderTest(t, a)
 	runFolderTest(t, b)
 	runFolderTest(t, b)
-	assertFolderBytes(t, br, "quizzes/shared.json", quiz)
-	assertFolderBytes(t, b.Roots.Data, "agent/sessions/shared.jsonl", chat)
-	writeFolderTest(t, a.Roots.Data, "agent/sessions/shared-other.jsonl", "{\"type\":\"session\",\"id\":\"other\"}\n")
+	assertFolderBytes(t, br, testSpace+"quizzes/shared.json", quiz)
+	assertFolderBytes(t, br, testTranscript("shared"), chat)
+	putTranscript(t, ar, "other", "{\"type\":\"session\",\"id\":\"other\"}\n")
 	runFolderTest(t, a)
 	runFolderTest(t, b)
-	assertFolderBytes(t, b.Roots.Data, "agent/sessions/shared-other.jsonl", "{\"type\":\"session\",\"id\":\"other\"}\n")
+	assertFolderBytes(t, br, testTranscript("other"), "{\"type\":\"session\",\"id\":\"other\"}\n")
 }
 
 func TestFolderScanFailureDoesNotPublishDeletion(t *testing.T) {
@@ -140,8 +142,8 @@ func TestFolderScanFailureDoesNotPublishDeletion(t *testing.T) {
 			remote := t.TempDir()
 			a, ar := folderFixture(t)
 			b, br := folderFixture(t)
-			writeFolderTest(t, ar, "courses/pilot/course.json", `{"id":"local-pilot"}`)
-			writeFolderTest(t, ar, "courses/pilot/notes/note.md", "keep")
+			writeFolderTest(t, ar, testContent+"courses/pilot/course.json", `{"id":"local-pilot"}`)
+			writeFolderTest(t, ar, testContent+"courses/pilot/notes/note.md", "keep")
 			configureTest(t, a, remote)
 			configureTest(t, b, remote)
 			runFolderTest(t, a)
@@ -151,15 +153,15 @@ func TestFolderScanFailureDoesNotPublishDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			blocked := filepath.Join(ar, "courses/pilot/notes")
+			blocked := filepath.Join(ar, testContent+"courses/pilot/notes")
 			switch blockedKind {
 			case "note file":
 				blocked = filepath.Join(blocked, "note.md")
-				writeFolderTest(t, ar, "courses/pilot/notes/note.md", "new size forces rehash")
+				writeFolderTest(t, ar, testContent+"courses/pilot/notes/note.md", "new size forces rehash")
 			case "quizzes directory":
-				blocked = filepath.Join(ar, "quizzes")
+				blocked = filepath.Join(ar, testSpace+"quizzes")
 			case "sessions directory":
-				blocked = filepath.Join(a.Roots.Data, "agent", "sessions")
+				blocked = filepath.Join(ar, testSpace, "conversations")
 			}
 			if blockedKind != "note file" {
 				if err := os.MkdirAll(blocked, 0700); err != nil {
@@ -186,7 +188,7 @@ func TestFolderScanFailureDoesNotPublishDeletion(t *testing.T) {
 				t.Fatal("failed scan changed published manifest", err)
 			}
 			runFolderTest(t, b)
-			assertFolderBytes(t, br, "courses/pilot/notes/note.md", "keep")
+			assertFolderBytes(t, br, testContent+"courses/pilot/notes/note.md", "keep")
 		})
 	}
 }
@@ -219,11 +221,11 @@ func TestFolderRecordMergeBoundsAllVersions(t *testing.T) {
 	defer root.Close()
 	a := Entry{Hash: strings.Repeat("a", 64), Size: 20 << 20}
 	b := Entry{Hash: strings.Repeat("b", 64), Size: 20 << 20}
-	entries := map[string]folderEntry{"library/quizzes/q.json": {Entry: a, Frontier: []operation{{Entry: a}, {Entry: b}}}}
+	entries := map[string]folderEntry{"library/" + testSpace + "quizzes/q.json": {Entry: a, Frontier: []operation{{Entry: a}, {Entry: b}}}}
 	if err := (&Service{}).mergeFolderRecords(context.Background(), &folderStorage{&LocalFolder{root}}, entries, map[string]error{}); err == nil || !strings.Contains(err.Error(), "大小") {
 		t.Fatal("oversized merge should stop before opening objects", err)
 	}
-	if len(entries["library/quizzes/q.json"].Frontier) != 2 {
+	if len(entries["library/"+testSpace+"quizzes/q.json"].Frontier) != 2 {
 		t.Fatal("oversized merge dropped conflict versions")
 	}
 }

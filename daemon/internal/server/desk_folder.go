@@ -5,18 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
-	"strings"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 type deskFolderInput struct {
-	Kinds   []string               `json:"kinds,omitempty"`
-	Request string                 `json:"request_id,omitempty"`
-	Canvas  string                 `json:"canvas_id,omitempty"`
-	Paths   []string               `json:"paths,omitempty"`
-	Subdir  string                 `json:"target_subdir,omitempty"`
-	Ops     []library.DeskFolderOp `json:"ops,omitempty"`
+	Kinds   []string             `json:"kinds,omitempty"`
+	Request string               `json:"request_id,omitempty"`
+	Canvas  string               `json:"canvas_id,omitempty"`
+	Paths   []string             `json:"paths,omitempty"`
+	Subdir  string               `json:"target_subdir,omitempty"`
+	Ops     []board.DeskFolderOp `json:"ops,omitempty"`
 }
 
 func (s *Server) deskPrivateRoots() []string {
@@ -33,11 +32,11 @@ func (s *Server) stageDeskFolder(w http.ResponseWriter, r *http.Request, g appGr
 	q.Canvas = g.Canvas
 	nonce := q.Request
 	q.Request = ""
-	if !library.ValidDeskFolderRequest(q.Subdir, q.Ops) {
-		return nil, library.ErrStudyInvalid
+	if !board.ValidDeskFolderRequest(q.Subdir, q.Ops) {
+		return nil, board.ErrStudyInvalid
 	}
 	if name == "import_materials" && (len(q.Ops) != 0 || len(q.Paths) == 0 || len(q.Paths) > 32) || name == "organize_folder" && (len(q.Ops) == 0 || len(q.Paths) > 0 || q.Subdir != "") {
-		return nil, library.ErrStudyInvalid
+		return nil, board.ErrStudyInvalid
 	}
 	a, e := s.registerAppAction(g, name, nonce, q)
 	if e != nil {
@@ -47,7 +46,7 @@ func (s *Server) stageDeskFolder(w http.ResponseWriter, r *http.Request, g appGr
 		return s.actionStatus(a), nil
 	}
 	id, hash := a.folderIdentity()
-	recorded, done, e := s.Lib.CompletedDeskFolder(q.Canvas, id, hash)
+	recorded, done, e := s.Lib.Boards.CompletedDeskFolder(q.Canvas, id, hash)
 	if e != nil {
 		delete(s.bridge.actions, a.ID)
 		return nil, e
@@ -57,7 +56,7 @@ func (s *Server) stageDeskFolder(w http.ResponseWriter, r *http.Request, g appGr
 		return s.actionStatus(a), nil
 	}
 	if name == "import_materials" {
-		a.ImportSources, e = library.PlanDeskImport(r.Context(), q.Paths, s.deskPrivateRoots())
+		a.ImportSources, e = board.PlanDeskImport(r.Context(), q.Paths, s.deskPrivateRoots())
 		if e != nil {
 			delete(s.bridge.actions, a.ID)
 			return nil, e
@@ -83,7 +82,7 @@ func (a *appAction) folderIdentity() (string, string) {
 	identity, _ := json.Marshal([]string{a.Target, a.Name, a.Nonce})
 	return digest(identity), digest(a.Input)
 }
-func setFolderReceipt(a *appAction, r library.DeskFolderReceipt) {
+func setFolderReceipt(a *appAction, r board.DeskFolderReceipt) {
 	a.Receipt = map[string]any{"canvas_id": r.Canvas, "request_id": r.ID, "created_at": r.CreatedAt, "changes": r.Changes, "complete": r.Complete}
 	a.State = "accepted"
 	a.Approved = true
@@ -97,14 +96,14 @@ func (s *Server) applyDeskFolder(ctx context.Context, a *appAction) error {
 		return e
 	}
 	id, hash := a.folderIdentity()
-	receipt, e := s.Lib.ApplyDeskFolderRequest(ctx, q.Canvas, id, hash, q.Subdir, a.ImportSources, q.Ops, s.deskPrivateRoots())
+	receipt, e := s.Lib.Boards.ApplyDeskFolderRequest(ctx, q.Canvas, id, hash, q.Subdir, a.ImportSources, q.Ops, s.deskPrivateRoots())
 	if e != nil && len(receipt.Changes) == 0 {
 		return studyError(e)
 	}
-	var links []library.LectureAttachment
+	var links []board.LectureAttachment
 	if a.Name == "attach_lecture_materials" {
 		var err error
-		links, err = s.Lib.BindDeskLectureMaterials(ctx, receipt, q.Kinds)
+		links, err = s.Lib.Courses.BindDeskLectureMaterials(ctx, receipt, q.Kinds)
 		if err != nil {
 			return err
 		}
@@ -112,7 +111,11 @@ func (s *Server) applyDeskFolder(ctx context.Context, a *appAction) error {
 	setFolderReceipt(a, receipt)
 	if a.Name == "attach_lecture_materials" {
 		a.Receipt["materials"] = links
-		a.Receipt["lecture_id"] = strings.TrimPrefix(a.Target, "lec:")
+		_, lecture, err := s.Lib.Boards.ResolveCanvas(a.Target)
+		if err != nil {
+			return err
+		}
+		a.Receipt["lecture_id"] = lecture
 	}
 	if e != nil {
 		a.Receipt["partial"] = true
@@ -133,7 +136,7 @@ func (s *Server) notifyDeskFolder(canvas string) {
 	}
 }
 func (s *Server) undoFolder(ctx context.Context, id string) (any, error) {
-	r, e := s.Lib.UndoDeskFolder(ctx, id)
+	r, e := s.Lib.Boards.UndoDeskFolder(ctx, id)
 	if e != nil {
 		return nil, studyError(e)
 	}
@@ -150,5 +153,5 @@ func (s *Server) folderUndoHistory(_ http.ResponseWriter, r *http.Request) (any,
 	if _, e := deskCtx(r.Context(), kind, id); e != nil {
 		return nil, e
 	}
-	return s.Lib.DeskFolderHistory(r.Context(), focusCanvas(deskFocus{kind: kind, id: id}))
+	return s.Lib.Boards.DeskFolderHistory(r.Context(), s.focusCanvas(deskFocus{kind: kind, id: id}))
 }

@@ -29,6 +29,6 @@ The fetch alone leaves a race before the save. The additional precondition close
 
 ## Links
 
-- [Guarded note writes](../../daemon/internal/library/notes.go)
+- [Guarded note writes](../../daemon/internal/courses/notes.go)
 - [Real file and index regression](../../daemon/internal/library/outline_note_test.go)
 - [Assistant operation regression](../../agent/src/workspace-writes.test.mjs)

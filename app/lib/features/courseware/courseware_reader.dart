@@ -42,10 +42,13 @@ Future<(CoursewareFile, String)> loadParsedCourseware(
     }
   }
   if (f == null) throw Exception(l10n.coursewareGone);
-  return readPreparedCourseware(api,f);
+  return readPreparedCourseware(api, f);
 }
 
-Future<(CoursewareFile,String)> readPreparedCourseware(Api api,CoursewareFile f) async {
+Future<(CoursewareFile, String)> readPreparedCourseware(
+  Api api,
+  CoursewareFile f,
+) async {
   if (!f.parsed) throw Exception(l10n.coursewareNotParsed);
   final res = await http.get(Uri.parse(api.fileUrl(f.mdPath)));
   if (res.statusCode != 200) {
@@ -93,11 +96,13 @@ class _CoursewareReaderPage extends StatefulWidget {
 }
 
 class _CoursewareReaderPageState extends State<_CoursewareReaderPage> {
-  late final _data = widget.preparedBy != null ? readPreparedCourseware(widget.preparedBy!,widget.file) : loadParsedCourseware(
-    context.read<AppState>().api,
-    widget.lectureId,
-    widget.file.path,
-  );
+  late final _data = widget.preparedBy != null
+      ? readPreparedCourseware(widget.preparedBy!, widget.file)
+      : loadParsedCourseware(
+          context.read<AppState>().api,
+          widget.lectureId,
+          widget.file.path,
+        );
   final _reader = MdReaderController();
   bool _search = false;
 
@@ -254,4 +259,52 @@ class _CoursewareReaderPageState extends State<_CoursewareReaderPage> {
       ),
     );
   }
+}
+
+/// Text and Markdown attachments share the courseware reader's document,
+/// search and selection behavior, without bookmarks or remote resource loads.
+class CoursewarePreview extends StatefulWidget {
+  const CoursewarePreview(this.text, {super.key});
+  final String text;
+  @override
+  State<CoursewarePreview> createState() => _CoursewarePreviewState();
+}
+
+class _CoursewarePreviewState extends State<CoursewarePreview> {
+  late final doc = MdDoc(widget.text);
+  final controller = MdReaderController();
+  bool search = false;
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      if (search)
+        ReaderSearchBar(
+          doc: doc,
+          controller: controller,
+          onClose: () => setState(() => search = false),
+        )
+      else
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: IconButton(
+            tooltip: l10n.studySearchPaper,
+            onPressed: () => setState(() => search = true),
+            icon: const Icon(Icons.search),
+          ),
+        ),
+      Expanded(
+        child: MarkdownReader(
+          doc: doc,
+          controller: controller,
+          allowRemoteImages: false,
+        ),
+      ),
+    ],
+  );
 }

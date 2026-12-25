@@ -12,8 +12,9 @@ String studyVisualFingerprint(Map source, {int quarterTurns = 0}) =>
     jsonEncode([source['image_path'], source['anchor'], quarterTurns % 4]);
 
 bool studyVisualBindingChanged(String id, Map before, Map after) {
-  if (id == 'selected-ink')
+  if (id == 'selected-ink') {
     return jsonEncode(before['selection']) != jsonEncode(after['selection']);
+  }
   final object = id == 'lecture-video'
       ? 'lecture'
       : id.replaceFirst(RegExp(r'^object-'), '');

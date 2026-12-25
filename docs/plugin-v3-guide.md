@@ -79,14 +79,14 @@ A page is a declarative document the app renders natively; the plugin ships no U
 - Node types are the DSL v1 whitelist of spec 0032 (`column`, `row`, `card`, `text`, `button`, `input`, `list`, `table`, `tabs`, `timeline`, …). Limits: depth 24, 2000 nodes, 20 000 characters per text, 256 KB per document.
 - `"${path}"` binds a value of the view state (and, in a slot, `context.*`); a binding with no value renders empty.
 - Every `button.action` must name a declared action; the installer refuses one that does not.
-- A slot puts a document on a host surface. The host catalog is `course.detail.sections` (mode `list`), with `context.course_id`, and `canvas.toolbar.tools` (mode `list`), shown in the study canvas's 插件 sheet with `context.lecture_id`, `context.canvas_revision`, `context.canvas_x`/`canvas_y` (the view centre in canvas units) and `context.canvas_objects` (`[{id, revision}]` of this plugin's objects only). The [template](../agent/plugins/_template/package.json) also demonstrates these learning slots.
+- The [manifest schema](schemas/plugin-manifest.v3.schema.json) defines installable slot targets and modes. The app renders course detail, canvas toolbar and learning contributions on their respective surfaces. A recognized target without an active outlet remains dormant. The materials surface `pack.sources` is outside this manifest catalog. The [template](../agent/plugins/_template/package.json) demonstrates these learning slots.
 
 | Target | Mode | Host data and interaction |
 |---|---|---|
 | `selection.actions` | list | Send only `{"selection":{"ref":"context.selection"}}` in button args. The value is the current [selection](specs/0042-learning-selections-and-plugin-services.md). |
 | `canvas.card.actions` | list | Card id, type, title and canvas revision. |
 | `canvas.card.renderer` | keyed | Set the object's `content.data.renderer` to the slot id. The host adds the owner prefix. Bind to `context.object`. |
-| `canvas.overlay` | list | Passive status over the canvas. No action or pen handling. |
+| `canvas.overlay` | list | Passive status over the canvas. Hidden until the learner opens it from the canvas command panel, and closed with its close button. No action or pen handling. |
 
 The first three require `library.read`. Declare `library.write` for changes and use the proposal and canvas transaction paths. Read `GET /api/plugins/resolved` from a host client for effective state, grants, available providers and each plugin's resolution. A missing optional service leaves the contribution usable. A missing required service blocks it.
 - A button binds a context value as an argument with `{"ref": "context.canvas_revision"}`.
@@ -175,7 +175,7 @@ To try a package in the app, turn on 允许第三方插件 and install it from i
 
 [Decision 0035](decisions/0035-plugin-api-versions-and-deprecation.md) is the policy:
 
-- **API Version** `3.1.0` adds [learning selections, canvas slots and optional media source capabilities](specs/0042-learning-selections-and-plugin-services.md). Use `^3.1.0` for packages that need them. The host still accepts plugins pinned to `3.0.0`. A package declares the range it builds against in `coursive.api` (`^3.0.0`); a host refuses a package whose range it does not satisfy, with the reason.
+- **API Version** `3.1.0` adds [learning selections, canvas slots and optional media source capabilities](specs/0042-learning-selections-and-plugin-services.md). Use `^3.1.0` for packages that need them. Within 3.x the host interprets the original `3.0.0` pin as `^3.0.0`. Other bare versions match exactly. A package declares the range it builds against in `coursive.api` (`^3.0.0`); a host refuses a package whose range it does not satisfy, with the reason.
 - **Minimum Host Version** for v3 packages is the first release that reads v3 manifests in the assistant host (#56). `validate-plugin.mjs --host x.y.z` answers whether a host would accept a range.
 - Within a major version, changes only add optional fields, node types, slot targets or permissions. Removing or changing the meaning of a field takes a new major.
 - v1 (`engine: ^1.0.0`) packages are deprecated, not removed. They keep installing and running until v1 support is removed in a major host release announced at least one minor release ahead, with the validator naming the v3 home of every v1 field.

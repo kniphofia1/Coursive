@@ -12,10 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 const coursewareChildRoot = "COURSIVE_TEST_COURSEWARE_EXIT_ROOT"
+
 const coursewareChildExitCode = 37
 
 func TestCoursewareStageSurvivesLiveReopenAndCleansAfterProcessExit(t *testing.T) {
@@ -67,7 +70,7 @@ func TestCoursewareStageSurvivesLiveReopenAndCleansAfterProcessExit(t *testing.T
 		t.Fatal("a second parser reached the input while the first held its lease")
 		return 0, "", nil
 	})
-	if changed || !errors.Is(err, ErrStudyConflict) {
+	if changed || !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("second parse = %t, %v", changed, err)
 	}
 	stop()
@@ -88,7 +91,7 @@ func TestCoursewareStageSurvivesLiveReopenAndCleansAfterProcessExit(t *testing.T
 	if b, err := os.ReadFile(l.Abs(a.Path)); err != nil || string(b) != "original input" {
 		t.Fatalf("original = %q, %v", b, err)
 	}
-	if pending, err := reopened.CoursewareNeedingParse(t.Context(), "one", false); err != nil || len(pending) != 1 {
+	if pending, err := reopened.CoursewareNeedingParse(t.Context(), "one"); err != nil || len(pending) != 1 {
 		t.Fatalf("retry candidates = %v, %v", pending, err)
 	}
 	changed, err = reopened.GenerateCourseware(t.Context(), a, 1024, func(_, output string) (int, string, error) {
@@ -222,21 +225,21 @@ func TestInterruptedCoursewareMoveIsSettledBeforeDiscardingStage(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer root.Close()
-			m := l.beginMirror()
-			m.j.CoursewareStage = parseCoursewareStage.stagePath(filepath.ToSlash(filepath.Dir(a.Path)), m.token())
-			staged := m.j.CoursewareStage + "/output"
+			m := l.BeginMirror()
+			m.J.CoursewareStage = courses.ParseCoursewareStage.StagePath(filepath.ToSlash(filepath.Dir(a.Path)), m.Token())
+			staged := m.J.CoursewareStage + "/output"
 			if _, _, err := writeCoursewareFixture(l.Abs(staged), originalParseText); err != nil {
 				t.Fatal(err)
 			}
-			if err := root.Mkdir(ParsedDir(a.Path), 0o700); err != nil {
+			if err := root.Mkdir(canvas.ParsedDir(a.Path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			to := ParsedDir(a.Path) + "/" + m.token()
-			if err := m.move(root, staged, to); err != nil {
+			to := canvas.ParsedDir(a.Path) + "/" + m.Token()
+			if err := m.Move(root, staged, to); err != nil {
 				t.Fatal(err)
 			}
 			if scenario == "roll back move" {
-				file := l.journalPath(m.token())
+				file := l.journalPath(m.Token())
 				raw, err := os.ReadFile(file)
 				if err != nil {
 					t.Fatal(err)
@@ -249,13 +252,13 @@ func TestInterruptedCoursewareMoveIsSettledBeforeDiscardingStage(t *testing.T) {
 				if err := root.RemoveAll(to); err != nil {
 					t.Fatal(err)
 				}
-				if err := root.RemoveAll(m.j.CoursewareStage); err != nil {
+				if err := root.RemoveAll(m.J.CoursewareStage); err != nil {
 					t.Fatal(err)
 				}
 			}
 			committed := scenario == "keep committed output"
 			if committed {
-				if _, err := l.Store.DB.ExecContext(ctx, "INSERT INTO mirror_commits(token, at) VALUES(?, ?)", m.token(), time.Now().Unix()); err != nil {
+				if _, err := l.Store.DB.ExecContext(ctx, "INSERT INTO mirror_commits(token, at) VALUES(?, ?)", m.Token(), time.Now().Unix()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -263,7 +266,7 @@ func TestInterruptedCoursewareMoveIsSettledBeforeDiscardingStage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := root.Stat(m.j.CoursewareStage); !os.IsNotExist(err) || journals(t, reopened) != 0 {
+			if _, err := root.Stat(m.J.CoursewareStage); !os.IsNotExist(err) || journals(t, reopened) != 0 {
 				t.Fatalf("stage or journal remains: %v", err)
 			}
 			if committed {

@@ -1,9 +1,7 @@
 # Obsidian export
 
-> Historical contract. Folder sync handles course-file transfers. Existing vault files stay in their destination.
-
 Artifact-Version: 1
-Status: Superseded by 0023
+Status: Approved
 
 ## Intent
 
@@ -14,24 +12,26 @@ Constraints: the library stays the source of truth; nothing the user wrote in th
 ## Contract
 
 - `POST /api/library/obsidian` with `{"vault": <absolute path>, "folder": <relative folder, default "Coursive">}`; an empty `vault` uses the saved settings. Rejects (400) a relative or missing vault, a folder that is absolute or leaves the vault, and any target that overlaps the library root. Returns `{root, written, unchanged, removed, conflicts[], vault}`; `vault` tells whether the target holds `.obsidian/`.
-- Settings `obsidian.vault`, `obsidian.folder`, `obsidian.auto`. With `obsidian.auto`, saving or deleting a note triggers an export about 3 s later (bursts coalesce; at most one automatic export runs, with one follow-up queued; settings are read when it starts) and publishes SSE `obsidian_exported` `{result, error?}`.
+- Settings `obsidian.vault`, `obsidian.folder`, `obsidian.auto`, and the shared `knowledge.scope` ([decision 0122](../decisions/0122-restore-knowledge-integrations.md)): `{courses: [course ids], skip_transcripts}`, where an empty `courses` covers every course, including later ones. Courses outside the scope and, with `skip_transcripts`, the `转写稿/` pages are not produced, so the stale-file rule below removes their unedited files. Notes outside any course are always exported. Saving the scope queues the automatic export. With `obsidian.auto`, saving or deleting a note triggers an export about 3 s later (bursts coalesce; at most one automatic export runs, with one follow-up queued; settings are read when it starts) and publishes SSE `obsidian_exported` `{result, error?}`.
 - Layout under `<vault>/<folder>/`: `课程库.md`, the one index (per course: details, lectures with links to their transcript and notes, course notes, schedule), and one folder per course named like its library folder, holding only `笔记/` and `转写稿/`. `笔记/` has one folder per lecture named like the lecture folder (so dated and sorted by time) with that lecture's notes as `<title>.md` and an `附件/` folder for the slides, figures and courseware files they link to (copied, never hard-linked, so vault edits cannot reach the library), plus `课程笔记/` for notes of the whole course. `转写稿/<lecture>.md` holds the lecture properties, outline, notes, schedule and courseware, then the transcript. Loose notes go to `未归类笔记/` only when there are any.
 - Notes carry Obsidian properties `title, course, lecture, date, source, coursive_note_id, coursive_lecture_id, coursive_course_id, updated, tags`. A title clash in one folder gives the newer note a ` (<last 6 id chars>)` suffix.
 - Body conversion (`daemon/internal/portable`): `coursive://lecture|seek` and bare `[mm:ss]` / `[a]–[b]` → `coursive-app://lecture/<id>?t=<s>`; `coursive://slide`, `coursive://file`, `coursive://courseware` → relative standard Markdown links to the copied file, or just the label when the file is not local; `\(…\)` → `$…$`, `\[…\]` → `$$…$$`, bare math environments wrapped in `$$`, `$ x $` padding removed when clearly math. Code is untouched.
 - Safety: `.coursive-export.json` records the content hash of every file the export wrote; files are written through uniquely named temporary files and renamed into place. A file that differs from its record (edited in Obsidian, or never written by the export) is kept and listed in `conflicts`; for a document the new version is written beside it as `<name> (Coursive).md` (then `(Coursive 2)`, … when that copy was edited too). Files from a previous export that are no longer produced are deleted only when unchanged since; empty folders are pruned. Targets are compared by real path (symbolic links resolved); the export folder is then created and opened one component at a time from an `os.Root` of the vault, each component a real directory verified to be the one opened, so a component swapped for a symbolic link (even one pointing at the library inside the vault) stops the export before anything is created and every vault read, write, rename and delete goes through it, so a folder swapped for a symbolic link during the export cannot redirect them; a symbolic link found inside the export folder stops the export with an error. A failed write fails the export and keeps the previous manifest. Only regular files are read (a FIFO or device in their place fails the export instead of blocking it), and library files that notes link to are read through an `os.Root` of the library, so a symbolic link there cannot pull in files from outside it. The manifest lives in the vault and is trusted only as far as the vault's own writers are: anyone who can edit it can already edit or delete those files directly. Edits saved in Obsidian in the instant between the export's hash check and its replace or delete can still be lost; the export is not coordinated with other writers.
-- Deep link: `coursive-app://lecture/<id>[?t=<s>]` opens the player at that moment. Linux: single instance, URIs forwarded to the running app over GApplication; deb, rpm and Arch packages register the handler through their desktop entry. A plain tarball or non-integrated AppImage requires manual desktop registration. Android: VIEW intent filter. The in-app renderer accepts `coursive-app://` like `coursive://`.
+- Deep link: `coursive-app://lecture/<id>[?t=<s>]` opens the player at that moment. Linux: single instance, URIs forwarded to the running app over GApplication; deb, rpm and Arch packages register the handler through their [desktop entry](../../app/linux/packaging/io.github.walkerkiller.coursive.desktop), and a tarball or AppImage registers it from settings (writes a user `.desktop` entry and runs `xdg-mime`). Android: VIEW intent filter. The in-app renderer accepts `coursive-app://` like `coursive://`.
 - Also fixed: rebuilding the index keeps notes in the top-level `notes/`.
 
 ## Plan
 
 1. `daemon/internal/portable` converter; `library.ExportObsidian` and `ObsidianRoot`; route and auto export in `daemon/internal/server`.
-2. App: settings section (vault, folder, auto, export now), `coursive/links` method channel, Linux runner single-instance `open`, Android intent filter.
+2. App: settings section (vault, folder, auto, export now, register links), `coursive/links` method channel, Linux runner single-instance `open`, Android intent filter.
 3. Docs: overview, architecture, library README; decision [0010](../decisions/0010-obsidian-one-way-export.md).
 
 ## Verification
 
-Verify that previously exported files still open directly and that packaged Linux installs handle lecture links.
+- `cd daemon && go test -count=1 -race ./...` — `internal/portable` conversion table; `internal/library` `TestExportObsidian` (layout, links, idempotence, conflict copies, attachment edits, stale cleanup), `TestObsidianRootRejectsOverlap` (incl. symlinks), `TestExportObsidianStopsAtSymlink`, `TestObsidianWritesStayInsideAfterSwap`, `TestOpenExportRootRefusesSwappedFolder`, `TestOpenExportRootCreatesInsideVault`, `TestOpenExportRootNoCreateInLibraryInsideVault`, `TestExportObsidianSkipsLibrarySymlinks`, `TestExportObsidianDoesNotBlockOnFIFO`, `TestReindexKeepsLooseNotes`.
+- `cd app && flutter analyze --no-fatal-infos && flutter test`.
+- Manual: export into a real vault and open it in Obsidian — properties show, slides render, math renders, clicking a timestamp opens Coursive at that moment with the app already running and not running; edit a note in Obsidian, export again, check the `(Coursive)` copy.
 
 ## Evidence
 
-The [desktop entry](../../app/linux/packaging/io.github.walkerkiller.coursive.desktop) declares the URI scheme.
+Pending.

@@ -1,25 +1,48 @@
-part of 'study_canvas.dart';
+import 'canvas_guides.dart';
+import 'package:flutter/foundation.dart';
+import 'study_arrangement.dart';
+import 'canvas_view_commands.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_pointer_contacts.dart';
+import 'canvas_snap.dart';
 
-extension _StudyTransforms on StudyCanvasState {
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'study_agent_ui.dart';
+import 'study_document.dart';
+import 'study_interaction_widgets.dart';
+import 'study_selection_geometry.dart';
+import 'study_transform.dart';
+
+mixin StudyTransforms on EditingBase {
   PointerEvent _surfaceEvent(PointerEvent e) {
-    final box = _inputSurface.currentContext!.findRenderObject() as RenderBox;
+    final box = canvasScope.input.inputSurface.currentContext!.findRenderObject() as RenderBox;
     return e.transformed(Matrix4.inverted(box.getTransformTo(null)));
   }
 
   Offset _surfacePoint(Offset global) =>
-      (_inputSurface.currentContext!.findRenderObject() as RenderBox)
-          .globalToLocal(global);
+      (canvasScope.input.inputSurface.currentContext!.findRenderObject() as RenderBox).globalToLocal(global);
 
-  bool _keyboardTransform(LogicalKeyboardKey key, HardwareKeyboard keys) {
+  @override
+  bool keyboardTransform(LogicalKeyboardKey key, HardwareKeyboard keys) {
+    if (canvasShortcut(canvasScope, key, keys)) {
+      document?.endNudge();
+      return true;
+    }
     final zoom = switch (key) {
-      LogicalKeyboardKey.equal ||
-      LogicalKeyboardKey.add ||
-      LogicalKeyboardKey.numpadAdd => 1.2,
+      LogicalKeyboardKey.equal || LogicalKeyboardKey.add || LogicalKeyboardKey.numpadAdd => 1.2,
       LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract => 1 / 1.2,
       _ => null,
     };
     if (zoom != null) {
-      _zoomBy(zoom);
+      canvasScope.viewport.zoomBy(zoom);
       return true;
     }
     final direction = switch (key) {
@@ -32,190 +55,217 @@ extension _StudyTransforms on StudyCanvasState {
     if (direction == null ||
         keys.isMetaPressed ||
         keys.isControlPressed ||
-        _selectionBusy ||
-        _detail.objectId != null ||
-        (!_selectionReady && _selection.isEmpty) ||
-        (_selectionReady && _cropOnly)) {
+        selectionBusy ||
+        detail.objectId != null ||
+        (!selectionReady && selection.isEmpty && detail.strokeIds.isEmpty) ||
+        (selectionReady && cropOnly)) {
       return false;
     }
-    final bounds = _boundsOfSelection();
-    if (bounds == null || !_regionCanTransform) return false;
+    final bounds = boundsOfSelection();
+    if (bounds == null || !regionCanTransform) return false;
     final d = document!;
-    _motion.interrupt();
-    _transform.transformSession =
-        StudyTransformSession(
-          d,
-          _selection,
-          _detail.strokeIds,
-          pivot: bounds.center,
-        )..preview(
-          translation: direction * ((keys.isShiftPressed ? 10 : 1) / d.zoom),
-        );
-    _finishTransform();
+    canvasScope.viewport.motion.interrupt();
+    selectionTransform.transformSession = StudyTransformSession(
+      d,
+      selection,
+      detail.strokeIds,
+      pivot: bounds.center,
+      nudge: true,
+    )..preview(translation: direction * ((keys.isShiftPressed ? 10 : 1) / d.zoom));
+    finishTransform();
     return true;
   }
 
-  void _refreshSelection() {
+  @override
+  void refreshSelection() {
     // Region controls can dock below the workspace and resize it. Direct
     // manipulation in Select changes only placements and selection chrome.
-    if (_tool != StudyTool.select || _selectionReady || _selectionToolbarDocked) {
-      _update(() {});
+    if (canvasScope.tools.activeTool != StudyTool.select || selectionReady || selectionToolbarDocked) {
+      update(() {});
       return;
     }
-    _visibility.revision.value++;
-    _transform.controls.value++;
-    _measureSelectionControls();
+    canvasScope.viewport.visibility.revision.value++;
+    selectionTransform.controls.value++;
+    measureSelectionControls();
   }
 
-  void _finishTransform({bool cancel = false}) {
-    final session = _transform.transformSession;
-    final copy = _transform.drag?.operation == DragOperation.copy;
-    _transform.drag = null;
-    _transform.transformPointer = null;
-    _transform.transformCorner = null;
-    _transform.rotatePivot = null;
+  @override
+  void finishTransform({bool cancel = false}) {
+    final session = selectionTransform.transformSession;
+    final copy = selectionTransform.drag?.operation == DragOperation.copy;
+    selectionTransform.drag = null;
+    selectionTransform.clearGuides();
+    selectionTransform.transformPointer = null;
+    selectionTransform.transformCorner = null;
+    selectionTransform.rotatePivot = null;
     if (session == null) return;
     if (cancel || copy) session.cancel();
     final committed = !cancel && !copy && session.commit();
-    _transform.transformSession = null;
+    selectionTransform.transformSession = null;
     if (copy && !cancel && session.changed) {
-      _duplicateSelection(offset: session.translation);
+      duplicateSelection(offset: session.translation);
     }
-    final crop = _regionSelection;
-    if (_selectionReady && crop != null) {
+    final crop = regionSelection;
+    if (selectionReady && crop != null) {
       if (committed) {
-        final single = _singleFrameCard;
-        final polygon = single?.corners ??
-            (_selectionPolygon.isEmpty ? _rectCorners(crop) : _selectionPolygon)
-                .map(session.project)
-                .toList();
-        _setSelectionCrop(_pointsBounds(polygon), polygon);
-        if (_groupTransform && _groupSelected) _selectionBounds = _boundsOfSelection();
+        final single = singleFrameCard;
+        final polygon =
+            single?.corners ??
+            (selectionPolygon.isEmpty ? rectCorners(crop) : selectionPolygon).map(session.project).toList();
+        setSelectionCrop(pointsBounds(polygon), polygon);
+        if (groupTransform && groupSelected) selectionBounds = boundsOfSelection();
       }
     } else {
-      _selectionBounds = _boundsOfSelection();
+      selectionBounds = boundsOfSelection();
     }
-    _scene.value++;
-    _cursor.value++;
-    _transform.rotationLabel = null;
-    if (mounted) _refreshSelection();
+    canvasScope.scene.invalidateScene();
+    canvasScope.input.cursor.value++;
+    selectionTransform.rotationLabel = null;
+    if (mounted) refreshSelection();
     session.dispose();
-    if (!committed && _hasUnsavedEdits) _storage.scheduleSave(_saveWhenIdle);
+    if (!committed && canvasScope.repository.hasUnsavedEdits) {
+      canvasScope.repository.persistence.scheduleSave(canvasScope.repository.saveWhenIdle);
+    }
   }
 
   void _beginGrip(PointerDownEvent e, {int? corner}) {
-    if (_contacts.active) {
-      _down(_surfaceEvent(e) as PointerDownEvent);
+    if (canvasScope.input.contacts.active) {
+      canvasScope.input.down(_surfaceEvent(e) as PointerDownEvent);
       return;
     }
-    final d = document!,
-        bounds = _selectionReady ? _selectionBounds : _boundsOfSelection();
-    if (bounds == null || !d.canRotateSelection(_selection, _detail.strokeIds)) {
+    final d = document!, bounds = selectionReady ? selectionBounds : boundsOfSelection();
+    if (bounds == null || !d.canRotateSelection(selection, detail.strokeIds)) {
       return;
     }
-    final single = _singleFrameCard;
-    final corners = single == null
-        ? _rectCorners(bounds)
-        : StudyCardTransform(single).corners;
-    final local = _surfacePoint(e.position), world = _world(local);
+    final single = singleFrameCard;
+    final corners = single == null ? rectCorners(bounds) : StudyCardTransform(single).corners;
+    final local = _surfacePoint(e.position), world = canvasScope.viewport.toWorld(local);
     final pivot = corner == null ? bounds.center : corners[(corner + 2) % 4];
     final event = _surfaceEvent(e) as PointerDownEvent;
-    if (!_routeContact(event)) return;
-    _contacts.claim(CanvasGesture.objectTransform);
-    _transform.transformSession = StudyTransformSession(
+    if (!canvasScope.input.routeContact(event)) return;
+    canvasScope.input.contacts.claim(CanvasGesture.objectTransform);
+    selectionTransform.transformSession = StudyTransformSession(
       d,
-      Set.of(_selection),
-      Set.of(_detail.strokeIds),
+      Set.of(selection),
+      Set.of(detail.strokeIds),
       pivot: pivot,
     );
-    _transform.transformPointer = e.pointer;
-    _transform.transformCorner = corner;
-    _transform.transformStart = world;
-    _transform.transformVector = corner == null ? world - pivot : corners[corner] - pivot;
-    _transform.rotateLast = (world - pivot).direction;
-    _transform.rotationRaw = 0;
-    _transform.rotationBase = single == null ? 0 : StudyCardTransform(single).angle;
-    _transform.angleSnap = StudyAngleSnap();
-    _transform.rotatePivot = corner == null ? pivot : null;
-    _storage.cancelSave();
-    _update(() {});
+    selectionTransform.transformPointer = e.pointer;
+    selectionTransform.transformCorner = corner;
+    if (corner != null) {
+      selectionTransform.grip = GripSnap()..speed.sample(local, e.timeStamp);
+    }
+    selectionTransform.transformStart = world;
+    selectionTransform.transformVector = corner == null ? world - pivot : corners[corner] - pivot;
+    selectionTransform.rotateLast = (world - pivot).direction;
+    selectionTransform.rotationRaw = 0;
+    selectionTransform.rotationBase = single == null ? 0 : StudyCardTransform(single).angle;
+    selectionTransform.angleSnap = StudyAngleSnap();
+    selectionTransform.rotatePivot = corner == null ? pivot : null;
+    canvasScope.repository.persistence.cancelSave();
+    update(() {});
   }
 
   void _moveGrip(PointerMoveEvent e) {
-    if (_transform.transformPointer != e.pointer || _transform.transformSession == null) {
-      _move(_surfaceEvent(e) as PointerMoveEvent);
+    if (selectionTransform.transformPointer != e.pointer || selectionTransform.transformSession == null) {
+      canvasScope.input.move(_surfaceEvent(e) as PointerMoveEvent);
       return;
     }
-    final d = document!, session = _transform.transformSession!;
+    final d = document!, session = selectionTransform.transformSession!;
     final event = _surfaceEvent(e) as PointerMoveEvent;
-    if (!_contacts.move(event)) return;
-    final p = _world(event.localPosition);
-    if (_transform.transformCorner != null &&
-        _singleFrameCard != null &&
-        session.resizesSingleCard) {
-      session.previewCorner(_transform.transformCorner!, p - _transform.transformStart);
-    } else if (_transform.transformCorner != null) {
-      final v = p - session.pivot;
-      final scale =
-          (v.dx * _transform.transformVector.dx + v.dy * _transform.transformVector.dy) /
-          math.max(1e-9, _transform.transformVector.distanceSquared);
-      session.preview(scale: scale);
+    if (!canvasScope.input.contacts.move(event)) return;
+    final p = canvasScope.viewport.toWorld(event.localPosition);
+    if (selectionTransform.transformCorner case final corner?) {
+      final grip = selectionTransform.grip!;
+      grip.speed.sample(event.localPosition, e.timeStamp);
+      final keys = HardwareKeyboard.instance;
+      final centered = keys.isAltPressed;
+      final single = session.resizesSingleCard ? session.originals.single : null;
+      final frame = single?.contentRect ?? boundsOfSelection()!;
+      Size resolve(Size raw, Size minimum) => grip.resolve(
+        original: frame.size, raw: raw, minimum: minimum, center: frame.center, corner: corner,
+        angle: single == null ? 0 : StudyCardTransform(single).angle,
+        centered: centered, proportional: single == null || keys.isShiftPressed,
+        enabled: !keys.isControlPressed && !keys.isMetaPressed, zoom: d.zoom,
+        neighbors: (area) => d.cardsIn(area)
+            .where((c) => c.onCanvas && d.visible(c.layer) && !session.cardIds.contains(c.id))
+            .map((c) => c.visualBounds),
+      );
+      final delta = p - selectionTransform.transformStart;
+      if (single != null) {
+        session.previewCorner(corner, delta, centered: centered, resolve: resolve);
+      } else if (!frame.isEmpty) {
+        final v = selectionTransform.transformVector;
+        final change = (delta.dx * v.dx + delta.dy * v.dy) / math.max(1e-9, v.distanceSquared);
+        final scale = session.limitScale(1 + change * (centered ? 2 : 1));
+        final size = resolve(frame.size * scale, frame.size * session.limitScale(0));
+        final factor = session.limitScale(size.width / frame.width);
+        session.preview(scale: factor,
+            translation: centered ? (frame.center - session.pivot) * (1 - factor) : Offset.zero);
+      }
+      final reduce = MediaQuery.disableAnimationsOf(context);
+      final entered = selectionTransform.presentGuides(canvasScope.mount, canvasScope.input.cursor, reduce);
+      if (entered && !reduce && e.kind != PointerDeviceKind.mouse && defaultTargetPlatform == TargetPlatform.android) {
+        unawaited(HapticFeedback.selectionClick());
+      }
     } else {
       final v = p - session.pivot;
       if (v.distance * d.zoom < 4) return;
       final angle = v.direction;
-      _transform.rotationRaw += studyAngle(angle - _transform.rotateLast);
-      _transform.rotateLast = angle;
-      final before = _transform.angleSnap.locked;
-      final snapped = _transform.angleSnap.update(
-        _transform.rotationBase + _transform.rotationRaw,
+      selectionTransform.rotationRaw += studyAngle(angle - selectionTransform.rotateLast);
+      selectionTransform.rotateLast = angle;
+      final before = selectionTransform.angleSnap.locked;
+      final snapped = selectionTransform.angleSnap.update(
+        selectionTransform.rotationBase + selectionTransform.rotationRaw,
         enabled: !HardwareKeyboard.instance.isAltPressed,
       );
-      session.preview(angle: snapped - _transform.rotationBase);
-      if (_transform.angleSnap.locked != null &&
-          before != _transform.angleSnap.locked &&
+      session.preview(angle: snapped - selectionTransform.rotationBase);
+      if (selectionTransform.angleSnap.locked != null &&
+          before != selectionTransform.angleSnap.locked &&
+          !MediaQuery.disableAnimationsOf(context) && defaultTargetPlatform == TargetPlatform.android &&
           e.kind != PointerDeviceKind.mouse) {
         unawaited(HapticFeedback.selectionClick());
       }
       final degrees = studyAngle(snapped) * 180 / math.pi;
-      _transform.rotationLabel =
-          '${(degrees.abs() == 180 ? 180 : degrees).toStringAsFixed(1)}°';
+      selectionTransform.rotationLabel = '${(degrees.abs() == 180 ? 180 : degrees).toStringAsFixed(1)}°';
     }
-    _cursor.value++;
+    canvasScope.input.cursor.value++;
   }
 
   void _endGrip(PointerEvent e) {
-    _up(_surfaceEvent(e));
+    canvasScope.input.up(_surfaceEvent(e));
   }
 
   void _beginCardLink(PointerDownEvent e, StudyCard card, StudyCardEdge edge) {
     final d = document!;
-    if (_contacts.active) {
-      _down(_surfaceEvent(e) as PointerDownEvent);
+    if (canvasScope.input.contacts.active) {
+      canvasScope.input.down(_surfaceEvent(e) as PointerDownEvent);
       return;
     }
     if (e.buttons != kPrimaryButton || !d.editable(card.layer)) {
       return;
     }
-    if (!_routeContact(_surfaceEvent(e) as PointerDownEvent)) return;
-    _contacts.claim(CanvasGesture.connectionDragging);
-    _links.begin(LinkPress(e.pointer, e.position, d, card, edge));
-    _links.move(_surfacePoint(e.position));
+    if (!canvasScope.input.routeContact(_surfaceEvent(e) as PointerDownEvent)) return;
+    canvasScope.input.contacts.claim(CanvasGesture.connectionDragging);
+    links.begin(LinkPress(e.pointer, e.position, d, card, edge));
+    links.move(_surfacePoint(e.position));
   }
 
-  void _endCardLink(PointerEvent e) {
-    final drag = _links.press;
+  @override
+  void endCardLink(PointerEvent e) {
+    final drag = links.press;
     if (drag == null || drag.pointer != e.pointer) return;
-    final moved = _links.tip.value != null;
-    _links.clear();
+    final moved = links.tip.value != null;
+    links.clear();
     final d = drag.document;
-    if (!moved && drag.reconnect != null) {
-      final link = drag.reconnect!.link;
+    final pressed = drag.body ?? drag.reconnect?.link;
+    if (!moved && pressed != null) {
+      final link = pressed;
       if (e is PointerUpEvent &&
           (e.position - drag.down).distance < drag.slop &&
           d == document &&
           d.connectionById(link.id) == link) {
-        _update(() => _editingConnectionId = link.id);
+        update(() => editingConnectionId = link.id);
       }
       return;
     }
@@ -229,28 +279,29 @@ extension _StudyTransforms on StudyCanvasState {
       return;
     }
     final drop = _surfacePoint(e.position);
-    if (!(Offset.zero & _viewport).contains(drop)) return;
+    if (!(Offset.zero & canvasScope.viewport.size).contains(drop)) return;
     final target = drag.resolve(drop);
-    if (target == null) return;
-    _commitCardLink(d, card, drag, target);
+    final valid = target != null && _commitCardLink(d, card, drag, target);
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    links.feedback.value = (valid
+        ? canvasScope.viewport.toScreen(StudyCardTransform(target.card).edgeCenter(target.edge))
+        : drop, valid);
+    if (valid && defaultTargetPlatform == TargetPlatform.android && e.kind != PointerDeviceKind.mouse) {
+      unawaited(HapticFeedback.lightImpact());
+    }
   }
 
-  void _commitCardLink(
-    StudyDocument d,
-    StudyCard card,
-    LinkPress drag,
-    Port target,
-  ) {
+  bool _commitCardLink(StudyDocument d, StudyCard card, LinkPress drag, Port target) {
     final reconnect = drag.reconnect;
     final link = reconnect?.link;
     final index = link == null ? -1 : d.connectionSlot(link.id);
-    if (link == null && d.connections.length >= 4000) return;
+    if (link == null && d.connections.length >= 4000) return false;
     if (link != null &&
         (index < 0 ||
             d.connections[index] != link ||
-            _editableConnectionCard(d, link.from) == null ||
-            _editableConnectionCard(d, link.to) == null)) {
-      return;
+            editableConnectionCard(d, link.from) == null ||
+            editableConnectionCard(d, link.to) == null)) {
+      return false;
     }
     final moveFrom = reconnect?.fromEnd == true;
     final from = moveFrom ? target.card.id : card.id;
@@ -258,72 +309,55 @@ extension _StudyTransforms on StudyCanvasState {
     final fromEdge = moveFrom ? target.edge : drag.edge;
     final toEdge = moveFrom ? drag.edge : target.edge;
     bool matches(StudyConnection c) =>
-        c.from == from &&
-        c.to == to &&
-        c.fromEdge == fromEdge &&
-        c.toEdge == toEdge;
-    if (d.connectionsFor([from]).any(matches)) return;
+        c.from == from && c.to == to && c.fromEdge == fromEdge && c.toEdge == toEdge;
+    if (d.connectionsFor([from]).any(matches)) return false;
     final id = link?.id ?? studyId();
     d.checkpointConnection(id);
     if (link == null) {
-      d.connections.add(
-        StudyConnection(id, from, to, '', fromEdge: fromEdge, toEdge: toEdge),
-      );
+      d.connections.add(StudyConnection(id, from, to, '', fromEdge: fromEdge, toEdge: toEdge));
     } else {
-      d.connections[index] = link.copy(
-        from: from,
-        to: to,
-        fromEdge: fromEdge,
-        toEdge: toEdge,
-      );
+      d.connections[index] = link.copy(from: from, to: to, fromEdge: fromEdge, toEdge: toEdge);
     }
     d.changed();
     // Keep prompt link persistence, after the drop frame and outside the input callback.
-    _storage.scheduleSave(
-      _saveWhenIdle,
+    canvasScope.repository.persistence.scheduleSave(
+      canvasScope.repository.saveWhenIdle,
       delay: const Duration(milliseconds: 32),
     );
+    return true;
   }
 
-  Widget _cardLinkPreview(StudyDocument d) => Positioned.fill(
+  @override
+  Widget cardLinkPreview(StudyDocument d) => Positioned.fill(
     child: IgnorePointer(
       child: AnimatedBuilder(
-        animation: _links.tip,
+        animation: Listenable.merge([links.hint, links.feedback]),
         builder: (_, _) {
-          final drag = _links.press;
-          final preview = _links.tip.value;
+          final drag = links.press;
+          final preview = links.hint.value;
           if (drag == null || preview == null || drag.document != d) {
-            return const SizedBox.shrink();
+            final feedback = links.feedback.value;
+            if (feedback == null) return const SizedBox.shrink();
+            final (at, ok) = feedback;
+            return Stack(children: [
+              Positioned(left: at.dx - 15, top: at.dy - 15,
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(feedback),
+                  tween: Tween(begin: 1, end: 0), duration: const Duration(milliseconds: 160),
+                  onEnd: () {
+                    if (links.feedback.value == feedback) links.feedback.value = null;
+                  },
+                  builder: (_, t, child) => Opacity(opacity: t, child: child),
+                  child: CircleAvatar(radius: 15,
+                    backgroundColor: ok ? chrome.accent : Theme.of(context).colorScheme.error,
+                    child: Icon(ok ? Icons.check : Icons.close, color: chrome.paper, size: 17)),
+                )),
+            ]);
           }
-          Offset screen(Offset p) => p * d.zoom + d.camera;
-          final (tip, target) = preview;
-          final fixed = screen(
-            StudyCardTransform(drag.card!).edgeCenter(drag.edge),
-          );
-          final moving = target == null
-              ? tip
-              : screen(StudyCardTransform(target.card).edgeCenter(target.edge));
-          final fixedCenter = screen(drag.card!.rect.center);
-          final movingCenter = target == null
-              ? null
-              : screen(target.card.rect.center);
-          final reverse = drag.reconnect?.fromEnd == true;
-          final path = reverse
-              ? _cardLinkPath(moving, fixed, movingCenter, fixedCenter, 1)
-              : _cardLinkPath(fixed, moving, fixedCenter, movingCenter, 1);
-          final link = drag.reconnect?.link;
           return RepaintBoundary(
-            child: CustomPaint(
-              key: const ValueKey('study-card-link-preview'),
-              painter: _CardLinkPreviewPainter(
-                path,
-                moving,
-                link == null || link.color == 0
-                    ? chrome.accent
-                    : Color(link.color),
-                target != null,
-                link?.direction ?? 'none',
-              ),
+            child: _LinkPreview(
+              drag, links.tip, chrome.accent, preview,
+              reduceMotion: MediaQuery.disableAnimationsOf(context),
             ),
           );
         },
@@ -331,43 +365,47 @@ extension _StudyTransforms on StudyCanvasState {
     ),
   );
 
-  List<Offset> _rectCorners(Rect r) => [
-    r.topLeft,
-    r.topRight,
-    r.bottomRight,
-    r.bottomLeft,
-  ];
+  @override
+  List<Offset> rectCorners(Rect r) => [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
 
-  Rect _pointsBounds(List<Offset> points) => points.fold(
+  @override
+  Rect pointsBounds(List<Offset> points) => points.fold(
     Rect.fromPoints(points.first, points.first),
     (bounds, p) => bounds.expandToInclude(Rect.fromPoints(p, p)),
   );
 
-  StudyCard? get _singleFrameCard =>
-      (!_selectionReady || !_cropOnly) && _detail.objectId == null &&
-      _selection.length == 1 && _detail.strokeIds.isEmpty
-      ? document!.cardById(_selection.single)
+  @override
+  StudyCard? get singleFrameCard =>
+      (!selectionReady || !cropOnly) &&
+          detail.objectId == null &&
+          selection.length == 1 &&
+          detail.strokeIds.isEmpty
+      ? document!.cardById(selection.single)
       : null;
 
-  bool get _regionCanTransform =>
-      document!.canRotateSelection(_selection, _detail.strokeIds);
+  @override
+  bool get regionCanTransform => document!.canRotateSelection(selection, detail.strokeIds);
 
-  Widget _transformFrame(Widget? actions) {
+  @override
+  Widget transformFrame(Widget? actions) {
     final d = document!;
-    if (_drawingPointer != null ||
-        _snapshotting ||
-        (!_selectionReady && _detail.objectId != null)) {
+    if (canvasScope.input.drawingPointer != null ||
+        canvasScope.transfer.snapshotting ||
+        (!selectionReady && detail.objectId != null)) {
       return const SizedBox.shrink();
     }
-    if (_groupSelected && !_groupTransform) return const SizedBox.shrink();
-    final bounds = _selectionReady ? _selectionBounds : _boundsOfSelection();
+    if (groupSelected && !groupTransform) return const SizedBox.shrink();
+    final bounds = selectionReady ? selectionBounds : boundsOfSelection();
     if (bounds == null) return const SizedBox.shrink();
-    final single = _singleFrameCard;
-    final showGrips = _regionCanTransform && !(_selectionReady && _cropOnly);
-    if (!_selectionReady && !showGrips && single?.positionLocked != true) {
+    final single = singleFrameCard;
+    final showGrips = regionCanTransform && !(selectionReady && cropOnly);
+    final arrange = canvasScope.tools.activeTool == StudyTool.select && arrangementCount(this) >= 2;
+    if (arrange) actions = ArrangementBar(this);
+    if (!arrange && !selectionReady && !showGrips && single?.positionLocked != true) {
       return const SizedBox.shrink();
     }
-    final card = (_tool == StudyTool.select || _tool == StudyTool.region)
+    final card =
+        (canvasScope.tools.activeTool == StudyTool.select || canvasScope.tools.activeTool == StudyTool.region)
         ? single
         : null;
     // Only positions change during a preview. Scope listeners and decoration
@@ -383,13 +421,11 @@ extension _StudyTransforms on StudyCanvasState {
           for (final edge in StudyCardEdge.values) _linkTarget(card, edge),
       ],
     );
-    final session = _transform.transformSession;
-    final original = single == null
-        ? _rectCorners(bounds)
-        : StudyCardTransform(single).corners;
+    final session = selectionTransform.transformSession;
+    final original = single == null ? rectCorners(bounds) : StudyCardTransform(single).corners;
     List<Offset> corners() {
-      if (_transform.selectionHandle != null) {
-        return _rectCorners(_selectionBounds!);
+      if (selectionTransform.selectionHandle != null) {
+        return rectCorners(selectionBounds!);
       }
       if (session == null) return original;
       if (single == null) return original.map(session.project).toList();
@@ -398,16 +434,15 @@ extension _StudyTransforms on StudyCanvasState {
 
     return Positioned.fill(
       child: AnimatedBuilder(
-        animation: Listenable.merge([_camera, session, if (_cropOnly) _cursor]),
+        animation: Listenable.merge([
+          canvasScope.viewport.cameraRevision,
+          session,
+          if (cropOnly) canvasScope.input.cursor,
+        ]),
         child: actions == null
             ? null
-            : Visibility(
-                visible: session == null,
-                maintainState: true,
-                child: actions,
-              ),
-        builder: (_, bar) =>
-            _screenTransformFrame(d, corners(), card, bar, targets),
+            : Visibility(visible: session == null, maintainState: true, child: actions),
+        builder: (_, bar) => _screenTransformFrame(d, corners(), card, bar, targets),
       ),
     );
   }
@@ -426,11 +461,7 @@ extension _StudyTransforms on StudyCanvasState {
   Widget _gripTarget(int? corner) => ClipOval(
     clipBehavior: Clip.none,
     child: Listener(
-      key: ValueKey(
-        corner == null
-            ? 'study-rotation-handle'
-            : 'study-resize-handle-$corner',
-      ),
+      key: ValueKey(corner == null ? 'study-rotation-handle' : 'study-resize-handle-$corner'),
       behavior: HitTestBehavior.opaque,
       onPointerDown: (e) => _beginGrip(e, corner: corner),
       onPointerMove: _moveGrip,
@@ -439,7 +470,7 @@ extension _StudyTransforms on StudyCanvasState {
       child: MouseRegion(
         cursor: corner == null
             ? SystemMouseCursors.grab
-            : SystemMouseCursors.resizeUpLeftDownRight,
+            : corner.isEven ? SystemMouseCursors.resizeUpLeftDownRight : SystemMouseCursors.resizeUpRightDownLeft,
         child: Center(
           child: Container(
             width: corner == null ? 28 : 12,
@@ -449,9 +480,7 @@ extension _StudyTransforms on StudyCanvasState {
               border: Border.all(color: chrome.accent, width: 2),
               borderRadius: BorderRadius.circular(corner == null ? 20 : 3),
             ),
-            child: corner == null
-                ? Icon(Icons.rotate_right, size: 18, color: chrome.accent)
-                : null,
+            child: corner == null ? Icon(Icons.rotate_right, size: 18, color: chrome.accent) : null,
           ),
         ),
       ),
@@ -464,15 +493,9 @@ extension _StudyTransforms on StudyCanvasState {
       key: ValueKey('study-card-link-${edge.name}'),
       behavior: HitTestBehavior.opaque,
       onPointerDown: (e) => _beginCardLink(e, source, edge),
-      onPointerMove: (e) {
-        if (_contacts.role != CanvasGesture.connectionDragging) {
-          _move(_surfaceEvent(e) as PointerMoveEvent);
-        } else if (_links.press?.pointer == e.pointer) {
-          _links.move(_surfacePoint(e.position));
-        }
-      },
-      onPointerUp: (e) => _up(_surfaceEvent(e)),
-      onPointerCancel: (e) => _up(_surfaceEvent(e)),
+      onPointerMove: (e) => canvasScope.input.move(_surfaceEvent(e) as PointerMoveEvent),
+      onPointerUp: (e) => canvasScope.input.up(_surfaceEvent(e)),
+      onPointerCancel: (e) => canvasScope.input.up(_surfaceEvent(e)),
       child: MouseRegion(
         cursor: SystemMouseCursors.precise,
         child: Center(
@@ -504,11 +527,9 @@ extension _StudyTransforms on StudyCanvasState {
           points,
           grip,
           chrome.accent,
-          region: _selectionReady && _cropOnly,
+          region: selectionReady && cropOnly,
           paper: chrome.paper,
-          snapped:
-              _transform.angleSnap.locked != null &&
-              _transform.rotatePivot != null,
+          snapped: selectionTransform.angleSnap.locked != null && selectionTransform.rotatePivot != null,
         ),
       ),
     ),
@@ -522,9 +543,9 @@ extension _StudyTransforms on StudyCanvasState {
     ({Widget? rotation, List<Widget> resize, List<Widget> links}) targets,
   ) {
     final (:rotation, :resize, :links) = targets;
-    final points = corners.map((p) => p * d.zoom + d.camera).toList();
-    final screenBounds = _pointsBounds(points);
-    if (!screenBounds.overlaps(Offset.zero & _viewport)) {
+    final points = corners.map(canvasScope.viewport.toScreen).toList();
+    final screenBounds = pointsBounds(points);
+    if (!screenBounds.overlaps(Offset.zero & canvasScope.viewport.size)) {
       return const SizedBox.shrink();
     }
     final top = (points[0] + points[1]) / 2;
@@ -532,62 +553,127 @@ extension _StudyTransforms on StudyCanvasState {
     final gripDistance = links.isNotEmpty ? 46.0 : 32.0;
     final grip =
         top +
-        (direction.distance < 1
-            ? Offset(0, -gripDistance)
-            : direction / direction.distance * gripDistance);
+        (direction.distance < 1 ? Offset(0, -gripDistance) : direction / direction.distance * gripDistance);
     Rect target(Offset p) => Rect.fromCircle(center: p, radius: _hitRadius);
     return Stack(
       alignment: Alignment.topLeft,
       clipBehavior: Clip.none,
       children: [
         _frameOutline(points, rotation != null ? grip : null),
-        for (var i = 0; i < resize.length; i++)
-          _targetAt(target(points[i]), resize[i]),
+        for (var i = 0; i < resize.length; i++) _targetAt(target(points[i]), resize[i]),
         for (var i = 0; i < links.length; i++)
-          _targetAt(
-            studyLinkTarget(points, i, resize.isEmpty ? 0 : _hitRadius),
-            links[i],
-          ),
+          _targetAt(studyLinkTarget(points, i, resize.isEmpty ? 0 : _hitRadius), links[i]),
         if (rotation != null) _targetAt(target(grip), rotation),
-        if (card != null && bar != null)
+        if (bar != null)
           SizedBox.expand(
             child: CustomSingleChildLayout(
-              delegate: _FloatingLayout(screenBounds, _topBarsBottom, [
-                ..._selectionObstacles,
-                ?_overviewActionRect(d, card),
+              delegate: CanvasFloatingLayout(screenBounds, canvasScope.bars.topBarsBottom, [
+                ...selectionObstacles,
+                if (card != null) ?overviewActionRect(d, card),
                 if (rotation != null) target(grip),
                 if (resize.isNotEmpty) ...points.map(target),
               ], keepAbove: true),
               child: bar,
             ),
           ),
-        if (_transform.rotationLabel != null)
+        if (selectionTransform.grip?.dimensions case final size?)
+          Positioned(
+            left: (screenBounds.center.dx - 48).clamp(0.0, math.max(0.0, canvasScope.viewport.size.width - 120)),
+            top: (screenBounds.bottom + 12).clamp(0.0, math.max(0.0, canvasScope.viewport.size.height - 36)),
+            child: _angleLabel('${size.width.round()} × ${size.height.round()}'),
+          ),
+        if (selectionTransform.rotationLabel != null)
           Positioned(
             left: grip.dx + 24,
             top: grip.dy - 16,
-            child: _angleLabel(_transform.rotationLabel!),
+            child: _angleLabel(selectionTransform.rotationLabel!),
           ),
       ],
     );
   }
 }
 
-class _CardLinkPreviewPainter extends CustomPainter {
-  _CardLinkPreviewPainter(
-    this.path,
-    this.tip,
-    this.color,
-    this.snapped,
-    this.direction,
+// Keep the ring on the same paint layer as the moving line. A change of
+// magnetism animates one scalar, with no layout work on the fade frames.
+class _LinkPreview extends StatefulWidget {
+  const _LinkPreview(this.drag, this.live, this.accent, this.hint, {required this.reduceMotion});
+  final LinkPress drag;
+  final LinkTip live;
+  final Color accent;
+  final (Offset?, bool) hint;
+  final bool reduceMotion;
+
+  @override
+  State<_LinkPreview> createState() => _LinkPreviewState();
+}
+
+class _LinkPreviewState extends State<_LinkPreview> with SingleTickerProviderStateMixin {
+  late final intensity = AnimationController(vsync: this, duration: const Duration(milliseconds: 100));
+  Offset? lastPort;
+  double? goal;
+
+  void _updateHint() {
+    final (port, locked) = widget.hint;
+    lastPort = port ?? lastPort;
+    final next = port == null ? 0.0 : locked ? 1.0 : .45;
+    if (widget.reduceMotion || goal == null) {
+      intensity.value = next;
+    } else if (next != goal) {
+      intensity.animateTo(next, duration: const Duration(milliseconds: 100), curve: Curves.easeOut);
+    }
+    goal = next;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _updateHint();
+  }
+
+  @override
+  void didUpdateWidget(_LinkPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _updateHint();
+  }
+
+  @override
+  void dispose() {
+    intensity.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    key: const ValueKey('study-card-link-preview'),
+    painter: _CardLinkPreviewPainter(widget.drag, widget.live, widget.accent, lastPort, intensity),
   );
-  final Path path;
-  final Offset tip;
-  final Color color;
-  final bool snapped;
-  final String direction;
+}
+
+class _CardLinkPreviewPainter extends CustomPainter {
+  _CardLinkPreviewPainter(this.drag, this.live, this.accent, this.port, this.intensity)
+    : super(repaint: Listenable.merge([live, intensity]));
+  final LinkPress drag;
+  final LinkTip live;
+  final Color accent;
+  final Offset? port;
+  final Animation<double> intensity;
 
   @override
   void paint(Canvas canvas, Size size) {
+    final preview = live.value;
+    if (preview == null) return;
+    final (position, target) = preview;
+    final d = drag.document;
+    Offset screen(Offset world) => world * d.zoom + d.camera;
+    final fixed = screen(StudyCardTransform(drag.card!).edgeCenter(drag.edge));
+    final tip = target == null ? position : screen(StudyCardTransform(target.card).edgeCenter(target.edge));
+    final fixedCenter = screen(drag.card!.rect.center);
+    final movingCenter = target == null ? null : screen(target.card.rect.center);
+    final path = drag.reconnect?.fromEnd == true
+        ? cardLinkPath(tip, fixed, movingCenter, fixedCenter, 1)
+        : cardLinkPath(fixed, tip, fixedCenter, movingCenter, 1);
+    final link = drag.reconnect?.link;
+    final color = link == null || link.color == 0 ? accent : Color(link.color);
     canvas.drawPath(
       path,
       Paint()
@@ -595,10 +681,24 @@ class _CardLinkPreviewPainter extends CustomPainter {
         ..strokeWidth = 2
         ..color = color.withValues(alpha: .75),
     );
-    canvas.drawCircle(tip, snapped ? 6 : 3, Paint()..color = color);
+    canvas.drawCircle(tip, target != null ? 6 : 3, Paint()..color = color);
+    final glow = intensity.value;
+    if (port != null && glow > 0) {
+      canvas.drawCircle(port!, 12, Paint()..color = accent.withValues(alpha: .16 * glow));
+      canvas.drawCircle(
+        port!,
+        12,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1 + glow
+          ..color = accent.withValues(alpha: glow),
+      );
+    }
+    final direction = link?.direction ?? 'none';
+    if (direction == 'none') return;
     final metric = path.computeMetrics().firstOrNull;
     if (metric != null) {
-      _drawConnectionArrows(canvas, metric, direction, color, 1);
+      drawConnectionArrows(canvas, metric, direction, color, 1);
     }
   }
 
@@ -646,11 +746,7 @@ class _TransformOutline extends CustomPainter {
     }
     if (snapped && handle != null) {
       final centre = (points[0] + points[2]) / 2;
-      canvas.drawLine(
-        centre - (handle - centre),
-        handle,
-        pen..strokeWidth = .7,
-      );
+      canvas.drawLine(centre - (handle - centre), handle, pen..strokeWidth = .7);
     }
   }
 

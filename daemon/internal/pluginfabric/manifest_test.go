@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -231,12 +232,26 @@ func TestSchemaAgreesWithValidator(t *testing.T) {
 	}
 	defs := at(t, schema, "$defs")
 	pluginDef := at(t, defs, "plugin")
+	slot := at(t, defs, "slot", "allOf").([]any)[1]
+	var targets []string
+	for target, mode := range SlotTargets {
+		targets = append(targets, target)
+		branch := "else"
+		if at(t, slot, "if", "properties", "target", "const") == target {
+			branch = "then"
+		}
+		if at(t, slot, branch, "properties", "mode", "const") != mode {
+			t.Errorf("mode for %s differs from schema", target)
+		}
+	}
 
 	for _, c := range []struct {
 		what string
 		got  any
 		want []string
 	}{
+		{"slot targets", at(t, slot, "properties", "target", "enum"), targets},
+		{"source capabilities", at(t, defs, "source", "properties", "capabilities", "items", "enum"), SourceCapabilities},
 		{"permissions", at(t, pluginDef, "properties", "permissions", "items", "enum"), Permissions},
 		{"runtime kinds", at(t, defs, "runtime", "properties", "kind", "enum"), RuntimeKinds},
 		{"categories", at(t, pluginDef, "properties", "categories", "items", "enum"), Categories},
@@ -317,4 +332,16 @@ func sameSet(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestReadingSlotConsent(t *testing.T) {
+	for _, target := range []string{"selection.actions", "canvas.card.actions", "canvas.card.renderer"} {
+		raw := `{"version":"1.0.0","coursive":{"id":"demo","title":"Demo","summary":"Demo","api":"^3.0.0","contributes":{"slots":[{"id":"item","target":"` + target + `"}]}`
+		if _, err := Parse([]byte(raw + `}}`)); err == nil || !strings.Contains(err.Error(), "library.read") {
+			t.Fatalf("%s missing permission: %v", target, err)
+		}
+		if _, err := Parse([]byte(raw + `,"permissions":["library.read"]}}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

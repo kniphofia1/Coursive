@@ -63,7 +63,7 @@ func (s *Server) addActivity(_ http.ResponseWriter, r *http.Request) (any, error
 	if err := resolveActivityIDs(r.Context(), s.St, &in); err != nil {
 		return nil, err
 	}
-	if err := s.Lib.AddActivity(r.Context(), in.ID, day, in.Kind, in.CourseID, in.LectureID, in.Seconds, in.Count); err != nil {
+	if err := s.Lib.Courses.AddActivity(r.Context(), in.ID, day, in.Kind, in.CourseID, in.LectureID, in.Seconds, in.Count); err != nil {
 		if errors.Is(err, store.ErrDayFull) {
 			return nil, badRequest(err.Error())
 		}

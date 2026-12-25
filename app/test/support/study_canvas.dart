@@ -132,7 +132,7 @@ class FixtureApi extends Api {
           'label': '所选原文',
           'text': '真实选择',
           'availability': 'text',
-          'anchor': {'object_id': 'text'},
+          'anchor': {'objectId': 'text'},
         },
       ],
     };
@@ -197,6 +197,8 @@ class FixturePlayer implements LecturePlayer {
   List<Note> notes = [];
   @override
   Lecture? get lecture => null;
+  @override
+  String get canvasId=>'lec:fixture';
   @override
   List<CoursewareFile> get courseware => [];
   @override

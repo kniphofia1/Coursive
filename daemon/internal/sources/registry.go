@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -16,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/walkerkiller/coursive/daemon/internal/vault"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 var idRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
@@ -123,6 +126,8 @@ type Registry struct {
 	Publish func(kind string, data any)
 
 	mu        sync.Mutex
+	changing  chan struct{}
+	loadErr   error
 	manifests map[string]*Manifest
 	icons     map[string]string
 	enabled   map[string]bool
@@ -131,56 +136,151 @@ type Registry struct {
 
 func (r *Registry) statePath() string { return filepath.Join(filepath.Dir(r.Dir), "sources.json") }
 
-// Load reads the installed plugins. A broken plugin is skipped, not fatal.
-func (r *Registry) Load() error {
+// One mutation owns the next snapshot. Readers keep the previous snapshot
+// during disk I/O. Notifications can re-enter after the mutation finishes.
+func (r *Registry) beginChange() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.manifests, r.icons, r.enabled = map[string]*Manifest{}, map[string]string{}, map[string]bool{}
-	if r.providers == nil {
-		r.providers = map[string]*Provider{}
+	for r.changing != nil {
+		done := r.changing
+		r.mu.Unlock()
+		<-done
+		r.mu.Lock()
 	}
+	r.changing = make(chan struct{})
+	r.mu.Unlock()
+}
+
+func (r *Registry) endChange(notify bool) {
+	r.mu.Lock()
+	close(r.changing)
+	r.changing = nil
+	r.mu.Unlock()
+	if notify {
+		r.changed()
+	}
+}
+
+// Load skips a broken package. An unreadable enablement file must never
+// turn on a disabled executable or be overwritten by another installation.
+func (r *Registry) Load() (loadErr error) {
+	r.beginChange()
+	defer r.endChange(false)
+	manifests, icons, enabled := map[string]*Manifest{}, map[string]string{}, map[string]bool{}
+	defer func() {
+		r.mu.Lock()
+		old := r.providers
+		r.providers = map[string]*Provider{}
+		r.loadErr = loadErr
+		r.manifests, r.icons, r.enabled = manifests, icons, enabled
+		if loadErr == nil {
+			r.syncProvidersLocked()
+		}
+		r.mu.Unlock()
+		for _, p := range old {
+			p.retire()
+		}
+	}()
 	var st stateFile
-	if b, err := os.ReadFile(r.statePath()); err == nil {
-		json.Unmarshal(b, &st)
+	b, err := os.ReadFile(r.statePath())
+	if err == nil {
+		if json.Unmarshal(b, &st) != nil || st.Plugins == nil {
+			return errorf(KindInvalid, "来源插件启用设置损坏，请恢复 sources.json 后重新启动")
+		}
+		// A temporarily missing or broken package retains its disabled flag.
+		for id, saved := range st.Plugins {
+			if idRE.MatchString(id) {
+				enabled[id] = saved.Enabled
+			}
+		}
+		if err := r.restoreInterruptedUpdates(st); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	entries, err := os.ReadDir(r.Dir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	for _, e := range entries {
-		if !e.IsDir() {
+	for _, entry := range entries {
+		if !entry.IsDir() || !idRE.MatchString(entry.Name()) {
 			continue
 		}
-		m, err := ReadManifest(filepath.Join(r.Dir, e.Name()))
-		if err != nil || m.Coursive.ID != e.Name() {
+		dir := filepath.Join(r.Dir, entry.Name())
+		m, err := ReadManifest(dir)
+		if err != nil || m.Coursive.ID != entry.Name() {
 			continue
 		}
-		r.manifests[m.Coursive.ID] = m
-		r.icons[m.Coursive.ID], _ = packageIcon(filepath.Join(r.Dir, e.Name()), m.Coursive.Icon)
-		s, ok := st.Plugins[m.Coursive.ID]
-		r.enabled[m.Coursive.ID] = !ok || s.Enabled
+		icon, err := packageIcon(dir, m.Coursive.Icon)
+		if err != nil {
+			continue
+		}
+		id := m.Coursive.ID
+		manifests[id], icons[id] = m, icon
+		saved, ok := st.Plugins[id]
+		enabled[id] = !ok || saved.Enabled
 	}
-	r.syncProvidersLocked()
 	return nil
 }
 
-func (r *Registry) saveStateLocked() error {
+// If the daemon stopped between the two renames, restore only a known,
+// validated package. Never overwrite a newer published directory.
+func (r *Registry) restoreInterruptedUpdates(st stateFile) error {
+	for id := range st.Plugins {
+		if !idRE.MatchString(id) {
+			continue
+		}
+		previous := filepath.Join(r.Dir, ".previous-"+id)
+		info, err := os.Lstat(previous)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		if _, err = os.Lstat(filepath.Join(r.Dir, id)); !errors.Is(err, fs.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		m, err := ReadManifest(previous)
+		if err != nil || m.Coursive.ID != id {
+			continue
+		}
+		if err := movePackage(previous, filepath.Join(r.Dir, id)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Registry) saveState(enabled map[string]bool) error {
 	st := stateFile{Plugins: map[string]struct {
 		Enabled bool `json:"enabled"`
 	}{}}
-	for id, on := range r.enabled {
+	for id, on := range enabled {
 		st.Plugins[id] = struct {
 			Enabled bool `json:"enabled"`
 		}{on}
 	}
-	b, _ := json.MarshalIndent(st, "", "  ")
-	os.MkdirAll(filepath.Dir(r.statePath()), 0o700)
-	return os.WriteFile(r.statePath(), b, 0o600)
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(r.statePath()), 0o700); err != nil {
+		return err
+	}
+	return filecommit.WriteFile(r.statePath(), b, 0o600)
 }
 
 // syncProvidersLocked creates providers for enabled sources available on this
-// platform and stops the rest.
-func (r *Registry) syncProvidersLocked() {
+// platform. The caller retires removed handles after unlocking.
+func (r *Registry) syncProvidersLocked() []*Provider {
+	var removed []*Provider
 	want := map[string]bool{}
 	for id, m := range r.manifests {
 		if !r.enabled[id] || r.UnavailableReason != "" {
@@ -205,10 +305,11 @@ func (r *Registry) syncProvidersLocked() {
 	}
 	for key, p := range r.providers {
 		if !want[key] {
-			p.Stop()
+			removed = append(removed, p)
 			delete(r.providers, key)
 		}
 	}
+	return removed
 }
 
 func (r *Registry) changed() {
@@ -265,7 +366,10 @@ func (r *Registry) Preview(from string) (PluginInfo, error) {
 	if err != nil {
 		return PluginInfo{}, err
 	}
-	icon, _ := packageIcon(from, m.Coursive.Icon)
+	icon, err := packageIcon(from, m.Coursive.Icon)
+	if err != nil {
+		return PluginInfo{}, err
+	}
 	in := PluginInfo{ID: m.Coursive.ID, Title: m.Coursive.Title, Summary: m.Coursive.Summary, Icon: icon, Version: m.Version,
 		Hosts: []string{}, Sources: []Snapshot{}}
 	for _, s := range m.Coursive.Contributes.Sources {
@@ -299,28 +403,97 @@ func (r *Registry) Install(from string) (PluginInfo, error) {
 	if err := copyTree(from, staging); err != nil {
 		return PluginInfo{}, errorf(KindInvalid, "无法复制插件：%v", err)
 	}
+	copied, err := ReadManifest(staging)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+	if !reflect.DeepEqual(copied, m) {
+		return PluginInfo{}, errorf(KindInvalid, "复制时插件清单已改变")
+	}
+	icon, err := packageIcon(staging, m.Coursive.Icon)
+	if err != nil {
+		return PluginInfo{}, err
+	}
+
+	r.beginChange()
+	notify := false
+	defer func() { r.endChange(notify) }()
+	if r.loadErr != nil {
+		return PluginInfo{}, r.loadErr
+	}
+	dest := filepath.Join(r.Dir, id)
+	previous := filepath.Join(r.Dir, ".previous-"+id)
+	if _, err := os.Lstat(previous); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return PluginInfo{}, err
+		}
+		return PluginInfo{}, errorf(KindInvalid, "请检查上次插件更新保留的备份 %s", previous)
+	}
+	enabled := maps.Clone(r.enabled)
+	if _, ok := enabled[id]; !ok {
+		enabled[id] = true
+	}
+	if err := r.saveState(enabled); err != nil {
+		return PluginInfo{}, err
+	}
+	// Retire stale handles before changing the executable at their path.
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var old []*Provider
 	for key, p := range r.providers {
-		if strings.HasPrefix(key, id+"/") {
-			p.Stop()
+		if p.Plugin == id {
+			old = append(old, p)
 			delete(r.providers, key)
 		}
 	}
-	dest := filepath.Join(r.Dir, id)
-	os.RemoveAll(dest)
-	if err := os.Rename(staging, dest); err != nil {
-		return PluginInfo{}, err
+	r.mu.Unlock()
+	for _, p := range old {
+		p.retire()
 	}
-	r.manifests[id] = m
-	r.icons[id], _ = packageIcon(dest, m.Coursive.Icon)
-	if _, ok := r.enabled[id]; !ok {
-		r.enabled[id] = true
+	published, err := replacePackage(staging, dest, previous)
+	r.mu.Lock()
+	if published {
+		r.manifests[id], r.icons[id], r.enabled = m, icon, enabled
 	}
-	r.saveStateLocked()
 	r.syncProvidersLocked()
-	go r.changed()
-	return r.infoLocked(id), nil
+	var info PluginInfo
+	if published {
+		info = r.infoLocked(id)
+	}
+	r.mu.Unlock()
+	notify = published || len(old) > 0
+	return info, err
+}
+
+// Each name is a direct child of the same retained plugin directory.
+func movePackage(from, to string) error {
+	if filepath.Dir(from) != filepath.Dir(to) {
+		return os.ErrInvalid
+	}
+	root, err := os.OpenRoot(filepath.Dir(from))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return filecommit.MoveNew(root, filepath.Base(from), filepath.Base(to))
+}
+
+func replacePackage(staging, dest, previous string) (bool, error) {
+	backedUp := false
+	if err := movePackage(dest, previous); err == nil {
+		backedUp = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	if err := movePackage(staging, dest); err != nil {
+		if backedUp {
+			err = errors.Join(err, movePackage(previous, dest))
+		}
+		return false, err
+	}
+	if backedUp {
+		return true, os.RemoveAll(previous)
+	}
+	return true, nil
 }
 
 // copyTree copies regular files and directories, keeping execute bits and
@@ -356,7 +529,15 @@ func copyTree(from, to string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(dst, src); err != nil {
+		n, err := io.Copy(dst, src)
+		if err == nil && n != info.Size() {
+			err = io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			dst.Close()
+			return err
+		}
+		if err := dst.Sync(); err != nil {
 			dst.Close()
 			return err
 		}
@@ -367,34 +548,62 @@ func copyTree(from, to string) error {
 // Uninstall removes a plugin, its working data and its vault. Library
 // entries it produced stay.
 func (r *Registry) Uninstall(id string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.manifests[id]; !ok {
-		return errorf(KindInvalid, "没有安装插件 %s", id)
+	r.beginChange()
+	notify := false
+	defer func() { r.endChange(notify) }()
+	if _, err := r.setEnabled(id, false); err != nil {
+		return err
 	}
+	notify = true
+	// A failed deletion remains disabled and visible for a safe retry.
+	if err := os.RemoveAll(filepath.Join(r.Dir, id)); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(filepath.Join(r.DataDir, id)); err != nil {
+		return err
+	}
+	enabled := maps.Clone(r.enabled)
+	delete(enabled, id)
+	if err := r.saveState(enabled); err != nil {
+		return err
+	}
+	r.mu.Lock()
 	delete(r.manifests, id)
 	delete(r.icons, id)
-	delete(r.enabled, id)
-	r.syncProvidersLocked()
-	r.saveStateLocked()
-	os.RemoveAll(filepath.Join(r.Dir, id))
-	os.RemoveAll(filepath.Join(r.DataDir, id))
-	go r.changed()
+	r.enabled = enabled
+	r.mu.Unlock()
 	return nil
 }
 
 // SetEnabled turns a plugin's sources on or off.
 func (r *Registry) SetEnabled(id string, on bool) (PluginInfo, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.beginChange()
+	info, err := r.setEnabled(id, on)
+	r.endChange(err == nil)
+	return info, err
+}
+
+func (r *Registry) setEnabled(id string, on bool) (PluginInfo, error) {
+	if r.loadErr != nil {
+		return PluginInfo{}, r.loadErr
+	}
 	if _, ok := r.manifests[id]; !ok {
 		return PluginInfo{}, errorf(KindInvalid, "没有安装插件 %s", id)
 	}
-	r.enabled[id] = on
-	r.syncProvidersLocked()
-	r.saveStateLocked()
-	go r.changed()
-	return r.infoLocked(id), nil
+	enabled := maps.Clone(r.enabled)
+	enabled[id] = on
+	if err := r.saveState(enabled); err != nil {
+		return PluginInfo{}, err
+	}
+	r.mu.Lock()
+	r.enabled = enabled
+	removed := r.syncProvidersLocked()
+	info := r.infoLocked(id)
+	r.mu.Unlock()
+	for _, p := range removed {
+		p.retire()
+	}
+	return info, nil
 }
 
 // Provider returns one source's provider.

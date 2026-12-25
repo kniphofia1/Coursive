@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
 func TestScheduledCredentialCanStageButOnlyUserCanApply(t *testing.T) {
@@ -33,10 +33,10 @@ func TestScheduledCredentialCanStageButOnlyUserCanApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "/api/notebooks/" + c.ID + "/canvas"
+	base := "/api/canvases/" + c.ID + "/document"
 	drafts := "/api/desk/notebook/" + c.ID + "/drafts/" + strings.Repeat("a", 32)
 	doc := request(s.ScheduledToken, "GET", base, "", 200)
-	var original library.StudyDocument
+	var original board.StudyDocument
 	if err := json.Unmarshal([]byte(doc), &original); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestScheduledCredentialCanStageButOnlyUserCanApply(t *testing.T) {
 		t.Fatal("staging changed the accepted document")
 	}
 	request(s.Token, "POST", drafts+"/accepted", "{}", 200)
-	var accepted library.StudyDocument
+	var accepted board.StudyDocument
 	got := request(s.ScheduledToken, "GET", base, "", 200)
 	if err := json.Unmarshal([]byte(got), &accepted); err != nil || len(accepted.Objects) != len(original.Objects)+1 || accepted.Objects[len(original.Objects)].ID != "review" || accepted.Revision <= original.Revision {
 		t.Fatalf("accepted document = %s", got)
@@ -81,21 +81,22 @@ func TestScheduledImageAccess(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	putFolderIntegration(t, s.Lib.Root, "courses/c/courseware/diagram.png", "figure")
-	if get("courses/c/courseware/diagram.png", 200) != "figure" {
+	dir := seedCourse(t, s, "c", "C") + "/materials/courseware/"
+	putFolderIntegration(t, s.Lib.Root, dir+"diagram.png", "figure")
+	if get(dir+"diagram.png", 200) != "figure" {
 		t.Fatal("image body")
 	}
-	get("courses/c/courseware/", 404)
+	get(dir, 404)
 	get("library.db", 404)
 	putFolderIntegration(t, s.Lib.Root, "private/internal.png", "private")
 	get("private/internal.png", 404)
-	if err := os.Symlink(filepath.Join(s.Lib.Root, "private"), filepath.Join(s.Lib.Root, "courses", "alias")); err != nil {
+	if err := os.Symlink(filepath.Join(s.Lib.Root, "private"), filepath.Join(s.Lib.Root, "spaces", "alias")); err != nil {
 		if os.IsPermission(err) {
 			t.Skip("symlink privilege unavailable")
 		}
 		t.Fatal(err)
 	}
-	get("courses/alias/internal.png", 404)
+	get("spaces/alias/internal.png", 404)
 }
 
 func TestScheduledTypedDocumentPermission(t *testing.T) {

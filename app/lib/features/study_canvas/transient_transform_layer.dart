@@ -1,3 +1,5 @@
+import 'canvas_camera_motion.dart';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -14,9 +16,7 @@ class TransientTransformLayer extends SingleChildRenderObjectWidget {
     required super.child,
     bool card = false,
   }) : _source = session,
-       _matrix = session == null
-           ? null
-           : (() => session.localMatrix(origin, card: card));
+       _matrix = session == null ? null : (() => session.localMatrix(origin, card: card));
 
   TransientTransformLayer.camera({
     super.key,
@@ -25,33 +25,22 @@ class TransientTransformLayer extends SingleChildRenderObjectWidget {
     required Offset origin,
     required super.child,
   }) : _source = camera,
-       _matrix = (() {
-         final zoom = document.zoom;
-         final at = document.camera + origin * zoom;
-         return Matrix4.identity()
-           ..translateByDouble(at.dx, at.dy, 0, 1)
-           ..scaleByDouble(zoom, zoom, 1, 1);
-       });
+       _matrix = (() => ViewportTransform.of(document).matrix(origin));
 
   final Listenable? _source;
   final Matrix4 Function()? _matrix;
 
   @override
-  RenderTransform createRenderObject(BuildContext context) =>
-      _PreviewTransform(_source, _matrix);
+  RenderTransform createRenderObject(BuildContext context) => _PreviewTransform(_source, _matrix);
 
   @override
-  void updateRenderObject(
-    BuildContext context,
-    covariant RenderTransform renderObject,
-  ) {
+  void updateRenderObject(BuildContext context, covariant RenderTransform renderObject) {
     (renderObject as _PreviewTransform).bind(_source, _matrix);
   }
 }
 
 class _PreviewTransform extends RenderTransform {
-  _PreviewTransform(this.source, this.matrix)
-    : super(transform: Matrix4.identity());
+  _PreviewTransform(this.source, this.matrix) : super(transform: Matrix4.identity());
 
   Listenable? source;
   Matrix4 Function()? matrix;

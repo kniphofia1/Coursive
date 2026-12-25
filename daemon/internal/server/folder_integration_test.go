@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/datasync"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -32,6 +35,15 @@ func folderIntegratedServer(t *testing.T, exchange string) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = spaces.InitializeWithID(dir, "a81bf05f9bb24a4c8d2723264aebccd7")
+	dir.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	lib, err := library.Open(root, st)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +160,7 @@ func TestSyncSettingsFailureLeavesConnectionIntact(t *testing.T) {
 
 func TestFolderSyncOnResumeHonorsAutoAndKeepsManualSync(t *testing.T) {
 	s := folderIntegratedServer(t, t.TempDir())
-	putFolderIntegration(t, s.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"OS"}`)
+	seedCourse(t, s, "pilot", "OS")
 	finished := make(chan datasync.Result, 1)
 	s.Data.Publish = func(kind string, data any) {
 		if kind == "sync_done" {
@@ -191,7 +203,7 @@ func TestFolderSyncOnResumeHonorsAutoAndKeepsManualSync(t *testing.T) {
 	}
 	expectUpload(2)
 	s.Data.SetAuto(true)
-	putFolderIntegration(t, s.Lib.Root, "courses/pilot/note.md", "a new note")
+	putFolderIntegration(t, s.Lib.Root, s.Lib.Native.Snapshot().Spaces[s.courseTarget("pilot")].Dir()+"/materials/note.md", "a new note")
 	if !run("/api/sync/folder/resume").Running {
 		t.Fatal("resume sync was not accepted with Auto enabled")
 	}
@@ -207,20 +219,23 @@ func TestFolderSyncOnResumeHonorsAutoAndKeepsManualSync(t *testing.T) {
 func TestPartialRestoreIndexesCompletedNotes(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	// Both installations generate the same README. Give it the same ZIP-precision
-	// timestamp so machine load cannot turn it into an extra restore write.
+	// These replicas share a lineage. Both the README and the personal
+	// space metadata are generated locally. Keep their ZIP timestamps in
+	// sync even when opening the two databases takes several seconds.
 	stamp := time.Unix(1700000000, 0)
 	for _, s := range []*Server{a, b} {
-		if err := os.Chtimes(s.Lib.Abs("README.md"), stamp, stamp); err != nil {
-			t.Fatal(err)
+		for _, path := range []string{"README.md", s.Lib.Native.Snapshot().Personal().Dir() + "/space.json"} {
+			if err := os.Chtimes(s.Lib.Abs(path), stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	note, err := a.Lib.SaveNote(a.Ctx, store.Note{ID: "partial", Title: "A review", Body: "Keep this note"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	putFolderIntegration(t, a.Lib.Root, "notes/zzz/blocked.md", "later entry")
-	putFolderIntegration(t, b.Lib.Root, "notes/zzz", "block the second file's parent")
+	putFolderIntegration(t, a.Lib.Root, a.Lib.Native.Snapshot().Personal().Dir()+"/materials/zzz/blocked.md", "later entry")
+	putFolderIntegration(t, b.Lib.Root, b.Lib.Native.Snapshot().Personal().Dir()+"/materials/zzz", "block the second file's parent")
 	var archive bytes.Buffer
 	if err := a.Data.Export(a.Ctx, &archive, false); err != nil {
 		t.Fatal(err)
@@ -233,17 +248,22 @@ func TestPartialRestoreIndexesCompletedNotes(t *testing.T) {
 	if err == nil || result.Written != 1 {
 		t.Fatalf("expected the second file to fail after one write: %+v, %v", result, err)
 	}
-	if _, err := os.Stat(b.Lib.Abs(note.Path)); err != nil {
+	before, err := os.Stat(b.Lib.Abs(note.Path))
+	if err != nil {
 		t.Fatalf("completed note is absent: %v", err)
 	}
 	if got, err := b.St.Note(b.Ctx, note.ID); err != nil || got.Body != note.Body {
 		t.Fatalf("completed note never reached the index: %+v, %v", got, err)
 	}
-	if err := os.Remove(b.Lib.Abs("notes/zzz")); err != nil {
+	if err := os.Remove(b.Lib.Abs(b.Lib.Native.Snapshot().Personal().Dir() + "/materials/zzz")); err != nil {
 		t.Fatal(err)
 	}
 	if result, err := b.Data.Restore(b.Ctx, preview.ID, "overwrite"); err != nil || result.Written != 1 {
 		t.Fatalf("retry lost the restore preview or copied the finished file again: %+v, %v", result, err)
+	}
+	after, err := os.Stat(b.Lib.Abs(note.Path))
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("retry replaced the already indexed note: %v", err)
 	}
 }
 
@@ -271,8 +291,8 @@ func TestSyncSettingsReturnConflictDuringLibraryWrite(t *testing.T) {
 func TestFolderSyncRetriesFailedIndexWithoutDownloadingAgain(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -331,12 +351,16 @@ func assertIntegrationBytes(t *testing.T, root, rel, want string) {
 func TestFolderUnpinRefreshesCanvasWithoutReindex(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
+	// Establish a baseline first. Importing a library for the first time also
+	// transfers its catalog and must reindex before testing canvas-only deltas.
+	syncIntegrated(t, a)
+	syncIntegrated(t, b)
 	canvas, err := a.Lib.CreateCanvas(a.Ctx, "Review", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, pinned := range []bool{true, false} {
-		if _, err := a.Lib.PatchCanvas(a.Ctx, canvas.ID, library.CanvasPatch{Pinned: &pinned}); err != nil {
+		if _, err := a.Lib.PatchCanvas(a.Ctx, canvas.ID, board.CanvasPatch{Pinned: &pinned}); err != nil {
 			t.Fatal(err)
 		}
 		syncIntegrated(t, a)
@@ -360,8 +384,8 @@ func TestFolderUnpinRefreshesCanvasWithoutReindex(t *testing.T) {
 func TestFolderPlaybackOnlyUpdatesReadersWithoutReindex(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -402,13 +426,13 @@ func syncEventTypes(t *testing.T, stream <-chan []byte) map[string]bool {
 func TestFolderImportReindexesFilesSessionsAndUserState(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	quiz := `{"quiz":{"id":"q1","course_id":"pilot","title":"Quiz"},"attempts":[]}`
-	putFolderIntegration(t, a.Lib.Root, "quizzes/q1.json", quiz)
+	putFolderIntegration(t, a.Lib.Root, a.Lib.Native.Snapshot().Spaces[a.courseTarget("pilot")].Dir()+"/quizzes/q1.json", quiz)
 	putFolderIntegration(t, a.Data.Roots.Data, "agent/sessions-meta.json", `{"s1":{"kind":"course","course_id":"pilot"}}`)
 	session := "{\"type\":\"session\",\"id\":\"s1\"}\n"
-	putFolderIntegration(t, a.Data.Roots.Data, "agent/sessions/s1.jsonl", session)
+	path := putAssistantLog(t, a, "s1", session)
 	putFolderIntegration(t, b.Data.Roots.Data, "agent/sessions-meta.json", `{"private":{"kind":"chat"}}`)
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
@@ -446,15 +470,15 @@ func TestFolderImportReindexesFilesSessionsAndUserState(t *testing.T) {
 	if meta["s1"]["course_id"] != "pilot" || meta["private"]["kind"] != "chat" {
 		t.Fatalf("metadata: %s", raw)
 	}
-	assertIntegrationBytes(t, b.Data.Roots.Data, "agent/sessions/s1.jsonl", session)
-	assertIntegrationBytes(t, b.Lib.Root, "quizzes/q1.json", quiz)
+	assertIntegrationBytes(t, b.Lib.Root, path, session)
+	assertIntegrationBytes(t, b.Lib.Root, b.Lib.Native.Snapshot().Spaces[b.courseTarget("pilot")].Dir()+"/quizzes/q1.json", quiz)
 }
 
 func TestFolderImportPrefersSyncedSlidesOverACachedRemoteListing(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -472,8 +496,8 @@ func TestFolderImportPrefersSyncedSlidesOverACachedRemoteListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.slideHeaders.Store("one", map[string]map[string]string{})
-	inputs := []library.SlideDownload{{Name: "first.jpg", TSec: 0}, {Name: "second.jpg", TSec: 11}}
-	if err := a.Lib.DownloadSlides(a.Ctx, "one", inputs, func(targets []library.SlideDownloadTarget) error {
+	inputs := []courses.SlideDownload{{Name: "first.jpg", TSec: 0}, {Name: "second.jpg", TSec: 11}}
+	if err := a.Lib.DownloadSlides(a.Ctx, "one", inputs, func(targets []courses.SlideDownloadTarget) error {
 		return os.WriteFile(targets[0].Destination, []byte("local snapshot"), 0600)
 	}); err != nil {
 		t.Fatal(err)
@@ -514,12 +538,12 @@ func TestFolderImportRetractsRemovedRecordingAndTranscript(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Lib.DownloadVideo(a.Ctx, "one", library.LectureVideoMetadata{DurationS: 120}, func(dest string, publish func(string) error) error {
+	if err := a.Lib.DownloadVideo(a.Ctx, "one", courses.LectureVideoMetadata{DurationS: 120}, func(dest string, publish func(string) error) error {
 		if err := os.WriteFile(dest+".part", []byte("recording"), 0600); err != nil {
 			return err
 		}
@@ -553,7 +577,7 @@ func TestFolderImportRetractsRemovedRecordingAndTranscript(t *testing.T) {
 	}
 	syncIntegrated(t, a)
 	syncIntegrated(t, b)
-	for _, name := range []string{library.DownloadedVideoFilename, "transcript.srt", "transcript.md"} {
+	for _, name := range []string{courses.DownloadedVideoFilename, "transcript.srt", "transcript.md"} {
 		if _, err := os.Lstat(b.Lib.Abs(lecture.Dir + "/" + name)); !os.IsNotExist(err) {
 			t.Fatalf("removed file survived delivery: %s, %v", name, err)
 		}
@@ -575,8 +599,8 @@ func TestFolderImportRetractsRemovedRecordingAndTranscript(t *testing.T) {
 func TestFolderImportRetractsRemovedTimeline(t *testing.T) {
 	exchange := t.TempDir()
 	a, b := folderIntegratedServer(t, exchange), folderIntegratedServer(t, exchange)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/course.json", `{"id":"pilot","title":"Pilot"}`)
-	putFolderIntegration(t, a.Lib.Root, "courses/pilot/one/lecture.json", `{"id":"one","course_id":"pilot","title":"One"}`)
+	seedCourse(t, a, "pilot", "Pilot")
+	seedLecture(t, a, "pilot", "one", "One")
 	if _, err := a.Lib.Reindex(a.Ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -596,10 +620,51 @@ func TestFolderImportRetractsRemovedTimeline(t *testing.T) {
 	}
 	syncIntegrated(t, a)
 	syncIntegrated(t, b)
-	if _, err := os.Lstat(b.Lib.Abs("courses/pilot/one/timeline.txt")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(b.Lib.Abs(a.Lib.Native.Snapshot().Canvases[syncCanvasID(t, a, "one")].SourceDir(a.Lib.Native.Snapshot().Spaces[a.courseTarget("pilot")]) + "/timeline.txt")); !os.IsNotExist(err) {
 		t.Fatalf("removed timeline file survived delivery: %v", err)
 	}
 	if got, err := b.St.Timeline(b.Ctx, "one"); err != nil || len(got) != 0 {
 		t.Fatalf("receiver retained deleted chapters: %+v, %v", got, err)
 	}
+}
+
+func seedCourse(t *testing.T, s *Server, id, title string) string {
+	t.Helper()
+	if err := s.St.UpsertCourse(t.Context(), store.Course{ID: id, Title: title}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.Lib.EnsureCourse(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+func seedLecture(t *testing.T, s *Server, course, id, title string) store.Lecture {
+	t.Helper()
+	if err := s.St.UpsertLectures(t.Context(), []store.Lecture{{ID: id, CourseID: course, Title: title}}); err != nil {
+		t.Fatal(err)
+	}
+	_, l, _, err := s.Lib.EnsureLecture(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+func canvasDir(t *testing.T, s *Server, id string) string {
+	t.Helper()
+	g := s.Lib.Native.Snapshot()
+	b, ok := g.Canvases[id]
+	if !ok {
+		t.Fatal("unknown canvas", id)
+	}
+	return b.Dir(g.Spaces[b.SpaceID])
+}
+
+func syncCanvasID(t *testing.T, s *Server, id string) string {
+	t.Helper()
+	canvas, e := s.Lib.CanvasForLecture(t.Context(), id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return canvas
 }

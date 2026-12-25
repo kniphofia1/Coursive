@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/walkerkiller/coursive/daemon/internal/library"
+	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -47,10 +47,10 @@ func TestCanvasManifestWireBudgetAndOwnership(t *testing.T) {
 	}
 	layer := d.Layers[0].ID
 	for i := range 100 {
-		d.Objects = append(d.Objects, library.StudyObject{ID: fmt.Sprintf("c%03d", i), Layer: layer, Type: "text", Title: "卡<&>" + fmt.Sprint(i), Text: "PRIVATE BODY", X: float64(i * 100), W: 80, H: 60})
+		d.Objects = append(d.Objects, board.StudyObject{ID: fmt.Sprintf("c%03d", i), Layer: layer, Type: "text", Title: "卡<&>" + fmt.Sprint(i), Text: "PRIVATE BODY", X: float64(i * 100), W: 80, H: 60})
 	}
 	d.Objects[0].X = -50000
-	d.Connections = []library.StudyConnection{{ID: "edge", From: "c088", To: "c089", Label: "邻近", FromEdge: "right", ToEdge: "left"}}
+	d.Connections = []board.StudyConnection{{ID: "edge", From: "c088", To: "c089", Label: "邻近", FromEdge: "right", ToEdge: "left"}}
 	if _, err = s.Lib.NotebookCanvas(s.Ctx, raw, &d); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestCanvasManifestWireBudgetAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := send("GET", base+"/manifest?x=8800&y=0&w=180&h=60&max_bytes=1024", false)
-	var m library.CanvasManifest
+	var m board.CanvasManifest
 	if w.Code != 200 || w.Body.Len() > 1024 || strings.Contains(w.Body.String(), "PRIVATE") || json.Unmarshal(w.Body.Bytes(), &m) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -84,7 +84,7 @@ func TestCanvasManifestWireBudgetAndOwnership(t *testing.T) {
 		t.Fatal("manifest created a material directory", err)
 	}
 	putFolderIntegration(t, s.Data.Roots.Data, "agent/sessions-meta.json", `{"existing":{"kind":"chat","extra":true}}`)
-	putFolderIntegration(t, s.Data.Roots.Data, "agent/sessions/legacy.jsonl", "{\"type\":\"session\",\"id\":\"legacy\"}\n")
+	putAssistantLog(t, s, "legacy", "{\"type\":\"session\",\"id\":\"legacy\"}\n")
 	if got := send("PUT", base+"/sessions/no-key", false); got.Code != 403 {
 		t.Fatal(got.Code)
 	}
@@ -145,7 +145,7 @@ func TestCanvasSessionOwnerAfterRemovingPack(t *testing.T) {
 		t.Fatal(got)
 	}
 	packs := []string{}
-	if _, err := s.Lib.PatchCanvas(s.Ctx, canvas.ID, library.CanvasPatch{PackIDs: &packs}); err != nil {
+	if _, err := s.Lib.PatchCanvas(s.Ctx, canvas.ID, board.CanvasPatch{PackIDs: &packs}); err != nil {
 		t.Fatal(err)
 	}
 	if got := put(base+"attached", ""); got != 200 {

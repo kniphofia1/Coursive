@@ -75,6 +75,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
       - run: node scripts/run-gates.mjs
       - name: Release rules
         run: node --test scripts/release.test.mjs scripts/release-latest.test.mjs
@@ -168,8 +172,19 @@ jobs:
       - run: npm ci
         working-directory: agent
       - name: Assistant writes and retries across Go and Node
-        run: go test -race -count=1 ./internal/server -run '^TestNode(AndFolderSyncPreserveBothSessionEdits|TaskIndexRejectsStaleEditsAndAdmissionsAfterBackupRestore|CourseFileCardDistinguishesSyncBusyFromPermanentConflict)$'
         working-directory: daemon
+        run: |
+          tests=(
+            TestNodeAndFolderSyncPreserveBothSessionEdits
+            TestNodeTaskIndexRejectsStaleEditsAndAdmissionsAfterBackupRestore
+            TestNodeCourseFileCardRecordsPermanentConflict
+          )
+          available="$(go test ./internal/server -list '^TestNode')"
+          for name in "${tests[@]}"; do
+            grep -Fxq "$name" <<< "$available" || { echo "Missing integration test: $name"; exit 1; }
+          done
+          pattern="$(IFS='|'; echo "${tests[*]}")"
+          go test -race -count=1 ./internal/server -run "^(${pattern})$"
       - run: go build -o "$RUNNER_TEMP/coursive-daemon" ./cmd/coursive-daemon
         working-directory: daemon
       - run: node agent/scripts/review-lab-e2e.mjs --daemon "$RUNNER_TEMP/coursive-daemon"
@@ -187,6 +202,11 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v7
+      - name: PDF text extraction dependency
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          command -v pdftotext
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -200,6 +220,13 @@ jobs:
           dart run check.dart
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Validate Flutter interaction snapshots with the daemon
+        working-directory: .
+        run: bash scripts/test-canvas-interaction.sh
       - name: Dense canvas regression
         run: flutter test benchmark/dense_canvas_test.dart
       - name: Canvas save parity and timings

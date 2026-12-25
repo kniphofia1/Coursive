@@ -10,12 +10,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/mineru"
 )
 
 type fixtureParser struct{ count atomic.Int32 }
 
 func (*fixtureParser) Status() mineru.Status { return mineru.Status{Mode: "fixture", MaxBytes: 1024} }
+
 func (p *fixtureParser) Parse(ctx context.Context, source, out string, progress mineru.Progress) (int, string, error) {
 	p.count.Add(1)
 	b, err := os.ReadFile(source)
@@ -42,12 +44,12 @@ func TestFolderPDFPreparationIsExplicitSharedAndRebuildable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(l.Abs("notebooks/" + strings.TrimPrefix(n.ID, "nb:") + "/.coursive/mineru")); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(l.Abs("notebooks/" + n.ID + "/.coursive/mineru")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("eager parse", err)
 	}
 	parser := new(fixtureParser)
 	var wg sync.WaitGroup
-	results := make(chan ParseInfo, 2)
+	results := make(chan canvas.ParseInfo, 2)
 	for _, id := range []string{n.ID, n.ID} {
 		wg.Add(1)
 		go func() {
@@ -77,7 +79,7 @@ func TestFolderPDFPreparationIsExplicitSharedAndRebuildable(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if _, _, err := l.OpenDerivedMaterial(strings.TrimSuffix(md, "full.md") + "parse.json"); !errors.Is(err, ErrStudyInvalid) {
+	if _, _, err := l.OpenDerivedMaterial(strings.TrimSuffix(md, "full.md") + "parse.json"); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("exposed cache receipts")
 	}
 	if err = os.Remove(l.Abs(md)); err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
@@ -19,14 +20,14 @@ func TestForkCardCopiesIntoANotebookWithItsOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets := lec.Dir + "/study-assets/b1/"
+	assets := boardDir(t, l, lectureBoard(t, l, lec.ID)) + "/study-assets/b1/"
 	if err = os.MkdirAll(filepath.Join(l.Root, assets), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(filepath.Join(l.Root, assets, "figure.png"), []byte("picture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	page := studyPDFCacheDir(lec.Dir, assets+"source.pdf") + "/page-1.png"
+	page := canvas.StudyPDFCacheDir(boardDir(t, l, lectureBoard(t, l, lec.ID)), assets+"source.pdf") + "/page-1.png"
 	if err = os.MkdirAll(filepath.Dir(filepath.Join(l.Root, page)), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -42,47 +43,47 @@ func TestForkCardCopiesIntoANotebookWithItsOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	card := func(id, typ string) StudyObject {
-		return StudyObject{ID: id, Type: typ, Layer: "main", Title: id, X: 10, Y: 20, W: 200, H: 100}
+	card := func(id, typ string) canvas.StudyObject {
+		return canvas.StudyObject{ID: id, Type: typ, Layer: "main", Title: id, X: 10, Y: 20, W: 200, H: 100}
 	}
 	image, summary, linked, chat := card("figure", "image"), card("summary", "knowledge"), card("linked", "text"), card("chat", "conversation")
 	image.Path = assets + "figure.png"
-	summary.Blocks = []StudyBlock{{Type: "paragraph", Text: "要点"}}
+	summary.Blocks = []canvas.StudyBlock{{Type: "paragraph", Text: "要点"}}
 	linked.Generation, linked.DocumentID = "linked-note", "n1"
 	chat.ConversationID = "c1"
 	doc := card("doc", "pdfdoc")
 	doc.Source, doc.Path, doc.Page, doc.PageCount, doc.PageAspect = assets+"source.pdf", page, 1, 1, .75
 	d.Objects = append(d.Objects, image, summary, linked, chat, doc)
-	d.Strokes = []StudyStroke{{ID: "ink", Layer: "main", Anchor: "figure", Tool: "pen", Color: 0xff333333, Width: 2, Points: [][3]float64{{30, 40, .5}}, Gesture: "g1"}}
+	d.Strokes = []canvas.StudyStroke{{ID: "ink", Layer: "main", Anchor: "figure", Tool: "pen", Color: 0xff333333, Width: 2, Points: [][3]float64{{30, 40, .5}}, Gesture: "g1"}}
 	if d, err = l.SaveStudyCanvas(ctx, "one", d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = l.StudyConversation(ctx, "one", "c1", &StudyConversation{ID: "c1", Version: 2, Turns: []StudyTurn{{ID: "t1", Question: "什么是 TLB？", Answer: "地址翻译缓存。", State: "done"}}}); err != nil {
+	if _, err = l.StudyConversation(ctx, "one", "c1", &canvas.StudyConversation{ID: "c1", Version: 2, Turns: []canvas.StudyTurn{{ID: "t1", Question: "什么是 TLB？", Answer: "地址翻译缓存。", State: "done"}}}); err != nil {
 		t.Fatal(err)
 	}
 	nb, err := l.CreateCanvas(ctx, "Fork", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := strings.TrimPrefix(nb.ID, "nb:")
-	if _, err = l.ForkCard(ctx, "lec:one", "lec:one", "figure"); !errors.Is(err, ErrStudyInvalid) {
+	raw := nb.ID
+	if _, err = l.ForkCard(ctx, lectureBoard(t, l, "one"), lectureBoard(t, l, "one"), "figure"); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal("fork onto its own canvas", err)
 	}
-	if _, err = l.ForkCard(ctx, nb.ID, "lec:one", "missing"); !errors.Is(err, os.ErrNotExist) {
+	if _, err = l.ForkCard(ctx, nb.ID, lectureBoard(t, l, "one"), "missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	target, err := l.NotebookCanvas(ctx, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]StudyObject{}
+	got := map[string]canvas.StudyObject{}
 	for _, id := range []string{"figure", "summary", "linked", "chat", "lecture", "doc"} {
-		f, err := l.ForkCard(ctx, nb.ID, "lec:one", id)
+		f, err := l.ForkCard(ctx, nb.ID, lectureBoard(t, l, "one"), id)
 		if err != nil || len(f.Objects) != 1 {
 			t.Fatal(id, f, err)
 		}
 		c := f.Objects[0]
-		if c.ID == id || c.Origin == nil || *c.Origin != (StudyOrigin{CanvasID: "lec:one", CardID: id, Revision: d.Revision, ForkedAt: c.Origin.ForkedAt}) {
+		if c.ID == id || c.Origin == nil || *c.Origin != (canvas.StudyOrigin{CanvasID: lectureBoard(t, l, "one"), CardID: id, Revision: d.Revision, ForkedAt: c.Origin.ForkedAt}) {
 			t.Fatal(id, c.ID, c.Origin)
 		}
 		if id == "figure" {
@@ -94,7 +95,7 @@ func TestForkCardCopiesIntoANotebookWithItsOrigin(t *testing.T) {
 		got[id] = c
 		target.Objects = append(target.Objects, c)
 	}
-	if b, err := os.ReadFile(l.Abs(got["figure"].Path)); err != nil || string(b) != "picture" || !strings.HasPrefix(got["figure"].Path, "notebooks/"+raw+"/study-assets/") {
+	if b, err := os.ReadFile(l.Abs(got["figure"].Path)); err != nil || string(b) != "picture" || !strings.HasPrefix(got["figure"].Path, boardDir(t, l, raw)+"/study-assets/") {
 		t.Fatal(got["figure"], err)
 	}
 	if c := got["doc"]; c.Type != "pdfdoc" || c.Source != path.Dir(got["doc"].Source)+"/source.pdf" || c.Path != "" {
@@ -123,13 +124,13 @@ func TestForkCardCopiesIntoANotebookWithItsOrigin(t *testing.T) {
 		t.Fatal(again.Objects, err)
 	}
 	// A lecture canvas keeps what it can show.
-	back, err := l.ForkCard(ctx, "lec:one", nb.ID, got["summary"].ID)
+	back, err := l.ForkCard(ctx, lectureBoard(t, l, "one"), nb.ID, got["summary"].ID)
 	if err != nil || back.Objects[0].Origin.CanvasID != nb.ID {
 		t.Fatal(back, err)
 	}
 	bad := saved
-	bad.Objects[0].Origin = &StudyOrigin{CanvasID: "elsewhere", CardID: "x"}
-	if _, err = l.NotebookCanvas(ctx, raw, &bad); !errors.Is(err, ErrStudyInvalid) {
+	bad.Objects[0].Origin = &canvas.StudyOrigin{CanvasID: "elsewhere", CardID: "x"}
+	if _, err = l.NotebookCanvas(ctx, raw, &bad); !errors.Is(err, canvas.ErrStudyInvalid) {
 		t.Fatal(err)
 	}
 }

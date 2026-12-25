@@ -52,6 +52,11 @@ func newAppFixture(t *testing.T) *appFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
+	for _, id := range []string{"math", "science"} {
+		if _, e := lib.EnsureCourse(ctx, id); e != nil {
+			t.Fatal(e)
+		}
+	}
 	s := &Server{Token: "owner-fixture", ScheduledToken: "schedule-fixture", Agent: &agent.Supervisor{}, Bus: events.New(), St: st, Lib: lib, Ctx: ctx, DeskOrigin: "http://127.0.0.1:4321", DeskPairFile: filepath.Join(data, "active-desk.json")}
 	file := filepath.Join(data, "app-desk.json")
 	cleanup, e := s.EnableAppBridge(file)
@@ -117,7 +122,7 @@ func (f *appFixture) bindWithTrust(key, name string, args map[string]any, truste
 	}
 	accepted := f.call("POST", "/api/desk-actions/"+id+"/accept", f.server.Token, choice, 200).(map[string]any)
 	canvas := accepted["receipt"].(map[string]any)["canvas_id"].(string)
-	k, raw, e := library.SplitCanvasID(canvas)
+	k, raw, e := f.server.Lib.ResolveCanvas(canvas)
 	if e != nil {
 		f.t.Fatal(e)
 	}

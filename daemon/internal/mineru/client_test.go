@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,7 +82,13 @@ func TestPreciseFlow(t *testing.T) {
 	out := filepath.Join(dir, "讲义.pdf.parsed")
 	c := &client{hc: srv.Client(), base: srv.URL, token: "tok"}
 	var stages []string
-	pages, err := c.precise(context.Background(), file, out, Options{}.normalized(), func(s string, _ float64) { stages = append(stages, s) })
+	reviewed := ReviewUpload(t.Context(), "precise", Options{}.normalized(), [32]byte{}, func(_ context.Context, dst string) error {
+		if dst != srv.URL+"/upload" {
+			return errors.New("unexpected upload destination")
+		}
+		return nil
+	})
+	pages, err := c.precise(reviewed, file, out, Options{}.normalized(), func(s string, _ float64) { stages = append(stages, s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +109,7 @@ func TestPreciseFlow(t *testing.T) {
 	}
 
 	c.token = "wrong"
-	if _, err := c.precise(context.Background(), file, out, Options{}.normalized(), func(string, float64) {}); !Auth(err) {
+	if _, err := c.precise(reviewed, file, out, Options{}.normalized(), func(string, float64) {}); !Auth(err) {
 		t.Fatalf("want auth error, got %v", err)
 	}
 }

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
 	"github.com/walkerkiller/coursive/daemon/internal/vault"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 // Model configuration inside WebKit contains only this reference. Secrets and
@@ -29,7 +30,7 @@ type providerGrant struct {
 	ListURLs  []string `json:",omitempty"`
 }
 type ProviderGrants struct {
-	edit      sync.Mutex
+	editing   chan struct{}
 	mu        sync.RWMutex
 	path      string
 	builtin   map[string][]string
@@ -63,10 +64,31 @@ func OpenProviderGrants(data string, assets fs.FS) (*ProviderGrants, error) {
 	return g, nil
 }
 
-func (g *ProviderGrants) store(id string, grant providerGrant) error {
+// One edit owns the host update and its sealed record. A queued client
+// can leave without waiting for another WebKit response.
+func (g *ProviderGrants) beginEdit(ctx context.Context) (func(), error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	if g.editing == nil {
+		g.editing = make(chan struct{}, 1)
+	}
+	editing := g.editing
+	g.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case editing <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-editing
+			return nil, err
+		}
+		return func() { <-editing }, nil
+	}
+}
+
+func (g *ProviderGrants) store(id string, grant providerGrant) error {
+	g.mu.RLock()
 	next := maps.Clone(g.saved)
+	g.mu.RUnlock()
 	if grant.Reference == "" {
 		delete(next, id)
 	} else {
@@ -83,7 +105,9 @@ func (g *ProviderGrants) store(id string, grant providerGrant) error {
 	if err = filecommit.WriteFile(g.path, []byte(sealed), 0600); err != nil {
 		return err
 	}
+	g.mu.Lock()
 	g.saved = next
+	g.mu.Unlock()
 	return nil
 }
 

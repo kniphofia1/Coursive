@@ -8,8 +8,8 @@
 
 <h1>Coursive</h1>
 
-<p><strong>A local-first study app for recorded lectures</strong><br />
-<sub>Transcripts, slides, notes and an assistant on one canvas, with your files on your own device</sub></p>
+<p><strong>A local-first personal study workspace organized into spaces</strong><br />
+<sub>Bring documents, media and handwriting onto one canvas with reversible assistant actions and plugins</sub></p>
 
 <p>
 <a href="https://github.com/WALKERKILLER/Coursive/stargazers"><img height="22" src="https://m3-markdown-badges.vercel.app/stars/3/3/WALKERKILLER/Coursive" alt="Stars" /></a>
@@ -44,21 +44,18 @@
 
 </div>
 
-### About the name
+## Start with one document
 
-**Coursive** is **course** + **cursive**. A course leaves behind recordings, transcripts, slides and notes; Coursive joins them up the way cursive handwriting joins letters.
+Open Coursive and import a PDF, handout, vocabulary list, audio file or video. You can also start on a blank canvas. No course, account or model setup is required. Personal Space holds your materials, canvases and conversations by default. The name Coursive joins *course* and *cursive*.
 
-## What is Coursive
+- **Spaces** keep related work together. A course adds a timetable, teaching weeks, sessions and optional platform links. Start empty or with a document. Opting into sessions groups each video with its subtitles, slides and default canvas on a timeline.
+- **Canvas cards** connect excerpts, images, handwriting and review prompts to their sources. Follow a link back to a passage or timestamp. A disabled plugin leaves its saved content readable and exportable.
+- **The assistant** works across the app and inside a canvas after you connect a model. Paste files, inspect context and tool steps, or stop a reply. Edit a question or regenerate an answer and switch back to the original branch. Switching leaves completed actions intact. Undo supported actions through their receipts.
+- **Files and privacy** stay under your control. Chat attachments remain outside the materials browser until you save a copy or place a card. Sync is optional. Chat files over 20 MiB stay on this device. Cloud models receive the content you send to the selected provider.
+- **Schedule** supports manual events, .ics import and course assignments. Review changed dates, cancellations and note conflicts before applying changes. Dates proposed by the assistant need confirmation.
+- **The offline plugin gallery** under Sources covers eight types, including assistant workflows (Skills), cards, views, selection actions, sources, compute services, automation and connectors. Examples cannot install code. Installation depends on the platform, package verification and your consent. Generic previews illustrate course assignments, lecture recordings, video captions and reading list sync. Real integrations come from external catalogs. Android compatibility depends on the installed runtime.
 
-Coursive keeps your courses on your own device, makes them searchable and gives you a canvas and an assistant to study with:
-
-- **Local library**: import lecture videos and slides into folders you own. A rebuildable index makes them searchable, and no account is needed.
-- **Transcripts**: speech recognition in the cloud or entirely on your device, aligned to the video. Suggested corrections apply only when you accept them.
-- **Slides and frames**: text on slides is searchable, and sampled key frames show what was on screen at any moment.
-- **Study canvas**: handwriting, stylus ink, cards and excerpts on an infinite canvas. Each card links back to its timestamp, slide or note.
-- **An assistant that cites**: chat, outlines, notes and quizzes based on your course, with a numbered source for each point. Its changes can be undone, and you choose which actions need your approval.
-- **Plugins**: views, tools, skills and course sources from a marketplace that downloads through the fastest GitHub mirror and verifies every file.
-- **Export and sync**: export to Markdown, back up, or sync course folders between devices through storage you choose.
+Read the [product philosophy](docs/product-philosophy.md) and [documentation guide](docs/overview.md). The task center shows download, transcription, OCR and sync activity. Manage scheduled work under Automation in Settings.
 
 ## Installation
 
@@ -70,6 +67,7 @@ The [website](https://co.ryusel.com/) offers the right package for your system a
 - **Windows**: installer and portable zip.
 - **macOS**: dmg and zip. The app is not notarized: the first time, right-click it and choose Open.
 - **Android**: one APK per ABI (arm64-v8a, x86_64).
+- **iPadOS** has a separate experimental [IPA build](.github/workflows/ios-ipa.yml) using an embedded host and system file picker. Desktop native plugins cannot run directly. No general iPhone or browser release is provided.
 
 ### From Source
 
@@ -93,7 +91,7 @@ Coursive/
 ├── .github/            # CI, issue and pull request templates
 ├── .repo-seed/         # governance manifest
 ├── agent/              # assistant host (Node.js)
-├── app/                # Flutter app for desktop and Android
+├── app/                # Flutter app for desktop, Android and iPadOS
 ├── assets/brand/       # logo master and every exported icon
 ├── daemon/             # local daemon (Go): library, jobs, vault, plugins and sources
 ├── docs/
@@ -106,13 +104,13 @@ Coursive/
 
 [docs/architecture.md](docs/architecture.md) shows how the app, the daemon and the assistant host fit together.
 
-## Plugins & Sign-in
+## Plugins, models and sign-in
 
-Coursive has no built-in account and no built-in sign-in; it opens straight into your local library.
+Local study requires no account. Check compatibility and permissions in Discover before connecting a course platform. [Source plugins](docs/specs/0024-source-provider-plugins.md) handle external course access. Removing a plugin leaves imported materials intact. The daemon encrypts source credentials at rest.
 
-Anything that talks to an external course platform is a **source plugin**: install one and its sign-in, course list and downloads appear; remove it and they disappear while your library stays. The daemon seals the credentials a source needs and they never leave your device ([contract](docs/specs/0024-source-provider-plugins.md)).
+The [plugin repository](https://github.com/WALKERKILLER/coursive-plugins) maintains packages, the signed index and mirrors. Discovery distinguishes bundled plugins, signed listings, offline examples and additional third-party catalogs. [Installation verification](docs/specs/0025-plugin-marketplace.md) is independent of mirror choice.
 
-The index, the mirror list and the official plugins live in [coursive-plugins](https://github.com/WALKERKILLER/coursive-plugins). Coursive speed-tests the available GitHub mirrors and downloads through the fastest one, checking every file against the signed index, so a mirror can make a download faster but never change it ([contract](docs/specs/0025-plugin-marketplace.md)).
+Model settings group access by provider. OpenAI supports account subscription and API key access. You choose the billing method. An expired subscription cannot silently switch to a paid key. Other providers show only supported methods.
 
 ## Contributing
 

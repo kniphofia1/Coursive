@@ -13,7 +13,7 @@ func TestPlacedOfficeAndGenericOriginalSurviveCardRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	board := "nb:" + n.ID
+	board := n.ID
 	doc, err := l.NotebookCanvas(ctx, n.ID, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestPlacedOfficeAndGenericOriginalSurviveCardRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range cards {
-		raw, err := os.ReadFile(l.Abs(c.Source))
+		raw, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + c.Source))
 		if err != nil || !bytes.Equal(raw, files[c.Title]) {
 			t.Fatalf("original changed for %s: %v", c.Title, err)
 		}

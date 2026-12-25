@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-18T00:00:00Z",
+  "plugins": [
+    {
+      "id": "campus-lms-source",
+      "title": "高校课程与作业源",
+      "summary": "离线预览 · 授权后预览课程和作业截止日期",
+      "author": "Coursive",
+      "icon": "school",
+      "kinds": [
+        "sources"
+      ],
+      "categories": [
+        "source"
+      ],
+      "official": false,
+      "versions": []
+    },
+    {
+      "id": "campus-lecture-source",
+      "title": "教学录播与课件源",
+      "summary": "离线预览 · 连接后预览录播和课件",
+      "author": "Coursive",
+      "icon": "school",
+      "kinds": [
+        "sources"
+      ],
+      "categories": [
+        "source"
+      ],
+      "official": false,
+      "versions": []
+    },
+    {
+      "id": "web-video-captions",
+      "title": "在线视频字幕导入源",
+      "summary": "离线预览 · 查看可导入的视频与字幕",
+      "author": "Coursive",
+      "icon": "school",
+      "kinds": [
+        "sources"
+      ],
+      "categories": [
+        "source"
+      ],
+      "official": false,
+      "versions": []
+    }
+  ]
+}

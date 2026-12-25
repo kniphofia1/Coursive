@@ -6,6 +6,10 @@ import 'package:flutter/rendering.dart' show RenderParagraph, ScrollDirection;
 import '../theme/tokens.dart';
 import '../core/study_reference.dart';
 import 'coursive_markdown.dart';
+import 'ui_fabric/fabric_parser.dart';
+import 'ui_fabric/fabric_details.dart';
+import 'ui_fabric/fabric_context.dart';
+import 'ui_fabric/fabric_state.dart';
 import 'reading_selection_menu.dart';
 import '../l10n/l10n.dart';
 
@@ -22,15 +26,21 @@ class MdHeading {
 class MdDoc {
   MdDoc(String md) {
     final heading = RegExp(r'^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*\r?$');
-    final fence = RegExp(r'^\s*(```|~~~)');
     final ids = MarkdownHeadingIds();
     var buf = StringBuffer();
-    var inFence = false;
+    String? marker;
     var offset = coursiveMarkdownBodyStart(md);
     var sectionStart = offset;
+    final disclosures = markdownDisclosures(md);
+    var hiddenUntil = 0;
     for (final line in md.substring(offset).split('\n')) {
-      if (fence.hasMatch(line)) inFence = !inFence;
-      final m = inFence ? null : heading.firstMatch(line);
+      hiddenUntil = disclosures[offset]?.end ?? hiddenUntil;
+      if (marker == null) {
+        marker = fabricFenceMarker(line);
+      } else if (closesFabricFence(line, marker)) {
+        marker = null;
+      }
+      final m = marker == null && offset >= hiddenUntil ? heading.firstMatch(line) : null;
       if (m != null) {
         if (buf.toString().trim().isNotEmpty || sections.isNotEmpty) { sections.add(buf.toString()); starts.add(sectionStart); }
         sectionStart = offset;
@@ -46,6 +56,18 @@ class MdDoc {
     lower = [for (final s in sections) s.toLowerCase()];
   }
 
+  late final List<int> fabricPrefix = _prefixCounts();
+  final fabricRepeats = <Map<int,int>>[];
+  List<int> _prefixCounts() {
+    final index = FabricIndex();
+    return sections.map((section) {
+      final prefix = index.preceding;
+      fabricRepeats.add(index.add(section));
+      return prefix;
+    }).toList();
+  }
+
+  late final fabric = UiFabricContext(UiFabricSurface.reader, scopeId: 'reader', store: UiFabricSessionStore());
   final sections = <String>[];
   final starts = <int>[];
   final headings = <MdHeading>[];
@@ -95,7 +117,9 @@ class MdReaderController extends ChangeNotifier {
     final epoch = state._inputEpoch + 1;
     await state._jump(section);
     if (!state.mounted || state._inputEpoch != epoch ||
-        state._keys[section]?.currentContext == null) return null;
+        state._keys[section]?.currentContext == null) {
+      return null;
+    }
     return state.doc.starts[section];
   }
 
@@ -140,11 +164,13 @@ class MarkdownReader extends StatefulWidget {
     this.padding = const EdgeInsets.fromLTRB(Space.xl, Space.lg, Space.xl, Space.huge),
     this.initialQuery,
     this.decorateSection,
+    this.fabric,
     this.bookmark,
     this.onBookmark,
   });
 
   final MdDoc doc;
+  final UiFabricContext? fabric;
   final MdReaderController controller;
   final Widget? header;
   final String lectureId, baseDir;
@@ -433,6 +459,9 @@ class _MarkdownReaderState extends State<MarkdownReader> {
                 ),
                 child: decorate(i, CoursiveMarkdown(
                   doc.sections[i],
+                  fabric: widget.fabric ?? doc.fabric,
+                  fabricPrefix: doc.fabricPrefix[i],
+                  fabricRepeats: doc.fabricRepeats[i],
                   allowRemoteImages: widget.allowRemoteImages,
                   style: tt.bodyLarge?.copyWith(height: 1.75),
                   lectureId: widget.lectureId,

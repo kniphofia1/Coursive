@@ -32,6 +32,6 @@ Atomic file replacement alone only prevents partial bytes. A shared projection a
 
 ## Links
 
-- [Lecture manifest](../../daemon/internal/library/lecture_manifest.go)
+- [Lecture manifest](../../daemon/internal/courses/lecture_manifest.go)
 - [Refresh regressions](../../daemon/internal/library/lecture_manifest_test.go)
 - [Course material tools](../specs/0036-course-material-tools.md)

@@ -30,5 +30,5 @@ A later cache save leaves the outcome of an explicit user action uncertain. Roll
 ## Links
 
 - [Learning-platform state service](../../daemon/internal/lms/lms.go)
-- [Shared file writer](../../daemon/internal/filecommit/file.go)
+- [Shared file writer](../../daemon/internal/vault/filecommit/file.go)
 - [HTTP regressions](../../daemon/internal/server/lms_done_test.go)

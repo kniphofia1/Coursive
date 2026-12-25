@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/api.dart';
 import '../../theme/tokens.dart';
@@ -34,8 +35,59 @@ class ServerSettings extends ChangeNotifier {
   }
 }
 
+/// The groups a settings pane holds, for the outline beside a wide pane.
+/// Each [SettingsGroup] under a [SettingsOutlineScope] adds itself.
+class SettingsOutline extends ChangeNotifier {
+  final List<_SettingsGroupState> _groups = [];
+  bool _pending = false, _disposed = false;
+
+  /// The groups' titles and contexts, in the order they were built.
+  List<(String, BuildContext)> get groups => [
+        for (final g in _groups)
+          if (g.mounted) (g.widget.title, g.context),
+      ];
+
+  void _add(_SettingsGroupState g) {
+    _groups.add(g);
+    _changed();
+  }
+
+  void _remove(_SettingsGroupState g) {
+    _groups.remove(g);
+    _changed();
+  }
+
+  // Groups come and go while the pane builds; listeners hear after the
+  // frame, once the groups have been laid out.
+  void _changed() {
+    if (_pending || _disposed) return;
+    _pending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pending = false;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// Collects the [SettingsGroup]s below it into [outline].
+class SettingsOutlineScope extends InheritedWidget {
+  const SettingsOutlineScope({super.key, required this.outline, required super.child});
+  final SettingsOutline outline;
+
+  static SettingsOutline? maybeOf(BuildContext context) => context.getInheritedWidgetOfExactType<SettingsOutlineScope>()?.outline;
+
+  @override
+  bool updateShouldNotify(SettingsOutlineScope oldWidget) => outline != oldWidget.outline;
+}
+
 /// A titled group of settings on a tonal container.
-class SettingsGroup extends StatelessWidget {
+class SettingsGroup extends StatefulWidget {
   const SettingsGroup({super.key, required this.title, required this.children, this.icon, this.leading, this.padding});
   final String title;
   final IconData? icon;
@@ -46,9 +98,32 @@ class SettingsGroup extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
 
   @override
+  State<SettingsGroup> createState() => _SettingsGroupState();
+}
+
+class _SettingsGroupState extends State<SettingsGroup> {
+  SettingsOutline? _outline;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final outline = SettingsOutlineScope.maybeOf(context);
+    if (outline == _outline) return;
+    _outline?._remove(this);
+    _outline = outline?.._add(this);
+  }
+
+  @override
+  void dispose() {
+    _outline?._remove(this);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final SettingsGroup(:title, :icon, :leading, :children, :padding) = widget;
     final mark = leading ?? (icon == null ? null : Icon(icon, size: 18, color: cs.primary));
     return Padding(
       padding: const EdgeInsets.only(top: Space.xl),
@@ -60,17 +135,42 @@ class SettingsGroup extends StatelessWidget {
             Text(title, style: tt.titleSmall?.copyWith(color: cs.primary)),
           ]),
         ),
-        // Material, not a decorated box, so list tiles' ink shows on it.
+        // Material, not a decorated box, so list tiles' ink shows on it. It
+        // does not clip: an anti-aliased clip around a group taller than the
+        // viewport left a bare background block while scrolling.
         Material(
           color: cs.surfaceContainer,
           borderRadius: BorderRadius.circular(Corners.xl),
-          clipBehavior: Clip.antiAlias,
           child: Padding(
             padding: padding ?? const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// A third-party mark (assets/brands, see NOTICE) on a neutral tile.
+/// Single-colour marks take the theme's text colour.
+class BrandMark extends StatelessWidget {
+  const BrandMark(this.asset, {super.key, this.size = 40, this.mono = false});
+  final String asset;
+  final double size;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final logo = size * 0.6;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(size * 0.3)),
+      child: asset.endsWith('.svg')
+          ? SvgPicture.asset(asset, width: logo, height: logo, colorFilter: mono ? ColorFilter.mode(cs.onSurface, BlendMode.srcIn) : null)
+          : ClipRRect(borderRadius: BorderRadius.circular(Corners.xs), child: Image.asset(asset, width: logo, height: logo)),
     );
   }
 }

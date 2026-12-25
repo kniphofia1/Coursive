@@ -155,3 +155,39 @@ test("retry resumes a compatible partial checkpoint without paying for finished 
 	assert.equal(h.ledger.length, total - 1);
 	assert.equal(h.read().suggestions.length, total);
 });
+
+test("shutdown while selecting a model waits for setup and leaves the review sidecar untouched", async () => {
+	const h = harness();
+	const selection = Promise.withResolvers();
+	h.reviewer.pipeline.currentModel = () => selection.promise;
+	const start = h.reviewer.start("one");
+	const closed = h.reviewer.close();
+	selection.resolve({ provider: "sample", id: "local" });
+	await assert.rejects(start, { name: "AbortError" });
+	await closed;
+	assert.equal(h.checkpoints.length, 0);
+	assert.equal(h.reviewer.jobs.size, 0);
+});
+
+test("cancel during context fetch propagates the abort and never submits a review", async () => {
+	const h = harness();
+	const started = Promise.withResolvers();
+	const context = Promise.withResolvers();
+	const call = h.reviewer.call;
+	h.reviewer.call = async (method, path, data, options) => {
+		if (path.endsWith("/context")) {
+			started.resolve(options?.signal);
+			await context.promise;
+		}
+		return call(method, path, data);
+	};
+	const start = h.reviewer.start("one");
+	const signal = await started.promise;
+	const cancelled = h.reviewer.cancel("one");
+	context.resolve();
+	await assert.rejects(start, { name: "AbortError" });
+	await cancelled;
+	assert.ok(signal.aborted);
+	assert.equal(h.checkpoints.length, 0);
+	assert.equal(h.reviewer.jobs.size, 0);
+});

@@ -155,3 +155,23 @@ test("outline publication uses the saved baseline without a follow-up read", asy
 	}), /请更新后重试/);
 	assert.equal(calls.length, 2);
 });
+
+test("LMS notes are visible and edits and undo carry a checked baseline",async()=>{
+ const old=globalThis.fetch;
+ const id="lms:demo/main:work";
+ const row={id,source:"lms",title:"Essay",local_note:"read",due_date:"2026-12-22"};
+ globalThis.fetch=async url=>Response.json(String(url).includes("?")?[row]:row);
+ try{
+  const tools=createTools({}, {}, {act:async p=>p});
+  const list=tools.find(t=>t.name==="list_schedule");
+  assert.match(JSON.stringify(await list.execute("1",{})),/local_note: read/);
+  const edit=tools.find(t=>t.name==="update_schedule");
+  assert.ok(edit.parameters.properties.local_note);
+  await assert.rejects(edit.execute("2",{id,local_note:"memo",done:true}));
+  const proposal=await edit.execute("3",{id,local_note:"memo"});
+  assert.equal(proposal.forceConfirm,true);
+  for(const [op,before,after] of [[proposal.op,"read","memo"],[proposal.undo,"memo","read"]]){
+   await runOp(op,{api:async (...args)=>assert.deepEqual(args,["PATCH","/api/lms/items/"+encodeURIComponent(id),{local_note:after,base:{local_note:before}}])});
+  }
+ }finally{globalThis.fetch=old;}
+});

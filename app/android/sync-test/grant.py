@@ -22,8 +22,18 @@ def wait_for(result):
         if result in log:
             return
         if result == "PASS first":
-            adb("shell", "uiautomator", "dump", "/data/local/tmp/grant-ui.xml")
-            root = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/grant-ui.xml"))
+            # During a picker transition UiAutomator can report a null root
+            # without creating a dump. Never tap a previous screen's bounds.
+            path = "/data/local/tmp/grant-ui.xml"
+            adb("shell", "rm", "-f", path)
+            adb("shell", "uiautomator", "dump", path)
+            xml = adb("shell", f"if [ -s {path} ]; then cat {path}; fi")
+            try:
+                root = ET.fromstring(xml)
+            except ET.ParseError as error:
+                print(f"Waiting for picker hierarchy: {error}", flush=True)
+                time.sleep(1)
+                continue
             for node in root.iter("node"):
                 if node.get("text", "").lower() in {"use this folder", "allow"} and node.get("enabled") == "true":
                     x, y, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))

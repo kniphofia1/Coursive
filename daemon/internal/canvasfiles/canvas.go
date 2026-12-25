@@ -3,6 +3,8 @@ package canvasfiles
 import (
 	"crypto/rand"
 	"errors"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
+	"io"
 	"os"
 )
 
@@ -17,6 +19,24 @@ func partsRoot(board *os.Root) (*os.Root, error) {
 		return nil, ErrInvalid
 	}
 	return board.OpenRoot(Directory)
+}
+
+// An explicitly initialized board can have a completely empty parts
+// directory. Stray blobs without a manifest may be an incoming transfer.
+func Empty(root *os.Root, dir string) (bool, error) {
+	f, e := root.Open(dir + "/" + Directory)
+	if errors.Is(e, os.ErrNotExist) {
+		return true, nil
+	}
+	if e != nil {
+		return false, e
+	}
+	defer f.Close()
+	_, e = f.ReadDir(1)
+	if errors.Is(e, io.EOF) {
+		return true, nil
+	}
+	return false, e
 }
 
 func Current(board *os.Root) (View, error) {
@@ -49,10 +69,10 @@ func saveCurrent(board *os.Root, token string, raw []byte, decisionID string, pa
 // Publish a new board only after its files and its first revision exist.
 func create(board *os.Root, raw []byte) (View, error) {
 	stage := ".study-parts-" + rand.Text()
-	if err := board.Mkdir(stage, 0700); err != nil {
+	if err := vault.At(board).Mkdir(stage, 0700); err != nil {
 		return View{}, err
 	}
-	defer board.RemoveAll(stage)
+	defer vault.At(board).RemoveAll(stage)
 	root, err := board.OpenRoot(stage)
 	if err != nil {
 		return View{}, err
@@ -61,7 +81,7 @@ func create(board *os.Root, raw []byte) (View, error) {
 	if err = errors.Join(err, root.Close()); err != nil {
 		return View{}, err
 	}
-	if err := board.Rename(stage, Directory); err != nil {
+	if err := vault.At(board).Rename(stage, Directory); err != nil {
 		if _, statErr := board.Lstat(Directory); statErr == nil {
 			return View{}, ErrConflict
 		}

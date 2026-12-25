@@ -10,7 +10,10 @@ import (
 func TestMediaToolsReportsPartialInstallation(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	for name, found := range mediaTools() {
+	// Exercise an installation with no bundled helper even when this
+	// suite itself runs alongside the signed renderer.
+	exe := filepath.Join(dir, "daemon")
+	for name, found := range mediaToolsAt(exe) {
 		if found {
 			t.Fatalf("empty PATH directory reports %s available", name)
 		}
@@ -25,8 +28,16 @@ func TestMediaToolsReportsPartialInstallation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools := mediaTools()
+	tools := mediaToolsAt(exe)
 	if !tools["ffmpeg"] || !tools["pdfinfo"] || !tools["pdftoppm"] || tools["ffprobe"] || tools["pdftotext"] {
 		t.Fatalf("partial installation: %#v", tools)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := os.WriteFile(filepath.Join(dir, "coursive-study-pdf"), []byte("fixture"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if !mediaToolsAt(exe)["study_pdf"] {
+			t.Fatal("bundled renderer was not found")
+		}
 	}
 }

@@ -19,6 +19,8 @@ import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/coursive_markdown.dart';
 import '../../widgets/md_reader.dart';
+import '../../widgets/ui_fabric/fabric_context.dart';
+import '../../widgets/ui_fabric/fabric_fallback.dart';
 import '../../widgets/states.dart';
 import '../courseware/courseware_reader.dart';
 import '../plugins/plugin_views.dart';
@@ -35,6 +37,7 @@ class MarkdownFocusReader extends StatefulWidget {
     this.onRef,
     this.onOpenFull,
     this.decorateSection,
+    this.fabric,
     this.bookmark,
     this.onBookmark,
     this.annotationsMenu,
@@ -42,6 +45,7 @@ class MarkdownFocusReader extends StatefulWidget {
     this.libraryNote = false,
   });
   final Note document;
+  final UiFabricContext? fabric;
   final VoidCallback? onBack, onEdit, onDelete;
   final ValueChanged<CoursiveRef>? onRef;
   final VoidCallback? onOpenFull;
@@ -90,7 +94,7 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
     if (ref is LectureRef ||
         ref is FileRef ||
         ref is NoteRef ||
-        ref is CanvasRef) {
+        ref is CanvasRef || ref is LibraryRef) {
       openRef(context, ref);
       return;
     }
@@ -197,8 +201,8 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
                   MenuItemButton(
                     leadingIcon: const Icon(Icons.copy_rounded),
                     onPressed: () {
-                      Clipboard.setData(ClipboardData(text: n.body));
-                      showSnack(context, l10n.noteCopiedMarkdown);
+                      Clipboard.setData(ClipboardData(text: portableFabricMarkdown(n.body)));
+                      showToast(context, l10n.noteCopiedMarkdown, kind: ToastKind.success);
                     },
                     child: Text(l10n.noteCopyMarkdown),
                   ),
@@ -278,6 +282,7 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
                         allowRemoteImages: n.source != 'agent',
                         controller: _reader,
                         decorateSection: widget.decorateSection,
+                        fabric: widget.fabric,
                         bookmark: widget.bookmark,
                         onBookmark: widget.onBookmark,
                         lectureId: n.lectureId,
@@ -386,7 +391,7 @@ class SourcePane extends StatelessWidget {
       CoursewareRef() when r.page!=null && r.indexRevision!=null => _ClassroomPage(ref:r,onClose:onClose),
       CoursewareRef() => CoursewareSource(lectureId: r.lectureId, file: r.file, query: r.query, verified: r.verified, page: r.page, indexRevision:r.indexRevision, onClose: onClose),
       // Lectures and files open in place of a pane (openRef).
-      LectureRef() || FileRef() || NoteRef() || CanvasRef() => const SizedBox.shrink(),
+      LibraryRef() || LectureRef() || FileRef() || NoteRef() || CanvasRef() => const SizedBox.shrink(),
     };
   }
 }

@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/walkerkiller/coursive/daemon/internal/agent"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	coursepkg "github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
@@ -21,7 +23,7 @@ func TestLibraryReindexReportsRetainedConflictPaths(t *testing.T) {
 	s := folderIntegratedServer(t, t.TempDir())
 	const original = "courses/c/files/report.pdf"
 	const retained = "courses/c/files/report-copy.pdf"
-	token := library.NewID()
+	token := canvas.NewID()
 	putFolderIntegration(t, s.Lib.Root, original, "independent edit")
 	putFolderIntegration(t, s.Lib.Root, retained, "original")
 	record := `{"token":"` + token + `","entries":[{"path":"` + original + `","move_to":"` + retained + `"}]}`
@@ -107,7 +109,7 @@ func TestLibraryReviewRoutes(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	var review library.TranscriptReview
+	var review coursepkg.TranscriptReview
 	json.Unmarshal(w.Body.Bytes(), &review)
 	w = call("PATCH", "/api/lectures/l/transcript-review", `{"suggestion_id":"`+review.Suggestions[0].ID+`"}`, "test")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"dismissed":true`) {

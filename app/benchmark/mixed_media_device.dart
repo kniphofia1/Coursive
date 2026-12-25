@@ -13,10 +13,10 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
-import '../lib/core/ink_curve.dart';
-import '../lib/core/workspace.dart';
-import '../lib/features/player/pdf_dock.dart';
-import '../lib/features/study_canvas/study_document.dart';
+import 'package:coursive/core/ink_curve.dart';
+import 'package:coursive/core/workspace.dart';
+import 'package:coursive/features/player/pdf_dock.dart';
+import 'package:coursive/features/study_canvas/study_document.dart';
 
 void main() => runProbe();
 
@@ -126,8 +126,9 @@ class _ProbeState extends State<_DeviceProbe> {
         'bytes': bytes,
         'ms': timer.elapsedMilliseconds,
       };
-      if (pages.isEmpty || clips.isEmpty)
+      if (pages.isEmpty || clips.isEmpty) {
         throw StateError('course fixtures missing');
+      }
       final mediaErrors = <String>[];
       final sub = player.stream.error.listen(
         (e) => mediaErrors.add('decoder error'),
@@ -143,8 +144,9 @@ class _ProbeState extends State<_DeviceProbe> {
         final pixels = await player.screenshot().timeout(
           const Duration(seconds: 12),
         );
-        if (pixels == null || pixels.isEmpty)
+        if (pixels == null || pixels.isEmpty) {
           throw StateError('empty decoded video frame');
+        }
         decoded++;
       }
       r['videos_decoded'] = decoded;
@@ -193,15 +195,17 @@ class _ProbeState extends State<_DeviceProbe> {
       await pdf.close();
       pdf = null;
       pdf = await DockPDF.open(original.path, out, executable: helper);
-      if (pdf.strokes.length != originalCount + 1)
+      if (pdf.strokes.length != originalCount + 1) {
         throw StateError('PDF annotation count changed');
+      }
       final restored = pdf.strokes.last.points;
       if (restored.length != ink.length ||
           List.generate(
             ink.length,
             (i) => (restored[i] - ink[i]).distance,
-          ).any((d) => d > .0001))
+          ).any((d) => d > .0001)) {
         throw StateError('PDF coordinates changed');
+      }
       r['pdf'] = {
         'pages': pdf.sizes.length,
         'input_samples': 25,
@@ -283,8 +287,9 @@ class _ProbeState extends State<_DeviceProbe> {
         'erase_p95_us': p95(hits),
         'commit_p95_us': p95(writes),
       };
-      if (advance <= 0 || frames.isEmpty || mediaErrors.isNotEmpty)
+      if (advance <= 0 || frames.isEmpty || mediaErrors.isNotEmpty) {
         throw StateError('mixed playback or frame delivery failed');
+      }
       await sub.cancel();
       r['stage'] = 'complete';
     } catch (e, st) {

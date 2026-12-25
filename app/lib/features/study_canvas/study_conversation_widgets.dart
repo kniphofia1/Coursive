@@ -1,20 +1,29 @@
-part of 'study_canvas.dart';
+import '../../l10n/l10n.dart';
+import '../../theme/glass.dart';
+import '../../theme/tokens.dart';
+
+import 'package:flutter/material.dart';
+
+import 'reading_glow.dart';
+import 'study_card.dart';
+import 'study_document.dart';
 
 const double _sidebarRadius = Corners.xl;
+
 const double _sidebarInset = Space.md;
-const double _innerRadius = _sidebarRadius - _sidebarInset;
+
+const double innerRadius = _sidebarRadius - _sidebarInset;
 
 /// A reading surface inside the sidebar: lighter than the frost in light
 /// mode, raised from it in dark mode. [strong] is the composer's.
-Color _wellOf(ColorScheme cs, {bool strong = false}) =>
-    cs.brightness == Brightness.dark
+Color wellOf(ColorScheme cs, {bool strong = false}) => cs.brightness == Brightness.dark
     ? cs.surfaceBright.withValues(alpha: strong ? .55 : .38)
     : cs.surfaceContainerLowest.withValues(alpha: strong ? .94 : .78);
 
 /// A tonal surface inside a glass pane. Unlike [GlassSurface] it does not
 /// blur again, so nested content stays crisp and cheap.
-class _Well extends StatelessWidget {
-  const _Well({
+class CanvasWell extends StatelessWidget {
+  const CanvasWell({
     super.key,
     required this.radius,
     required this.color,
@@ -32,9 +41,7 @@ class _Well extends StatelessWidget {
   Widget build(BuildContext context) {
     final shape = RoundedSuperellipseBorder(
       borderRadius: BorderRadius.circular(radius),
-      side: outline == null
-          ? BorderSide.none
-          : BorderSide(color: outline!, width: 1.5),
+      side: outline == null ? BorderSide.none : BorderSide(color: outline!, width: 1.5),
     );
     return AnimatedContainer(
       duration: Motion.durationOf(context, Motion.short3),
@@ -51,13 +58,8 @@ class _Well extends StatelessWidget {
 
 /// Slides the sidebar in from its edge and back out, keeping its state
 /// while hidden.
-class _PinButton extends StatelessWidget {
-  const _PinButton({
-    super.key,
-    required this.pinned,
-    required this.onPin,
-    required this.onShow,
-  });
+class CanvasPinButton extends StatelessWidget {
+  const CanvasPinButton({super.key, required this.pinned, required this.onPin, required this.onShow});
   final StudyCard? pinned;
   final VoidCallback onPin;
   final ValueChanged<StudyCard> onShow;
@@ -69,10 +71,7 @@ class _PinButton extends StatelessWidget {
     switchOutCurve: Motion.emphasizedAccelerate,
     transitionBuilder: (child, a) => FadeTransition(
       opacity: a,
-      child: ScaleTransition(
-        scale: Tween(begin: .92, end: 1.0).animate(a),
-        child: child,
-      ),
+      child: ScaleTransition(scale: Tween(begin: .92, end: 1.0).animate(a), child: child),
     ),
     child: pinned == null
         ? TextButton.icon(
@@ -92,8 +91,8 @@ class _PinButton extends StatelessWidget {
 
 /// An outline draft in the conversation: what it holds, how far its review
 /// went and the way into 「审核提纲」.
-class _Shot extends StatelessWidget {
-  const _Shot({
+class CanvasShot extends StatelessWidget {
+  const CanvasShot({
     super.key,
     required this.image,
     this.uploading = false,
@@ -140,28 +139,19 @@ class _Shot extends StatelessWidget {
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
                           semanticLabel: l10n.studyShot,
-                          errorBuilder: (_, _, _) => Icon(
-                            Icons.broken_image_outlined,
-                            size: 18,
-                            color: cs.outline,
-                          ),
+                          errorBuilder: (_, _, _) =>
+                              Icon(Icons.broken_image_outlined, size: 18, color: cs.outline),
                         ),
                       ),
                       if (failed)
                         Tooltip(
                           message: l10n.studySnapshotRetry,
-                          child: Icon(
-                            Icons.refresh_rounded,
-                            size: 20,
-                            color: cs.error,
-                          ),
+                          child: Icon(Icons.refresh_rounded, size: 20, color: cs.error),
                         ),
                       DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: shape,
-                          border: Border.all(
-                            color: failed ? cs.error : cs.outlineVariant,
-                          ),
+                          border: Border.all(color: failed ? cs.error : cs.outlineVariant),
                         ),
                       ),
                     ],
@@ -178,9 +168,7 @@ class _Shot extends StatelessWidget {
                 message: l10n.studySnapshotRemove,
                 child: Material(
                   color: cs.surfaceContainerHighest,
-                  shape: CircleBorder(
-                    side: BorderSide(color: cs.outlineVariant),
-                  ),
+                  shape: CircleBorder(side: BorderSide(color: cs.outlineVariant)),
                   child: InkWell(
                     customBorder: const CircleBorder(),
                     onTap: onRemove,

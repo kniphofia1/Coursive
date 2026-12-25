@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/asr"
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/dl"
 	"github.com/walkerkiller/coursive/daemon/internal/events"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
@@ -111,24 +113,27 @@ func jobID(lectureID, kind string) string { return lectureID + "-" + kind }
 // paused, failed or canceled job is queued again with its progress, and its
 // download resumes from the checkpoint.
 func (m *Manager) Enqueue(ctx context.Context, lectureID string, kinds []string) ([]store.Job, error) {
-	return m.enqueue(ctx, lectureID, kinds, true, false)
+	return m.enqueue(ctx, lectureID, kinds, false)
 }
 
 func (m *Manager) EnqueueAutoParse(ctx context.Context, lectureID string) ([]store.Job, error) {
-	return m.enqueue(ctx, lectureID, []string{"parse"}, false, false)
+	return m.enqueue(ctx, lectureID, []string{"parse"}, false)
 }
 
 // EnqueueReviewedDownload keeps a learner's explicit pause in effect.
 func (m *Manager) EnqueueReviewedDownload(ctx context.Context, lectureID string, kinds []string) ([]store.Job, error) {
-	return m.enqueue(ctx, lectureID, kinds, false, true)
+	return m.enqueue(ctx, lectureID, kinds, true)
 }
 
-func (m *Manager) enqueue(ctx context.Context, lectureID string, kinds []string, verifyLegacyParse, keepPaused bool) ([]store.Job, error) {
+func (m *Manager) enqueue(ctx context.Context, lectureID string, kinds []string, keepPaused bool) ([]store.Job, error) {
 	lec, err := m.St.Lecture(ctx, lectureID)
 	if err != nil {
 		return nil, fmt.Errorf("未知节次 %s", lectureID)
 	}
-	c, _ := m.St.Course(ctx, lec.CourseID)
+	c, err := m.St.Course(ctx, lec.CourseID)
+	if err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []store.Job
@@ -144,24 +149,25 @@ func (m *Manager) enqueue(ctx context.Context, lectureID string, kinds []string,
 		if m.removing[id] {
 			return nil, errRemovalInProgress
 		}
-		if _, err := m.St.DB.ExecContext(ctx, "UPDATE jobs SET desk_owner='' WHERE id=? AND desk_owner<>''", id); err != nil {
+		// Resuming an existing attempt cannot change its media policy. Only
+		// an explicit new job after a completed attempt starts in normal mode.
+		if _, err := m.St.DB.ExecContext(ctx, `UPDATE jobs SET desk_owner='',
+			local_transcript=CASE WHEN state='done' THEN 0 ELSE local_transcript END
+			WHERE id=? AND (desk_owner<>'' OR (state='done' AND local_transcript<>0))`, id); err != nil {
 			return nil, err
 		}
 		j, lookupErr := m.St.Job(ctx, id)
+		if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+			return nil, lookupErr
+		}
 		if keepPaused && lookupErr == nil && j.State == "paused" {
 			out = append(out, j)
 			continue
 		}
 		delete(m.retry, id)
-		verifyLegacy := k == "parse" && verifyLegacyParse
 		if lookupErr == nil && j.State != "done" {
-			switch {
-			case j.State == "running":
-				if verifyLegacy && !j.VerifyLegacyParse {
-					return nil, errors.New("课件正在自动解析，请完成后再重新解析")
-				}
-			case j.State != "queued" || verifyLegacy && !j.VerifyLegacyParse:
-				j.State, j.Error, j.VerifyLegacyParse = "queued", "", verifyLegacy
+			if j.State != "running" && j.State != "queued" {
+				j.State, j.Error = "queued", ""
 				if err := m.St.PutJob(ctx, j); err != nil {
 					return nil, err
 				}
@@ -171,11 +177,14 @@ func (m *Manager) enqueue(ctx context.Context, lectureID string, kinds []string,
 			continue
 		}
 		j = store.Job{ID: id, CourseID: lec.CourseID, LectureID: lectureID, Kind: k, State: "queued",
-			Title: strings.TrimSpace(c.Title + " · " + lec.Title), VerifyLegacyParse: verifyLegacy}
+			Title: strings.TrimSpace(c.Title + " · " + lec.Title)}
 		if err := m.St.PutJob(ctx, j); err != nil {
 			return nil, err
 		}
-		j, _ = m.St.Job(ctx, id)
+		j, err = m.St.Job(ctx, id)
+		if err != nil {
+			return nil, err
+		}
 		m.Bus.Publish("job", j)
 		out = append(out, j)
 	}
@@ -215,8 +224,16 @@ func (m *Manager) EnqueueDeskDownload(ctx context.Context, owner, lectureID stri
 			}
 		}
 		now := time.Now().Unix()
-		_, e = m.St.DB.ExecContext(ctx, `INSERT INTO jobs(id, course_id, lecture_id, kind, title, state, created_at, updated_at, desk_owner)
-			VALUES(?,?,?,?,?,'queued',?,?,?) ON CONFLICT(id) DO UPDATE SET desk_owner=CASE WHEN jobs.desk_owner LIKE 'auto-%' THEN 'auto-shared' ELSE '' END WHERE jobs.desk_owner<>excluded.desk_owner`, id, lec.CourseID, lectureID, k, strings.TrimSpace(c.Title+" · "+lec.Title), now, now, owner)
+		_, e = m.St.DB.ExecContext(ctx, `INSERT INTO jobs(id, course_id, lecture_id, kind, title, state, created_at, updated_at, desk_owner, local_transcript)
+			VALUES(?,?,?,?,?,'queued',?,?,?,?) ON CONFLICT(id) DO UPDATE SET desk_owner=CASE WHEN jobs.desk_owner LIKE 'auto-%' THEN 'auto-shared' ELSE '' END
+			WHERE jobs.desk_owner<>excluded.desk_owner AND jobs.local_transcript=excluded.local_transcript`,
+			id, lec.CourseID, lectureID, k, strings.TrimSpace(c.Title+" · "+lec.Title), now, now, owner, k == "transcript")
+		if e == nil && k == "transcript" {
+			var local bool
+			if e = m.St.DB.QueryRowContext(ctx, "SELECT local_transcript FROM jobs WHERE id=?", id).Scan(&local); e == nil && !local {
+				return rows, ErrTranscriptConflict
+			}
+		}
 		if e != nil {
 			return rows, e
 		}
@@ -499,9 +516,10 @@ func (m *Manager) run(ctx context.Context, rc *runCtl, j store.Job) {
 		}
 	}
 	var err error
-	if j.Kind == "video" || j.Kind == "slides" || j.Kind == "courseware" {
-		var owner string
-		err = m.St.DB.QueryRowContext(ctx, "SELECT desk_owner FROM jobs WHERE id=?", j.ID).Scan(&owner)
+	var owner string
+	var localTranscript bool
+	if j.Kind == "video" || j.Kind == "slides" || j.Kind == "courseware" || j.Kind == "transcript" {
+		err = m.St.DB.QueryRowContext(ctx, "SELECT desk_owner,local_transcript FROM jobs WHERE id=?", j.ID).Scan(&owner, &localTranscript)
 		if err == nil && strings.HasPrefix(owner, "auto-") {
 			ctx = dl.WithTransferBudget(ctx, 512<<20)
 		}
@@ -515,7 +533,11 @@ func (m *Manager) run(ctx context.Context, rc *runCtl, j store.Job) {
 		case "courseware":
 			err = m.runCourseware(ctx, j, progress)
 		case "transcript":
-			err = m.runTranscript(ctx, j, progress)
+			if localTranscript {
+				err = m.runDeskTranscript(ctx, j, progress)
+			} else {
+				err = m.runTranscript(ctx, j, progress)
+			}
 		case "parse":
 			err = m.runParse(ctx, j, progress)
 		}
@@ -524,9 +546,16 @@ func (m *Manager) run(ctx context.Context, rc *runCtl, j store.Job) {
 	final := *live
 	m.mu.Unlock()
 	final.Speed, final.Conns, final.Stage = 0, 0, ""
+	var note *jobNote
+	if errors.As(err, &note) {
+		err = nil
+	}
 	switch {
 	case err == nil:
 		final.State, final.Progress, final.Error = "done", 1, ""
+		if note != nil {
+			final.Error = note.Error()
+		}
 		m.clearRetry(j.ID)
 	case errors.Is(err, dl.ErrReviewDownloadSize):
 		final.State, final.Error = "paused", err.Error()
@@ -614,7 +643,7 @@ func (m *Manager) runVideo(ctx context.Context, j store.Job, p progressFn) error
 	if err != nil {
 		return err
 	}
-	metadata := library.LectureVideoMetadata{Stream: s.Label, DurationS: media.Duration, Thumb: s.Thumb}
+	metadata := courses.LectureVideoMetadata{Stream: s.Label, DurationS: media.Duration, Thumb: s.Thumb}
 	return m.Lib.DownloadVideo(ctx, j.LectureID, metadata, func(dest string, publish func(string) error) error {
 		req.Dest, req.Publish = dest, publish
 		return m.Eng.Fetch(ctx, req, func(pr dl.Progress) {
@@ -651,14 +680,14 @@ func (m *Manager) runSlides(ctx context.Context, j store.Job, p progressFn) erro
 	if err != nil {
 		return err
 	}
-	inputs := make([]library.SlideDownload, len(snaps))
+	inputs := make([]courses.SlideDownload, len(snaps))
 	for i, snap := range snaps {
-		inputs[i] = library.SlideDownload{
+		inputs[i] = courses.SlideDownload{
 			Name: fmt.Sprintf("%04d_t%s%s", i+1, clockName(snap.TSec), extOf(snap.URL)),
 			TSec: snap.TSec, IsKey: snap.Key, RemoteURL: snap.URL,
 		}
 	}
-	return m.Lib.DownloadSlides(ctx, j.LectureID, inputs, func(targets []library.SlideDownloadTarget) error {
+	return m.Lib.DownloadSlides(ctx, j.LectureID, inputs, func(targets []courses.SlideDownloadTarget) error {
 		var mu sync.Mutex
 		var done int
 		var size int64
@@ -729,7 +758,7 @@ func (m *Manager) runCourseware(ctx context.Context, j store.Job, p progressFn) 
 		if err != nil {
 			return err
 		}
-		name := library.Sanitize(cw.Name, fmt.Sprintf("课件%d%s", i+1, filepath.Ext(strings.SplitN(a.URL, "?", 2)[0])))
+		name := canvas.Sanitize(cw.Name, fmt.Sprintf("课件%d%s", i+1, filepath.Ext(strings.SplitN(a.URL, "?", 2)[0])))
 		err = m.Lib.DownloadCourseware(ctx, j.LectureID, name, cw.Name, func(dest string, publish func(string) error) error {
 			return m.Eng.Fetch(ctx, dl.Request{URL: a.URL, Header: a.Header(), Dest: dest, Publish: publish}, func(pr dl.Progress) {
 				p(func(j *store.Job) {
@@ -753,7 +782,7 @@ func (m *Manager) runParse(ctx context.Context, j store.Job, p progressFn) error
 	if m.ParseCourseware == nil {
 		return errors.New("课件解析不可用")
 	}
-	todo, err := m.Lib.CoursewareNeedingParse(ctx, j.LectureID, j.VerifyLegacyParse)
+	todo, err := m.Lib.CoursewareNeedingParse(ctx, j.LectureID)
 	if err != nil {
 		return err
 	}
@@ -762,7 +791,7 @@ func (m *Manager) runParse(ctx context.Context, j store.Job, p progressFn) error
 	}
 	var failed []string
 	for i, a := range todo {
-		name := library.CoursewareInfo(a).Name
+		name := canvas.CoursewareInfo(a).Name
 		changed, err := m.Lib.GenerateCourseware(ctx, a, mineru.MaxBytes, func(file, out string) (int, string, error) {
 			return m.ParseCourseware(ctx, file, out, func(stage string, frac float64) {
 				p(func(j *store.Job) {
@@ -797,7 +826,58 @@ func (m *Manager) localVideo(ctx context.Context, lectureID string) string {
 			}
 		}
 	}
+	// A synced or re-indexed lecture can hold the standard file without an asset row.
+	if lec, err := m.St.Lecture(ctx, lectureID); err == nil && lec.Dir != "" {
+		standard := m.Lib.Abs(lec.Dir + "/" + courses.DownloadedVideoFilename)
+		if fi, err := os.Stat(standard); err == nil && fi.Mode().IsRegular() {
+			return standard
+		}
+	}
 	return ""
+}
+
+// jobNote finishes a job as done while keeping a message for the user, for
+// follow-up work that failed after the job's own result was saved.
+type jobNote struct{ err error }
+
+func (n *jobNote) Error() string { return n.err.Error() }
+func (n *jobNote) Unwrap() error { return n.err }
+
+// videoCleanupDelay spaces retries while the video worker finishes publishing
+// its record or a removal of the same files settles.
+var videoCleanupDelay = time.Second
+
+const videoCleanupAttempts = 8
+
+// removeVideoAfterTranscript applies the delete-after-transcript setting.
+// A batch often finishes the video job a moment before its worker slot is
+// released, so a busy answer is retried before it is reported.
+func (m *Manager) removeVideoAfterTranscript(ctx context.Context, lectureID string, p progressFn) error {
+	if !m.cfg.Load().DeleteVideoAfterTranscript || m.localVideo(ctx, lectureID) == "" {
+		return nil
+	}
+	p(func(j *store.Job) { j.Stage = "删除视频" })
+	var err error
+	for attempt := 1; attempt <= videoCleanupAttempts; attempt++ {
+		var freed int64
+		freed, err = m.RemoveLectureAsset(ctx, lectureID, "video")
+		if err == nil {
+			slog.Info("video removed after transcript", "lecture", lectureID, "bytes", freed)
+			return nil
+		}
+		if !errors.Is(err, ErrJobStillActive) && !errors.Is(err, errRemovalInProgress) && !errors.Is(err, canvas.ErrStudyConflict) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			// The transcript is saved; stopping now must not queue it again.
+			err = ctx.Err()
+			attempt = videoCleanupAttempts
+		case <-time.After(videoCleanupDelay):
+		}
+	}
+	slog.Warn("video kept after transcript", "lecture", lectureID, "err", err)
+	return &jobNote{fmt.Errorf("转写已完成，但视频未能删除，可在课程中手动删除：%w", err)}
 }
 
 func (m *Manager) runTranscript(ctx context.Context, j store.Job, p progressFn) error {
@@ -893,11 +973,15 @@ func (m *Manager) runTranscript(ctx context.Context, j store.Job, p progressFn) 
 	if err := m.Lib.SaveTranscript(ctx, j.LectureID, segs, engine); err != nil {
 		return err
 	}
-	if m.cfg.Load().DeleteVideoAfterTranscript && m.localVideo(ctx, j.LectureID) != "" {
-		p(func(j *store.Job) { j.Stage = "删除视频" })
-		if freed, err := m.RemoveLectureAsset(ctx, j.LectureID, "video"); err == nil {
-			slog.Info("video removed after transcript", "lecture", j.LectureID, "bytes", freed)
-		}
-	}
-	return nil
+	return m.removeVideoAfterTranscript(ctx, j.LectureID, p)
+}
+
+// RecoverVideo uses the same stream selection, refresh and atomic publisher
+// as the download queue, without scheduling a second transcript job.
+func (m *Manager) RecoverVideo(ctx context.Context, course, lecture string, progress func(int64, int64)) error {
+	return m.runVideo(ctx, store.Job{CourseID: course, LectureID: lecture, Kind: "video"}, func(update func(*store.Job)) {
+		var j store.Job
+		update(&j)
+		progress(j.DoneBytes, j.TotalBytes)
+	})
 }

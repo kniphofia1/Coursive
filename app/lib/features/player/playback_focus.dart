@@ -5,7 +5,7 @@ class PlaybackFocus {
   int _latest = 0;
   Object? _owner;
   Future<void> Function()? _releaseOwner;
-  Future<void> _tail = Future.value();
+  Future<void>? _tail;
 
   int request() => ++_latest;
   bool current(int ticket) => ticket == _latest;
@@ -14,8 +14,14 @@ class PlaybackFocus {
   }
 
   Future<void> _serialize(Future<void> Function() action) {
-    final next = _tail.then((_) => action());
-    _tail = next.catchError((Object _) {});
+    final next = (_tail ?? Future<void>.value()).then((_) => action());
+    // Serialize pending handoffs only. A completed Future retains the zone
+    // where the earlier player ran, even after that player has closed.
+    late final Future<void> tail;
+    tail = next.catchError((Object _) {}).whenComplete(() {
+      if (identical(_tail, tail)) _tail = null;
+    });
+    _tail = tail;
     return next;
   }
 

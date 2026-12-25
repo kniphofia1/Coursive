@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/datasync"
-	"github.com/walkerkiller/coursive/daemon/internal/library"
 )
 
 func courseFileError(err error) error {
@@ -24,25 +24,25 @@ func (s *Server) courseFiles(_ http.ResponseWriter, r *http.Request) (any, error
 	q := r.URL.Query()
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	out, err := s.Lib.ListCourseFiles(r.Context(), r.PathValue("id"), q.Get("q"), offset, limit)
+	out, err := s.Lib.Courses.ListCourseFiles(r.Context(), r.PathValue("id"), q.Get("q"), offset, limit)
 	return out, courseFileError(err)
 }
 
 func (s *Server) readCourseFile(_ http.ResponseWriter, r *http.Request) (any, error) {
 	q := r.URL.Query()
 	offset, _ := strconv.Atoi(q.Get("offset"))
-	out, err := s.Lib.ReadCourseFile(r.Context(), r.PathValue("id"), q.Get("path"), offset)
+	out, err := s.Lib.Courses.ReadCourseFile(r.Context(), r.PathValue("id"), q.Get("path"), offset)
 	return out, courseFileError(err)
 }
 
 func (s *Server) previewCourseFiles(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Edits []library.CourseFileEdit `json:"edits"`
+		Edits []courses.CourseFileEdit `json:"edits"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	out, err := s.Lib.PreviewCourseFiles(r.Context(), r.PathValue("id"), in.Edits)
+	out, err := s.Lib.Courses.PreviewCourseFiles(r.Context(), r.PathValue("id"), in.Edits)
 	return out, courseFileError(err)
 }
 
@@ -50,7 +50,7 @@ func (s *Server) courseFileBatchState(_ http.ResponseWriter, r *http.Request) (a
 	var state string
 	err := s.withCourseFileWrite(r, func() error {
 		var err error
-		state, err = s.Lib.CourseFileBatchState(r.Context(), r.PathValue("id"))
+		state, err = s.Lib.Courses.CourseFileBatchState(r.Context(), r.PathValue("id"))
 		return err
 	})
 	if err != nil {
@@ -76,10 +76,10 @@ func (s *Server) undoCourseFiles(_ http.ResponseWriter, r *http.Request) (any, e
 }
 
 func (s *Server) commitCourseFiles(r *http.Request, undo bool) (any, error) {
-	var batch library.CourseFileBatch
+	var batch courses.CourseFileBatch
 	err := s.withCourseFileWrite(r, func() error {
 		var err error
-		batch, err = s.Lib.CommitCourseFileBatch(r.Context(), r.PathValue("id"), undo)
+		batch, err = s.Lib.Courses.CommitCourseFileBatch(r.Context(), r.PathValue("id"), undo)
 		return err
 	})
 	if err != nil {

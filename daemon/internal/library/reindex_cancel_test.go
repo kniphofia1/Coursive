@@ -3,10 +3,11 @@ package library
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 // A deadline that lands in the tail phases must fail the reindex. Those phases
@@ -15,9 +16,8 @@ import (
 func TestReindexReportsCancellationInTailPhases(t *testing.T) {
 	l, _ := newTestLibrary(t)
 	// The tail imports the schedule snapshot, so it has work to do.
-	snapshot := `{"schema":"coursive/schedule@1","items":[{"id":"due","due_date":"2026-01-01"}]}`
-	if err := os.WriteFile(filepath.Join(l.Root, scheduleSnapshot), []byte(snapshot), 0o600); err != nil {
-		t.Fatal(err)
+	if e := l.SaveScheduleItem(t.Context(), store.ScheduleItem{ID: "due", Title: "Exam", Source: "user", Kind: "exam", DueDate: "2026-01-01"}, nil); e != nil {
+		t.Fatal(e)
 	}
 	// The tail's first store write waits for this lock. The front phases only
 	// read, so holding it puts the deadline inside the tail.

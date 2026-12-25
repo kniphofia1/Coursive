@@ -1,2 +1,12 @@
 Provider logos from @lobehub/icons-static-svg 1.95.1 (MIT License, https://github.com/lobehub/lobe-icons).
+Agent marks from @lobehub/icons-static-svg 1.107.0 (MIT License): codex-color.svg fills the mono Codex glyph
+with the Codex colour gradient (no background tile); antigravity-color.png is antigravity-color.svg rendered
+at 256 px, because its blur filters do not render in flutter_svg. kimi-color-light.svg is kimi-color.svg
+with a black glyph for light themes.
 Brand names and logos are trademarks of their respective owners.
+
+tongji.svg is the Tongji University emblem, as published on Chinese Wikipedia
+(https://zh.wikipedia.org/wiki/File:Tongji_University_Emblem.svg) under a non-free logo rationale.
+The emblem is the property and a trademark of Tongji University and is not covered by this repository's
+licence. It only identifies the university's own model service preset; it does not imply endorsement,
+and it will be removed at the university's request.

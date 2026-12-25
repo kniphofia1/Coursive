@@ -13,6 +13,7 @@ import 'features/assistant/tasks_page.dart';
 import 'features/player/player_page.dart';
 import 'features/player/recording_page_builder.dart';
 import 'features/setup/workspace_setup_page.dart';
+import 'features/settings/library_upgrade.dart';
 import 'reference_routes.dart';
 import 'shell.dart';
 import 'theme/prefs.dart';
@@ -20,9 +21,6 @@ import 'theme/theme.dart';
 import 'theme/tokens.dart';
 import 'widgets/states.dart';
 import 'l10n/l10n.dart';
-
-/// App-wide snackbars and navigation for events that arrive on any screen.
-final rootMessenger = GlobalKey<ScaffoldMessengerState>();
 
 Widget _buildAssistantView(AssistantPlacement placement) => switch (placement) {
   AssistantPlacement.docked => const AssistantPanel(AssistantPlacement.docked),
@@ -51,7 +49,6 @@ class CoursiveApp extends StatelessWidget {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('zh'),
-          scaffoldMessengerKey: rootMessenger,
           navigatorKey: rootNavigatorKey,
           theme: lightTheme,
           darkTheme: darkTheme,
@@ -72,10 +69,14 @@ class CoursiveApp extends StatelessWidget {
                   Provider<AssistantViewBuilder>.value(value: _buildAssistantView),
                   Provider<RecordingPageBuilder>.value(value: PlayerPage.new),
                 ],
-                child: TaskRunListener(
-                  messenger: rootMessenger,
-                  navigator: rootNavigatorKey,
-                  child: child!,
+                child: ToastHost(
+                  child: TaskRunListener(
+                    navigator: rootNavigatorKey,
+                    child: Consumer<AppState>(builder:(context,app,route)=>Stack(fit:StackFit.expand,children:[
+                      ExcludeFocus(excluding:app.frozen,child:IgnorePointer(ignoring:app.frozen,child:route!)),
+                      if(app.frozen)const LibraryProgress(overlay:true),
+                    ]),child:child!),
+                  ),
                 ),
               ),
             );
@@ -118,9 +119,17 @@ class RootGate extends StatelessWidget {
         key: const ValueKey('starting'),
         body: CenteredLoader(label: l10n.commonStarting),
       );
+    } else if(app.migrating){
+      child=const LibraryProgress();
     } else {
-      child = const AppShell(key: ValueKey('shell'));
-      WidgetsBinding.instance.addPostFrameCallback((_) => DeepLinks.ready());
+      final libraryId=app.session.libraryId,epoch=app.session.epoch;
+      child = AppShell(key: ValueKey('$libraryId:$epoch'));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(context.mounted&&!app.frozen&&!app.migrating&&app.session.key=='$libraryId:$epoch'){
+          DeepLinks.ready();
+          if(app.takeRepairNotice())showToast(context,l10n.upgradeRepairedToast((app.upgrade['repairs'] as List).length),kind:ToastKind.success,icon:Icons.auto_fix_high_rounded);
+        }
+      });
     }
     // The switcher stays in the tree either way: toggling motion must not
     // remount the shell and drop every tab's navigation.

@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/api.dart';
 import '../../core/app_state.dart';
 import '../../core/format.dart';
 import '../../core/models.dart';
 import '../../core/shell_navigation.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/horizontal_scroller.dart';
+import '../../widgets/selection.dart';
 import '../../widgets/states.dart';
 import '../../core/reference_navigation.dart';
 import '../plugins/plugin_views.dart';
@@ -20,9 +22,19 @@ String fmtDue(ScheduleItem it) {
   final d = it.day;
   final today = dayOf(DateTime.now());
   final diff = d.difference(today).inDays;
-  final rel = switch (diff) { 0 => l10n.commonToday, 1 => l10n.commonTomorrow, 2 => l10n.commonDayAfterTomorrow, -1 => l10n.commonYesterday, _ => l10n.dateMonthDay(d.month, d.day) };
+  final rel = switch (diff) {
+    0 => l10n.commonToday,
+    1 => l10n.commonTomorrow,
+    2 => l10n.commonDayAfterTomorrow,
+    -1 => l10n.commonYesterday,
+    _ => l10n.dateMonthDay(d.month, d.day),
+  };
   final wd = l10n.weekdayName(weekdayNames[d.weekday - 1]);
-  return [rel, if (diff.abs() > 1) wd, if (it.dueTime.isNotEmpty) it.dueTime].join(' ');
+  return [
+    rel,
+    if (diff.abs() > 1) wd,
+    if (it.dueTime.isNotEmpty) it.dueTime,
+  ].join(' ');
 }
 
 String fmtCountdown(ScheduleItem it) {
@@ -35,7 +47,13 @@ String fmtCountdown(ScheduleItem it) {
 
 /// A calendar leaf: month on a tinted band, the day large below.
 class DateLeaf extends StatelessWidget {
-  const DateLeaf({super.key, required this.date, required this.style, this.size = 52, this.muted = false});
+  const DateLeaf({
+    super.key,
+    required this.date,
+    required this.style,
+    this.size = 52,
+    this.muted = false,
+  });
   final DateTime date;
   final KindStyle style;
   final double size;
@@ -48,28 +66,58 @@ class DateLeaf extends StatelessWidget {
       width: size,
       height: size * 1.12,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(Corners.md)),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(Corners.md),
+        ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(Corners.md),
-          child: Column(children: [
-            Container(
-              height: size * 0.32,
-              width: double.infinity,
-              color: muted ? cs.surfaceContainerHigh : style.container,
-              alignment: Alignment.center,
-              child: Text(l10n.dateMonth(date.month), style: tt.labelSmall?.copyWith(color: muted ? cs.onSurfaceVariant : style.onContainer, height: 1)),
-            ),
-            Expanded(
-              child: Center(
-                // Large text sizes shrink the date instead of spilling out of the tile.
-                child: FittedBox(fit: BoxFit.scaleDown, child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text('${date.day}',
-                      style: tt.titleLarge?.copyWith(height: 1, fontWeight: FontWeight.w600, color: muted ? cs.onSurfaceVariant : cs.onSurface)),
-                  Text(l10n.weekdayName(weekdayNames[date.weekday - 1]), style: tt.labelSmall?.copyWith(fontSize: 10, height: 1.3, color: cs.onSurfaceVariant)),
-                ])),
+          child: Column(
+            children: [
+              Container(
+                height: size * 0.32,
+                width: double.infinity,
+                color: muted ? cs.surfaceContainerHigh : style.container,
+                alignment: Alignment.center,
+                child: Text(
+                  l10n.dateMonth(date.month),
+                  style: tt.labelSmall?.copyWith(
+                    color: muted ? cs.onSurfaceVariant : style.onContainer,
+                    height: 1,
+                  ),
+                ),
               ),
-            ),
-          ]),
+              Expanded(
+                child: Center(
+                  // Large text sizes shrink the date instead of spilling out of the tile.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${date.day}',
+                          style: tt.titleLarge?.copyWith(
+                            height: 1,
+                            fontWeight: FontWeight.w600,
+                            color: muted ? cs.onSurfaceVariant : cs.onSurface,
+                          ),
+                        ),
+                        Text(
+                          l10n.weekdayName(weekdayNames[date.weekday - 1]),
+                          style: tt.labelSmall?.copyWith(
+                            fontSize: 10,
+                            height: 1.3,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -82,14 +130,24 @@ class KindLabel extends StatelessWidget {
   final KindStyle style;
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(6, 2, 8, 2),
-        decoration: BoxDecoration(color: style.container, borderRadius: BorderRadius.circular(Corners.full)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(style.icon, size: 13, color: style.onContainer),
-          const SizedBox(width: 3),
-          Text(style.label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: style.onContainer)),
-        ]),
-      );
+    padding: const EdgeInsets.fromLTRB(6, 2, 8, 2),
+    decoration: BoxDecoration(
+      color: style.container,
+      borderRadius: BorderRadius.circular(Corners.full),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(style.icon, size: 13, color: style.onContainer),
+        const SizedBox(width: 3),
+        Text(
+          style.label,
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: style.onContainer),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Marks an item that comes from a learning platform (read-only, opened there).
@@ -100,19 +158,34 @@ class LmsBadge extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 2, 8, 2),
-      decoration: BoxDecoration(border: Border.all(color: cs.outlineVariant), borderRadius: BorderRadius.circular(Corners.full)),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.cloud_sync_outlined, size: 13, color: cs.onSurfaceVariant),
-        const SizedBox(width: 3),
-        Text(l10n.lmsBadge, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
-      ]),
+      decoration: BoxDecoration(
+        border: Border.all(color: cs.outlineVariant),
+        borderRadius: BorderRadius.circular(Corners.full),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.cloud_sync_outlined, size: 13, color: cs.onSurfaceVariant),
+          const SizedBox(width: 3),
+          Text(
+            l10n.lmsBadge,
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: cs.onSurfaceVariant),
+          ),
+        ],
+      ),
     );
   }
 }
 
 /// Round check that fills with a short spring when toggled.
 class DoneCheck extends StatelessWidget {
-  const DoneCheck({super.key, required this.done, required this.color, required this.onChanged});
+  const DoneCheck({
+    super.key,
+    required this.done,
+    required this.color,
+    required this.onChanged,
+  });
   final bool done;
   final Color color;
   final ValueChanged<bool> onChanged;
@@ -138,9 +211,15 @@ class DoneCheck extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: Color.lerp(Colors.transparent, color, t.clamp(0, 1)),
-                  border: Border.all(color: Color.lerp(cs.outline, color, t.clamp(0, 1))!, width: 2),
+                  border: Border.all(
+                    color: Color.lerp(cs.outline, color, t.clamp(0, 1))!,
+                    width: 2,
+                  ),
                 ),
-                child: Transform.scale(scale: t.clamp(0, 1.2), child: Icon(Icons.check_rounded, size: 15, color: cs.surface)),
+                child: Transform.scale(
+                  scale: t.clamp(0, 1.2),
+                  child: Icon(Icons.check_rounded, size: 15, color: cs.surface),
+                ),
               ),
             ),
           ),
@@ -168,6 +247,10 @@ class ScheduleTile extends StatelessWidget {
     final tt = Theme.of(context).textTheme;
     final st = KindStyle.of(context, item.kind);
     final store = context.read<ScheduleStore>();
+    // Picking on the schedule page: a tap picks, the menus step aside.
+    final pick = SelectionScope.maybeOf(context);
+    final picking = pick?.active == true;
+    final picked = picking && pick!.contains(item.id);
     final meta = [
       if (showDate) fmtDue(item) else if (item.dueTime.isNotEmpty) item.dueTime,
       if (item.courseTitle.isNotEmpty) item.courseTitle,
@@ -176,73 +259,226 @@ class ScheduleTile extends StatelessWidget {
       duration: Motion.durationOf(context, Motion.medium2),
       opacity: item.done ? 0.6 : 1,
       child: Material(
-        color: cs.surfaceContainerLow,
+        color: picked ? cs.secondaryContainer : cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(Corners.lg),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => item.isLms ? openPlainLink(context, item.url) : showScheduleEditor(context, item: item),
+          onTap: picking
+              ? () => pick!.toggle(item.id)
+              : () => item.isLms
+                    ? openPlainLink(context, item.url)
+                    : showScheduleEditor(context, item: item),
+          onLongPress: pick == null || picking
+              ? null
+              : () => pick.start(item.id),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, Space.sm),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              DoneCheck(
-                done: item.done,
-                color: st.accent,
-                onChanged: (v) => store.patch(item, {'done': v}).catchError((e) {
-                  if (context.mounted) showSnack(context, l10n.commonUpdateFailed(e));
-                }),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: Space.sm),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(item.title,
-                        style: tt.titleSmall?.copyWith(
-                          decoration: item.done ? TextDecoration.lineThrough : null,
-                          decorationColor: cs.onSurfaceVariant,
-                        )),
-                    const SizedBox(height: Space.xs),
-                    Wrap(spacing: Space.sm, runSpacing: Space.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                      KindLabel(style: st),
-                      if (item.isLms) const LmsBadge(),
-                      if (meta.isNotEmpty) Text(meta.join(' · '), style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                      if (item.overdue) Text(fmtCountdown(item), style: tt.labelSmall?.copyWith(color: cs.error)),
-                    ]),
-                    if (item.quote.isNotEmpty) ...[
-                      const SizedBox(height: Space.sm),
-                      _Mention(item: item),
-                    ],
-                  ]),
-                ),
-              ),
-              PluginMenuButton(
-                surface: 'schedule.item',
-                context_: {'schedule_id': item.id, if (item.courseId.isNotEmpty) 'course_id': item.courseId, if (item.lectureId.isNotEmpty) 'lecture_id': item.lectureId},
-              ),
-              PopupMenuButton<String>(
-                tooltip: l10n.commonMore,
-                icon: Icon(Icons.more_vert_rounded, color: cs.onSurfaceVariant),
-                onSelected: (v) async {
-                  if (v == 'edit') showScheduleEditor(context, item: item);
-                  if (v == 'open') openPlainLink(context, item.url);
-                  if (v == 'delete') {
-                    await store.remove(item);
-                    if (context.mounted) {
-                      showSnack(context, l10n.scheduleRemovedNotice(item.isLms ? l10n.scheduleHiddenFromSchedule : l10n.commonDeleted, item.title), action: l10n.commonUndo, onAction: () => store.restore(item));
-                    }
-                  }
-                },
-                itemBuilder: (_) => item.isLms
-                    ? [
-                        if (item.url.isNotEmpty)
-                          PopupMenuItem(value: 'open', child: ListTile(leading: Icon(Icons.open_in_new_rounded), title: Text(l10n.scheduleOpenOnPlatform), contentPadding: EdgeInsets.zero)),
-                        PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.visibility_off_outlined), title: Text(l10n.scheduleHide), contentPadding: EdgeInsets.zero)),
-                      ]
-                    : [
-                        PopupMenuItem(value: 'edit', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text(l10n.commonEdit), contentPadding: EdgeInsets.zero)),
-                        PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.delete_outline_rounded), title: Text(l10n.commonDelete), contentPadding: EdgeInsets.zero)),
+            padding: const EdgeInsets.fromLTRB(
+              Space.xs,
+              Space.sm,
+              Space.xs,
+              Space.sm,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (picking)
+                  Semantics(
+                    selected: picked,
+                    child: SizedBox.square(
+                      dimension: 40,
+                      child: Center(
+                        child: SelectionMark(selected: picked, size: 28),
+                      ),
+                    ),
+                  )
+                else
+                  DoneCheck(
+                    done: item.done,
+                    color: st.accent,
+                    onChanged: (v) =>
+                        store.patch(item, {'done': v}).catchError((Object e) {
+                          if (context.mounted) {
+                            showToast(
+                              context,
+                              errorText(e),
+                              kind: ToastKind.error,
+                            );
+                          }
+                        }),
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: Space.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          style: tt.titleSmall?.copyWith(
+                            decoration: item.done
+                                ? TextDecoration.lineThrough
+                                : null,
+                            decorationColor: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: Space.xs),
+                        Wrap(
+                          spacing: Space.sm,
+                          runSpacing: Space.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            KindLabel(style: st),
+                            if (item.isLms) const LmsBadge(),
+                            if (meta.isNotEmpty)
+                              Text(
+                                meta.join(' · '),
+                                style: tt.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            if (item.overdue)
+                              Text(
+                                fmtCountdown(item),
+                                style: tt.labelSmall?.copyWith(color: cs.error),
+                              ),
+                          ],
+                        ),
+                        if (item.isLms &&
+                            item.localNote.isNotEmpty)
+                          Text(item.localNote, style: tt.bodySmall),
+                        if (item.quote.isNotEmpty) ...[
+                          const SizedBox(height: Space.sm),
+                          _Mention(item: item),
+                        ],
                       ],
-              ),
-            ]),
+                    ),
+                  ),
+                ),
+                if (!picking) ...[
+                  PluginMenuButton(
+                    surface: 'schedule.item',
+                    context_: {
+                      'schedule_id': item.id,
+                      if (item.courseId.isNotEmpty) 'course_id': item.courseId,
+                      if (item.lectureId.isNotEmpty)
+                        'lecture_id': item.lectureId,
+                    },
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: l10n.commonMore,
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: cs.onSurfaceVariant,
+                    ),
+                    onSelected: (v) async {
+                      if (v == 'note') {
+                        String value = item.localNote;
+                        final result = await showDialog<String>(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                            title: Text(l10n.scheduleNote),
+                            content: TextFormField(
+                              initialValue: value,
+                              maxLines: 4,
+                              maxLength: 1800,
+                              onChanged: (v) => value = v,
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(c),
+                                child: Text(l10n.commonCancel),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(c, value),
+                                child: Text(l10n.commonSave),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (result != null) {
+                          try {
+                            await store.patch(item, {'local_note': result});
+                          } catch (e) {
+                            if (context.mounted) {
+                              showToast(
+                                context,
+                                errorText(e),
+                                kind: ToastKind.error,
+                              );
+                            }
+                          }
+                        }
+                        return;
+                      }
+                      if (v == 'edit') showScheduleEditor(context, item: item);
+                      if (v == 'open') openPlainLink(context, item.url);
+                      if (v == 'delete') {
+                        await store.remove(item);
+                        if (context.mounted) {
+                          showToast(
+                            context,
+                            l10n.scheduleRemovedNotice(
+                              item.isLms
+                                  ? l10n.scheduleHiddenFromSchedule
+                                  : l10n.commonDeleted,
+                              item.title,
+                            ),
+                            action: l10n.commonUndo,
+                            onAction: () => store.restore(item),
+                          );
+                        }
+                      }
+                    },
+                    itemBuilder: (_) => item.isLms
+                        ? [
+                            PopupMenuItem(
+                              value: 'note',
+                              child: ListTile(
+                                leading: const Icon(Icons.note_alt_outlined),
+                                title: Text(l10n.scheduleNote),
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                            if (item.url.isNotEmpty)
+                              PopupMenuItem(
+                                value: 'open',
+                                child: ListTile(
+                                  leading: Icon(Icons.open_in_new_rounded),
+                                  title: Text(l10n.scheduleOpenOnPlatform),
+                                  contentPadding: EdgeInsets.zero,
+                                ),
+                              ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: ListTile(
+                                leading: Icon(Icons.visibility_off_outlined),
+                                title: Text(l10n.scheduleHide),
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                          ]
+                        : [
+                            PopupMenuItem(
+                              value: 'edit',
+                              child: ListTile(
+                                leading: Icon(Icons.edit_outlined),
+                                title: Text(l10n.commonEdit),
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: ListTile(
+                                leading: Icon(Icons.delete_outline_rounded),
+                                title: Text(l10n.commonDelete),
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            ),
+                          ],
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -258,32 +494,60 @@ class _Mention extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.only(top: 2, right: Space.sm),
-        child: Icon(item.source == 'agent' ? Icons.auto_awesome_outlined : Icons.format_quote_rounded, size: 14, color: cs.onSurfaceVariant),
-      ),
-      Expanded(
-        child: Text('“${item.quote}”', maxLines: 2, overflow: TextOverflow.ellipsis, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant, height: 1.45)),
-      ),
-      if (item.lectureId.isNotEmpty && item.tMs >= 0)
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         Padding(
-          padding: const EdgeInsets.only(left: Space.sm),
-          child: ActionChip(
-            visualDensity: VisualDensity.compact,
-            avatar: const Icon(Icons.play_arrow_rounded, size: 16),
-            label: Text(fmtClock(item.tMs), style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
-            tooltip: l10n.scheduleJumpToSource,
-            onPressed: () => openMention(context, item),
+          padding: const EdgeInsets.only(top: 2, right: Space.sm),
+          child: Icon(
+            item.source == 'agent'
+                ? Icons.auto_awesome_outlined
+                : Icons.format_quote_rounded,
+            size: 14,
+            color: cs.onSurfaceVariant,
           ),
         ),
-    ]);
+        Expanded(
+          child: Text(
+            '“${item.quote}”',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: tt.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+        ),
+        if (item.lectureId.isNotEmpty && item.tMs >= 0)
+          Padding(
+            padding: const EdgeInsets.only(left: Space.sm),
+            child: ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.play_arrow_rounded, size: 16),
+              label: Text(
+                fmtClock(item.tMs),
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              tooltip: l10n.scheduleJumpToSource,
+              onPressed: () => openMention(context, item),
+            ),
+          ),
+      ],
+    );
   }
 }
 
 /// Create or edit an item. Returns when the sheet closes.
-Future<void> showScheduleEditor(BuildContext context, {ScheduleItem? item, DateTime? day}) {
-  if (item != null && item.isLms) return openPlainLink(context, item.url); // edited on the learning platform
+Future<void> showScheduleEditor(
+  BuildContext context, {
+  ScheduleItem? item,
+  DateTime? day,
+}) {
+  if (item != null && item.isLms) {
+    return openPlainLink(context, item.url); // edited on the learning platform
+  }
   final wide = !context.isCompact;
   final editor = _Editor(item: item, day: day);
   if (wide) {
@@ -291,12 +555,23 @@ Future<void> showScheduleEditor(BuildContext context, {ScheduleItem? item, DateT
       context: context,
       useRootNavigator: true,
       builder: (_) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Corners.xl)),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: editor),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Corners.xl),
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: editor,
+        ),
       ),
     );
   }
-  return showModalBottomSheet(context: context, useRootNavigator: true, isScrollControlled: true, showDragHandle: true, builder: (_) => editor);
+  return showModalBottomSheet(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => editor,
+  );
 }
 
 class _Editor extends StatefulWidget {
@@ -311,7 +586,10 @@ class _EditorState extends State<_Editor> {
   late final _title = TextEditingController(text: widget.item?.title ?? '');
   late final _detail = TextEditingController(text: widget.item?.detail ?? '');
   late String _kind = widget.item?.kind ?? 'homework';
-  late DateTime _date = widget.item?.day ?? widget.day ?? dayOf(DateTime.now()).add(const Duration(days: 7));
+  late DateTime _date =
+      widget.item?.day ??
+      widget.day ??
+      dayOf(DateTime.now()).add(const Duration(days: 7));
   late String _time = widget.item?.dueTime ?? '';
   late String _course = widget.item?.courseId ?? '';
   bool _busy = false;
@@ -345,7 +623,7 @@ class _EditorState extends State<_Editor> {
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        showSnack(context, l10n.commonSaveFailed(e));
+        showToast(context, errorText(e), kind: ToastKind.error);
       }
     }
   }
@@ -354,99 +632,165 @@ class _EditorState extends State<_Editor> {
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final courses = context.read<AppState>().courses.where((c) => !c.hidden).toList();
+    final courses = context
+        .read<AppState>()
+        .courses
+        .where((c) => !c.hidden)
+        .toList();
     final it = widget.item;
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(Space.xl, context.isCompact ? 0 : Space.xl, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Text(it == null ? l10n.scheduleNew : l10n.scheduleEdit, style: tt.headlineSmall),
-        const SizedBox(height: Space.lg),
-        TextField(
-          controller: _title,
-          autofocus: it == null,
-          maxLength: 80,
-          decoration: InputDecoration(labelText: l10n.commonTitle, hintText: l10n.scheduleTitleHint, border: OutlineInputBorder()),
-          onSubmitted: (_) => _save(),
-        ),
-        const SizedBox(height: Space.sm),
-        HorizontalScroller(fade: true, builder: (c) => SingleChildScrollView(
-          controller: c,
-          scrollDirection: Axis.horizontal,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            segments: [
-              for (final k in KindStyle.kinds)
-                ButtonSegment(value: k, icon: Icon(KindStyle.of(context, k).icon, size: 18), label: Text(KindStyle.of(context, k).label)),
-            ],
-            selected: {_kind},
-            onSelectionChanged: (s) => setState(() => _kind = s.first),
+      padding: EdgeInsets.fromLTRB(
+        Space.xl,
+        context.isCompact ? 0 : Space.xl,
+        Space.xl,
+        Space.xl + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            it == null ? l10n.scheduleNew : l10n.scheduleEdit,
+            style: tt.headlineSmall,
           ),
-        )),
-        const SizedBox(height: Space.lg),
-        Wrap(spacing: Space.sm, runSpacing: Space.sm, children: [
-          InputChip(
-            avatar: const Icon(Icons.event_rounded, size: 18),
-            label: Text(l10n.dateYearMonthDayWeek(_date.year, _date.month, _date.day, weekdayNames[_date.weekday - 1])),
-            onPressed: () async {
-              final d = await showDatePicker(
-                context: context,
-                initialDate: _date,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(2100),
-                helpText: l10n.scheduleDueDate,
-              );
-              if (d != null) setState(() => _date = d);
-            },
-          ),
-          InputChip(
-            avatar: const Icon(Icons.schedule_rounded, size: 18),
-            label: Text(_time.isEmpty ? l10n.scheduleAllDay : _time),
-            onDeleted: _time.isEmpty ? null : () => setState(() => _time = ''),
-            onPressed: () async {
-              final parts = _time.split(':');
-              final t = await showTimePicker(
-                context: context,
-                initialTime: _time.isEmpty ? const TimeOfDay(hour: 23, minute: 59) : TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])),
-              );
-              if (t != null) setState(() => _time = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
-            },
-          ),
-        ]),
-        const SizedBox(height: Space.lg),
-        DropdownMenu<String>(
-          initialSelection: _course,
-          expandedInsets: EdgeInsets.zero,
-          label: Text(l10n.commonCourses),
-          leadingIcon: const Icon(Icons.school_outlined),
-          onSelected: (v) => setState(() => _course = v ?? ''),
-          dropdownMenuEntries: [
-            DropdownMenuEntry(value: '', label: l10n.scheduleNoCourse),
-            for (final c in courses) DropdownMenuEntry(value: c.id, label: c.title),
-          ],
-        ),
-        const SizedBox(height: Space.lg),
-        TextField(
-          controller: _detail,
-          minLines: 2,
-          maxLines: 5,
-          decoration: InputDecoration(labelText: l10n.scheduleNote, hintText: l10n.scheduleNoteHint, border: OutlineInputBorder()),
-        ),
-        if (it != null && it.quote.isNotEmpty) ...[
           const SizedBox(height: Space.lg),
-          Container(
-            padding: const EdgeInsets.all(Space.md),
-            decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(Corners.md)),
-            child: _Mention(item: it),
+          TextField(
+            controller: _title,
+            autofocus: it == null,
+            maxLength: 80,
+            decoration: InputDecoration(
+              labelText: l10n.commonTitle,
+              hintText: l10n.scheduleTitleHint,
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: Space.sm),
+          HorizontalScroller(
+            fade: true,
+            builder: (c) => SingleChildScrollView(
+              controller: c,
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final k in KindStyle.kinds)
+                    ButtonSegment(
+                      value: k,
+                      icon: Icon(KindStyle.of(context, k).icon, size: 18),
+                      label: Text(KindStyle.of(context, k).label),
+                    ),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (s) => setState(() => _kind = s.first),
+              ),
+            ),
+          ),
+          const SizedBox(height: Space.lg),
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              InputChip(
+                avatar: const Icon(Icons.event_rounded, size: 18),
+                label: Text(
+                  l10n.dateYearMonthDayWeek(
+                    _date.year,
+                    _date.month,
+                    _date.day,
+                    weekdayNames[_date.weekday - 1],
+                  ),
+                ),
+                onPressed: () async {
+                  final d = await showDatePicker(
+                    context: context,
+                    initialDate: _date,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100),
+                    helpText: l10n.scheduleDueDate,
+                  );
+                  if (d != null) setState(() => _date = d);
+                },
+              ),
+              InputChip(
+                avatar: const Icon(Icons.schedule_rounded, size: 18),
+                label: Text(_time.isEmpty ? l10n.scheduleAllDay : _time),
+                onDeleted: _time.isEmpty
+                    ? null
+                    : () => setState(() => _time = ''),
+                onPressed: () async {
+                  final parts = _time.split(':');
+                  final t = await showTimePicker(
+                    context: context,
+                    initialTime: _time.isEmpty
+                        ? const TimeOfDay(hour: 23, minute: 59)
+                        : TimeOfDay(
+                            hour: int.parse(parts[0]),
+                            minute: int.parse(parts[1]),
+                          ),
+                  );
+                  if (t != null) {
+                    setState(
+                      () => _time =
+                          '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}',
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.lg),
+          DropdownMenu<String>(
+            initialSelection: _course,
+            expandedInsets: EdgeInsets.zero,
+            label: Text(l10n.commonCourses),
+            leadingIcon: const Icon(Icons.school_outlined),
+            onSelected: (v) => setState(() => _course = v ?? ''),
+            dropdownMenuEntries: [
+              DropdownMenuEntry(value: '', label: l10n.scheduleNoCourse),
+              for (final c in courses)
+                DropdownMenuEntry(value: c.id, label: c.title),
+            ],
+          ),
+          const SizedBox(height: Space.lg),
+          TextField(
+            controller: _detail,
+            minLines: 2,
+            maxLines: 5,
+            decoration: InputDecoration(
+              labelText: l10n.scheduleNote,
+              hintText: l10n.scheduleNoteHint,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (it != null && it.quote.isNotEmpty) ...[
+            const SizedBox(height: Space.lg),
+            Container(
+              padding: const EdgeInsets.all(Space.md),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(Corners.md),
+              ),
+              child: _Mention(item: it),
+            ),
+          ],
+          const SizedBox(height: Space.xl),
+          Row(
+            children: [
+              const Spacer(),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(l10n.commonCancel),
+              ),
+              const SizedBox(width: Space.sm),
+              FilledButton(
+                onPressed: _busy ? null : _save,
+                child: Text(it == null ? l10n.commonAdd : l10n.commonSave),
+              ),
+            ],
           ),
         ],
-        const SizedBox(height: Space.xl),
-        Row(children: [
-          const Spacer(),
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
-          const SizedBox(width: Space.sm),
-          FilledButton(onPressed: _busy ? null : _save, child: Text(it == null ? l10n.commonAdd : l10n.commonSave)),
-        ]),
-      ]),
+      ),
     );
   }
 }
@@ -454,7 +798,11 @@ class _EditorState extends State<_Editor> {
 /// What the assistant shows after mark_schedule: the item as a calendar leaf
 /// with its source, and undo / done / open in schedule.
 class ScheduleChatCard extends StatelessWidget {
-  const ScheduleChatCard({super.key, required this.data, this.duplicate = false});
+  const ScheduleChatCard({
+    super.key,
+    required this.data,
+    this.duplicate = false,
+  });
   final Map<String, dynamic> data;
   final bool duplicate;
 
@@ -471,63 +819,112 @@ class ScheduleChatCard extends StatelessWidget {
       tween: Tween(begin: 0, end: 1),
       duration: Motion.durationOf(context, Motion.long2),
       curve: Motion.emphasizedDecelerate,
-      builder: (_, t, child) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child)),
+      builder: (_, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 8 * (1 - t)),
+          child: child,
+        ),
+      ),
       child: AnimatedContainer(
         duration: Motion.durationOf(context, Motion.medium2),
         margin: const EdgeInsets.symmetric(vertical: Space.xs),
-        padding: const EdgeInsets.fromLTRB(Space.md, Space.md, Space.sm, Space.xs),
+        padding: const EdgeInsets.fromLTRB(
+          Space.md,
+          Space.md,
+          Space.sm,
+          Space.xs,
+        ),
         decoration: BoxDecoration(
           color: cs.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(Corners.xl),
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            DateLeaf(date: it.day, style: st, muted: removed),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  it.title,
-                  style: tt.titleSmall?.copyWith(decoration: removed || it.done ? TextDecoration.lineThrough : null, color: removed ? cs.onSurfaceVariant : null),
-                ),
-                const SizedBox(height: Space.xs),
-                Wrap(spacing: Space.sm, runSpacing: Space.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                  KindLabel(style: st),
-                  Text(
-                    removed ? l10n.commonUndone : duplicate ? l10n.scheduleAlreadyAdded : [fmtDue(it), fmtCountdown(it)].join(' · '),
-                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DateLeaf(date: it.day, style: st, muted: removed),
+                const SizedBox(width: Space.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        it.title,
+                        style: tt.titleSmall?.copyWith(
+                          decoration: removed || it.done
+                              ? TextDecoration.lineThrough
+                              : null,
+                          color: removed ? cs.onSurfaceVariant : null,
+                        ),
+                      ),
+                      const SizedBox(height: Space.xs),
+                      Wrap(
+                        spacing: Space.sm,
+                        runSpacing: Space.xs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          KindLabel(style: st),
+                          Text(
+                            removed
+                                ? l10n.commonUndone
+                                : duplicate
+                                ? l10n.scheduleAlreadyAdded
+                                : [fmtDue(it), fmtCountdown(it)].join(' · '),
+                            style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (it.quote.isNotEmpty) ...[
+                        const SizedBox(height: Space.sm),
+                        _Mention(item: it),
+                      ],
+                    ],
                   ),
-                ]),
-                if (it.quote.isNotEmpty) ...[
-                  const SizedBox(height: Space.sm),
-                  _Mention(item: it),
-                ],
-              ]),
+                ),
+              ],
             ),
-          ]),
-          Row(children: [
-            const Spacer(),
-            if (removed)
-              TextButton.icon(
-                onPressed: () => store.restore(it),
-                icon: const Icon(Icons.undo_rounded, size: 18),
-                label: Text(l10n.commonRestore),
-              )
-            else ...[
-              TextButton(onPressed: () => store.remove(it), child: Text(l10n.commonUndo)),
-              TextButton(onPressed: () => store.patch(it, {'done': !it.done}), child: Text(it.done ? l10n.scheduleMarkUndone : l10n.commonFinished)),
-              TextButton(
-                onPressed: () {
-                  context.read<ScheduleFocus>().value = it.day;
-                  // The card can sit in a full-screen assistant or the player: show the tab on top.
-                  Navigator.of(context, rootNavigator: true).popUntil((r) => r.isFirst);
-                  ShellNav.goTo(Tabs.schedule);
-                },
-                child: Text(l10n.toolListSchedule),
-              ),
-            ],
-          ]),
-        ]),
+            Row(
+              children: [
+                const Spacer(),
+                if (removed)
+                  TextButton.icon(
+                    onPressed: () => store.restore(it),
+                    icon: const Icon(Icons.undo_rounded, size: 18),
+                    label: Text(l10n.commonRestore),
+                  )
+                else ...[
+                  TextButton(
+                    onPressed: () => store.remove(it),
+                    child: Text(l10n.commonUndo),
+                  ),
+                  TextButton(
+                    onPressed: () => store.patch(it, {'done': !it.done}),
+                    child: Text(
+                      it.done ? l10n.scheduleMarkUndone : l10n.commonFinished,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      context.read<ScheduleFocus>().value = it.day;
+                      // The card can sit in a full-screen assistant or the player: show the tab on top.
+                      Navigator.of(
+                        context,
+                        rootNavigator: true,
+                      ).popUntil((r) => r.isFirst);
+                      ShellNav.goTo(Tabs.schedule);
+                    },
+                    child: Text(l10n.toolListSchedule),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

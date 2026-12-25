@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/walkerkiller/coursive/daemon/internal/store"
 	"strings"
 	"testing"
+
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 func TestStudyContextSelectionTimesAndVisibility(t *testing.T) {
@@ -28,7 +30,7 @@ func TestStudyContextSelectionTimesAndVisibility(t *testing.T) {
 	hidden.Layer = "hidden"
 	hidden.Text = "不应读取的秘密课程内容"
 	d.Objects = append(d.Objects, hidden)
-	d.Layers = append(d.Layers, StudyLayer{ID: "hidden", Name: "隐藏"})
+	d.Layers = append(d.Layers, canvas.StudyLayer{ID: "hidden", Name: "隐藏"})
 	d, e = l.SaveStudyCanvas(ctx, "one", d)
 	if e != nil {
 		t.Fatal(e)
@@ -37,7 +39,7 @@ func TestStudyContextSelectionTimesAndVisibility(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	q := StudyContextRequest{Revision: d.Revision, Objects: []string{"selection"}, Selection: StudySelection{ObjectID: "selection", Start: 3, End: 6}, IncludeVideo: true, VideoMs: 530000}
+	q := canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{"selection"}, Selection: canvas.StudySelection{ObjectID: "selection", Start: 3, End: 6}, IncludeVideo: true, VideoMs: 530000}
 	c, e := l.StudyContext(ctx, "one", q)
 	if e != nil {
 		t.Fatal(e)
@@ -46,7 +48,7 @@ func TestStudyContextSelectionTimesAndVisibility(t *testing.T) {
 		t.Fatalf("context: %+v", c)
 	}
 	a := c.Sources[0].Anchor
-	if a.WorkspaceID != "one" || a.ObjectID != "selection" || a.Start != 3 || a.End != 6 || a.Fingerprint == "" {
+	if a.WorkspaceID != lectureBoard(t, l, "one") || a.SpaceID == "" || a.ObjectID != "selection" || a.Start != 3 || a.End != 6 || a.Fingerprint == "" {
 		t.Fatal(a)
 	}
 	d.Camera.X += 900
@@ -61,22 +63,22 @@ func TestStudyContextSelectionTimesAndVisibility(t *testing.T) {
 		t.Fatal(e, c2)
 	}
 	q.Objects = []string{"hidden"}
-	q.Selection = StudySelection{}
-	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, ErrStudyInvalid) {
+	q.Selection = canvas.StudySelection{}
+	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("hidden material exposed", e)
 	}
 	q.Objects = []string{"selection"}
-	q.Selection = StudySelection{ObjectID: "selection", Start: 2, End: 3}
-	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, ErrStudyInvalid) {
+	q.Selection = canvas.StudySelection{ObjectID: "selection", Start: 2, End: 3}
+	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("split surrogate accepted", e)
 	}
-	q.Selection = StudySelection{ObjectID: "selection", Region: []float64{.1, .1, .3, .3}}
+	q.Selection = canvas.StudySelection{ObjectID: "selection", Region: []float64{.1, .1, .3, .3}}
 	c, e = l.StudyContext(ctx, "one", q)
 	if e != nil || c.Sources[0].Text != "" || c.Sources[0].Availability != "vision_required" {
 		t.Fatal("region leaked entire text", e, c)
 	}
 	q.Revision--
-	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, ErrStudyConflict) {
+	if _, e = l.StudyContext(ctx, "one", q); !errors.Is(e, canvas.ErrStudyConflict) {
 		t.Fatal("stale context accepted", e)
 	}
 }
@@ -86,9 +88,9 @@ func TestStudyKnowledgeAndBrushPersistence(t *testing.T) {
 	ctx := context.Background()
 	d, _ := l.StudyCanvas(ctx, "one")
 	d.Version = 2
-	d.Objects = append(d.Objects, StudyObject{ID: "generated", Type: "practice", Layer: "main", X: 900, W: 520, H: 440, Title: "练习", Generation: "run-id", Blocks: []StudyBlock{{Type: "exercise", Text: "缓存命中和失效的路径有何不同？", Hint: "访问层级", Answer: "失效需访问下一层。"}}, Sources: []StudyAnchor{{ID: "video", WorkspaceID: "one", ObjectID: "lecture", Kind: "video", TimeStartMs: 512000, TimeEndMs: 550000}}})
-	d.Connections = []StudyConnection{{ID: "link", From: "lecture", To: "generated", Label: "讲解依据"}}
-	d.Strokes = []StudyStroke{{ID: "s", Gesture: "gesture", Layer: "main", Tool: "pen", Width: 3, Color: 0xff111111, Points: [][3]float64{{1, 2, .5}}, Brush: &StudyBrush{Family: "pencil", Opacity: .6, Pressure: .8, Smoothing: .2}}}
+	d.Objects = append(d.Objects, canvas.StudyObject{ID: "generated", Type: "practice", Layer: "main", X: 900, W: 520, H: 440, Title: "练习", Generation: "run-id", Blocks: []canvas.StudyBlock{{Type: "exercise", Text: "缓存命中和失效的路径有何不同？", Hint: "访问层级", Answer: "失效需访问下一层。"}}, Sources: []canvas.StudyAnchor{{ID: "video", WorkspaceID: "one", ObjectID: "lecture", Kind: "video", TimeStartMs: 512000, TimeEndMs: 550000}}})
+	d.Connections = []canvas.StudyConnection{{ID: "link", From: "lecture", To: "generated", Label: "讲解依据"}}
+	d.Strokes = []canvas.StudyStroke{{ID: "s", Gesture: "gesture", Layer: "main", Tool: "pen", Width: 3, Color: 0xff111111, Points: [][3]float64{{1, 2, .5}}, Brush: &canvas.StudyBrush{Family: "pencil", Opacity: .6, Pressure: .8, Smoothing: .2}}}
 	d, e := l.SaveStudyCanvas(ctx, "one", d)
 	if e != nil {
 		t.Fatal(e)
@@ -98,12 +100,12 @@ func TestStudyKnowledgeAndBrushPersistence(t *testing.T) {
 		t.Fatal(e, restored)
 	}
 	restored.Connections[0].To = "missing"
-	if _, e = l.SaveStudyCanvas(ctx, "one", restored); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.SaveStudyCanvas(ctx, "one", restored); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("dangling relation accepted", e)
 	}
 	restored.Connections = d.Connections
 	restored.Strokes[0].Brush.Opacity = 3
-	if _, e = l.SaveStudyCanvas(ctx, "one", restored); !errors.Is(e, ErrStudyInvalid) {
+	if _, e = l.SaveStudyCanvas(ctx, "one", restored); !errors.Is(e, canvas.ErrStudyInvalid) {
 		t.Fatal("invalid brush accepted", e)
 	}
 }
@@ -111,43 +113,43 @@ func TestStudyKnowledgeAndBrushPersistence(t *testing.T) {
 func TestStudyRegionSpanUTF16(t *testing.T) {
 	// "学习 😀 go" in UTF-16: 学0 习1 space2 😀3-4 space5 g6 o7.
 	text := "学习 😀 go"
-	boxes := []StudyTextBox{
+	boxes := []canvas.StudyTextBox{
 		{Start: 0, End: 2, X: .1, Y: .1, W: .2, H: .1},
 		{Start: 3, End: 5, X: .35, Y: .1, W: .1, H: .1},
 		{Start: 6, End: 8, X: .1, Y: .3, W: .2, H: .1},
 	}
-	start, end, ok := studyRegionSpan(boxes, []float64{.3, .05, .2, .2})
+	start, end, ok := canvas.StudyRegionSpan(boxes, []float64{.3, .05, .2, .2})
 	if !ok || start != 3 || end != 5 {
 		t.Fatal("emoji box", start, end, ok)
 	}
-	if got, e := studySlice(text, start, end); e != nil || got != "😀" {
+	if got, e := canvas.StudySlice(text, start, end); e != nil || got != "😀" {
 		t.Fatal(got, e)
 	}
 	// Both lines are covered, so the span reads across them in order.
-	start, end, ok = studyRegionSpan(boxes, []float64{.05, .05, .5, .4})
-	if got, _ := studySlice(text, start, end); !ok || got != text {
+	start, end, ok = canvas.StudyRegionSpan(boxes, []float64{.05, .05, .5, .4})
+	if got, _ := canvas.StudySlice(text, start, end); !ok || got != text {
 		t.Fatal("cross-line", got)
 	}
 	// A word less than half inside the region is left out.
-	if _, _, ok = studyRegionSpan(boxes, []float64{.25, .05, .08, .2}); ok {
+	if _, _, ok = canvas.StudyRegionSpan(boxes, []float64{.25, .05, .08, .2}); ok {
 		t.Fatal("partial word selected")
 	}
-	if _, _, ok = studyRegionSpan(boxes, nil); ok {
+	if _, _, ok = canvas.StudyRegionSpan(boxes, nil); ok {
 		t.Fatal("no region")
 	}
 }
 
 func TestStudyInkAnchorRetainsOnlyNormalizedStrokeCrop(t *testing.T) {
-	a := StudyAnchor{ID: "selected-ink", Kind: "ink", StrokeIDs: []string{"stroke-a"}, InkRegion: []float64{0.1, 0.2, 0.3, 0.4}}
-	if !validStudyAnchor(a) {
+	a := canvas.StudyAnchor{ID: "selected-ink", Kind: "ink", StrokeIDs: []string{"stroke-a"}, InkRegion: []float64{0.1, 0.2, 0.3, 0.4}}
+	if !canvas.ValidStudyAnchor(a) {
 		t.Fatal("valid stroke crop rejected")
 	}
 	a.InkRegion[2] = 1.0
-	if validStudyAnchor(a) {
+	if canvas.ValidStudyAnchor(a) {
 		t.Fatal("out-of-bounds stroke crop accepted")
 	}
 	a.InkRegion = nil
-	if !validStudyAnchor(a) {
+	if !canvas.ValidStudyAnchor(a) {
 		t.Fatal("legacy whole-stroke anchor rejected")
 	}
 }
@@ -164,13 +166,13 @@ func TestLassoSourcesBeyondTwelveAndWholeTextPaging(t *testing.T) {
 	for i := 0; i < 27; i++ {
 		id := fmt.Sprintf("card-%d", i)
 		ids = append(ids, id)
-		d.Objects = append(d.Objects, StudyObject{ID: id, Layer: "main", Type: "text", W: 160, H: 80, Text: strings.Repeat("a", 25000) + id})
+		d.Objects = append(d.Objects, canvas.StudyObject{ID: id, Layer: "main", Type: "text", W: 160, H: 80, Text: strings.Repeat("a", 25000) + id})
 	}
 	d, err = l.SaveStudyCanvas(ctx, "one", d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := StudyContextRequest{Objects: ids, Revision: d.Revision}
+	q := canvas.StudyContextRequest{Objects: ids, Revision: d.Revision}
 	selected, err := l.StudyContext(ctx, "one", q)
 	if err != nil || len(selected.Sources) != 27 {
 		t.Fatalf("sources %d: %v", len(selected.Sources), err)
@@ -180,11 +182,11 @@ func TestLassoSourcesBeyondTwelveAndWholeTextPaging(t *testing.T) {
 			t.Fatal(s.ID, s.NextTextOffset)
 		}
 	}
-	anchors := make([]StudyAnchor, 0, len(selected.Sources))
+	anchors := make([]canvas.StudyAnchor, 0, len(selected.Sources))
 	for _, src := range selected.Sources {
 		anchors = append(anchors, src.Anchor)
 	}
-	shot, err := l.SaveStudyAttachment(ctx, "one", bytes.NewReader(snapshotPNG(t)), StudySnapshotSelection{Bounds: []float64{0, 0, 100, 100}, Sources: anchors})
+	shot, err := l.SaveStudyAttachment(ctx, "one", bytes.NewReader(snapshotPNG(t)), canvas.StudySnapshotSelection{Bounds: []float64{0, 0, 100, 100}, Sources: anchors})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +204,7 @@ func TestLassoSourcesBeyondTwelveAndWholeTextPaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread.Query = StudyContextRequest{Objects: ids, Revision: d.Revision}
+	thread.Query = canvas.StudyContextRequest{Objects: ids, Revision: d.Revision}
 	if _, err = l.StudyConversation(ctx, "one", "question", &thread); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +222,7 @@ func TestBoundCanvasAsideReadsOnlyItsDisplayedAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.Version = 2
-	aside := StudyObject{ID: "aside-card", Type: "conversation", ConversationID: "thread", Layer: "main", W: 440, H: 200, Generation: "selection-aside"}
+	aside := canvas.StudyObject{ID: "aside-card", Type: "conversation", ConversationID: "thread", Layer: "main", W: 440, H: 200, Generation: "selection-aside"}
 	d.Objects = append(d.Objects, aside)
 	d, err = l.SaveStudyCanvas(ctx, "one", d)
 	if err != nil {
@@ -231,19 +233,19 @@ func TestBoundCanvasAsideReadsOnlyItsDisplayedAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	thread.Draft = "unsent"
-	thread.Turns = []StudyTurn{
+	thread.Turns = []canvas.StudyTurn{
 		{ID: "old", Question: "old question", Answer: "old answer", State: "done"},
 		{ID: "visible", Question: "current question", Answer: "current answer", State: "done"},
 	}
 	if _, err = l.StudyConversation(ctx, "one", "thread", &thread); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := l.StudyContext(ctx, "one", StudyContextRequest{Revision: d.Revision, Objects: []string{aside.ID}})
+	selected, err := l.StudyContext(ctx, "one", canvas.StudyContextRequest{Revision: d.Revision, Objects: []string{aside.ID}})
 	if err != nil || len(selected.Sources) != 1 {
 		t.Fatal(selected, err)
 	}
 	src := selected.Sources[0]
-	if src.Text != "current question\ncurrent answer" || !validStudyAnchor(src.Anchor) {
+	if src.Text != "current question\ncurrent answer" || !canvas.ValidStudyAnchor(src.Anchor) {
 		t.Fatal(src)
 	}
 }

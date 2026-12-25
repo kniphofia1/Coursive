@@ -1,15 +1,28 @@
-part of 'study_canvas.dart';
+import 'canvas_config.dart';
+import 'canvas_ports.dart';
+import 'canvas_tool_widgets.dart';
+import '../../theme/tokens.dart';
+import '../player/video_card_hold.dart';
+import 'canvas_snap.dart';
+
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import 'study_selection_geometry.dart';
 
 /// A source the quick composer will send.
-ButtonStyle _actionBarButtonStyle(BuildContext context, {Color? color}) =>
-    _canvasToolFeedback(context, color: color, alert: color != null).copyWith(
+ButtonStyle actionBarButtonStyle(BuildContext context, {Color? color}) =>
+    canvasToolFeedback(context, color: color, alert: color != null).copyWith(
       minimumSize: const WidgetStatePropertyAll(Size.zero),
       padding: const WidgetStatePropertyAll(EdgeInsets.zero),
     );
 
 /// One action in the floating selection bar.
-class _BarAction extends StatelessWidget {
-  const _BarAction({
+class CanvasBarAction extends StatelessWidget {
+  const CanvasBarAction({
+    super.key,
     this.label,
     this.color,
     required this.icon,
@@ -27,11 +40,10 @@ class _BarAction extends StatelessWidget {
     message: tooltip,
     child: TextButton(
       onPressed: onPressed,
-      style: _actionBarButtonStyle(context, color: color).copyWith(
-        textStyle: WidgetStatePropertyAll(
-          Theme.of(context).textTheme.labelSmall,
-        ),
-      ),
+      style: actionBarButtonStyle(
+        context,
+        color: color,
+      ).copyWith(textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelSmall)),
       child: Center(
         child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -51,13 +63,8 @@ class _BarAction extends StatelessWidget {
 /// Keeps selection controls next to the visible selection and clear of other docks.
 /// Based on tldraw's contextual toolbar (https://tldraw.dev/examples/contextual-toolbar)
 /// and Material 3's floating toolbar (https://m3.material.io/components/toolbars/guidelines).
-class _FloatingLayout extends SingleChildLayoutDelegate {
-  _FloatingLayout(
-    this.anchor,
-    this.topInset,
-    this.obstacles, {
-    this.keepAbove = false,
-  });
+class CanvasFloatingLayout extends SingleChildLayoutDelegate {
+  CanvasFloatingLayout(this.anchor, this.topInset, this.obstacles, {this.keepAbove = false});
   final Rect anchor;
   final double topInset;
   final bool keepAbove;
@@ -67,22 +74,13 @@ class _FloatingLayout extends SingleChildLayoutDelegate {
   static const gap = 8.0, edge = 12.0;
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints c) =>
-      BoxConstraints.loose(
-        Size(
-          math.max(0, c.maxWidth - 2 * edge),
-          math.max(0, c.maxHeight - 2 * edge),
-        ),
-      );
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => BoxConstraints.loose(
+    Size(math.max(0, constraints.maxWidth - 2 * edge), math.max(0, constraints.maxHeight - 2 * edge)),
+  );
 
   @override
-  Offset getPositionForChild(Size size, Size child) {
-    final viewport = Rect.fromLTRB(
-      edge,
-      topInset + edge,
-      size.width - edge,
-      size.height - edge,
-    );
+  Offset getPositionForChild(Size size, Size childSize) {
+    final viewport = Rect.fromLTRB(edge, topInset + edge, size.width - edge, size.height - edge);
     final free = studyFloatingPosition(
       anchor,
       keepAbove
@@ -94,43 +92,32 @@ class _FloatingLayout extends SingleChildLayoutDelegate {
             )
           : viewport,
       obstacles,
-      child,
+      childSize,
       gap: gap,
     );
     if (free != null) return free;
-    final x = (anchor.center.dx - child.width / 2).clamp(
+    final x = (anchor.center.dx - childSize.width / 2).clamp(
       edge,
-      math.max(edge, size.width - child.width - edge),
+      math.max(edge, size.width - childSize.width - edge),
     );
     final top = viewport.top, bottom = viewport.bottom;
     if (keepAbove) {
       // Near the window edge, keep the actions next to the top controls.
-      final row = Rect.fromLTRB(
-        viewport.left,
-        top,
-        viewport.right,
-        math.min(bottom, top + child.height),
-      );
-      return studyFloatingPosition(anchor, row, obstacles, child, gap: gap) ??
-          Offset(
-            x.toDouble(),
-            math.min(top, math.max(0.0, size.height - child.height)),
-          );
+      final row = Rect.fromLTRB(viewport.left, top, viewport.right, math.min(bottom, top + childSize.height));
+      return studyFloatingPosition(anchor, row, obstacles, childSize, gap: gap) ??
+          Offset(x.toDouble(), math.min(top, math.max(0.0, size.height - childSize.height)));
     }
-    var y = anchor.top - gap - child.height;
+    var y = anchor.top - gap - childSize.height;
     if (y < top) y = anchor.bottom + gap;
     // Neither side has room: stay inside the window over the selection.
-    if (y + child.height > bottom) {
-      y = (anchor.top - gap - child.height).clamp(
-        top,
-        math.max(top, bottom - child.height),
-      );
+    if (y + childSize.height > bottom) {
+      y = (anchor.top - gap - childSize.height).clamp(top, math.max(top, bottom - childSize.height));
     }
     return Offset(x.toDouble(), y);
   }
 
   @override
-  bool shouldRelayout(_FloatingLayout old) =>
+  bool shouldRelayout(CanvasFloatingLayout old) =>
       old.anchor != anchor ||
       old.topInset != topInset ||
       old.keepAbove != keepAbove ||
@@ -138,34 +125,30 @@ class _FloatingLayout extends SingleChildLayoutDelegate {
 }
 
 /// A short scale-and-fade as a floating control appears or changes mode.
-class _Appear extends StatelessWidget {
-  const _Appear({super.key, required this.child});
+class CanvasAppear extends StatelessWidget {
+  const CanvasAppear({super.key, required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
     key: ValueKey(child.key),
     tween: Tween(begin: 0, end: 1),
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : Motion.short4,
+    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Motion.short4,
     curve: Motion.emphasizedDecelerate,
     builder: (_, t, child) => Opacity(
       opacity: t,
-      child: Transform.scale(
-        scale: .96 + .04 * t,
-        alignment: Alignment.bottomRight,
-        child: child,
-      ),
+      child: Transform.scale(scale: .96 + .04 * t, alignment: Alignment.bottomRight, child: child),
     ),
     child: child,
   );
 }
 
-class _InteractionFeedback extends CustomPainter {
-  _InteractionFeedback(this.state, Listenable repaint)
-    : super(repaint: repaint);
-  final StudyCanvasState state;
+class CanvasInteractionFeedback extends CustomPainter {
+  CanvasInteractionFeedback(this.state, Listenable repaint)
+      : badgeStyle = Theme.of(state.context).textTheme.labelMedium!,
+        super(repaint: repaint);
+  final TextStyle badgeStyle;
+  final CanvasScope state;
   @override
   void paint(Canvas canvas, Size size) {
     final s = state, d = s.document!;
@@ -178,72 +161,105 @@ class _InteractionFeedback extends CustomPainter {
     void dash(Path path) {
       for (final metric in path.computeMetrics()) {
         for (var start = 0.0; start < metric.length; start += 10) {
-          canvas.drawPath(
-            metric.extractPath(start, math.min(start + 6, metric.length)),
-            line,
-          );
+          canvas.drawPath(metric.extractPath(start, math.min(start + 6, metric.length)), line);
         }
       }
     }
 
-    final drag = s._transform.drag;
+    void badge(String text, Offset at) {
+      final label = TextPainter(
+        text: TextSpan(text: text, style: badgeStyle.copyWith(color: state.chrome.paper,
+          fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()])),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      const padding = EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs);
+      final width = label.width + padding.horizontal, height = label.height + padding.vertical;
+      final start = Offset((at.dx - width / 2).clamp(0.0, math.max(0.0, size.width - width)),
+          at.dy.clamp(0.0, math.max(0.0, size.height - height)));
+      canvas.drawRRect(RRect.fromRectAndRadius(start & Size(width, height), const Radius.circular(Corners.sm)),
+          Paint()..color = accent);
+      label.paint(canvas, start + padding.topLeft);
+      label.dispose();
+    }
+
+    final preview = s.edits.selectionTransform.boxPreview;
+    if (preview != null && s.input.marquee != null) {
+      final r = s.input.marquee!;
+      final wash = Paint()..color = accent.withValues(alpha: .08);
+      canvas.drawRect(Rect.fromPoints(screen(r.topLeft), screen(r.bottomRight)), wash);
+      final visible = s.viewport.visibleWorld;
+      for (final c in d.cardsById(preview.cards)) {
+        if (!c.visualBounds.overlaps(visible)) continue;
+        final outline = Path()..addPolygon(c.corners.map(screen).toList(), true);
+        canvas.drawPath(outline, wash);
+        canvas.drawPath(outline, line);
+      }
+      final gestures = <String>{};
+      for (final id in preview.ink) {
+        final stroke = d.strokeById(id);
+        if (stroke == null) continue;
+        gestures.add(stroke.gesture);
+        final b = stroke.bounds;
+        if (b.overlaps(visible)) {
+          canvas.drawRect(Rect.fromPoints(screen(b.topLeft), screen(b.bottomRight)), wash);
+        }
+      }
+      badge('${preview.cards.length + gestures.length}', screen(r.bottomRight) + const Offset(18, 8));
+    }
+    final drag = s.edits.selectionTransform.drag;
     if (drag != null) {
       if (drag.operation == DragOperation.copy) {
-        dash(
-          Path()..addRect(
-            Rect.fromPoints(
-              screen(drag.frame.topLeft),
-              screen(drag.frame.bottomRight),
-            ),
-          ),
-        );
-      }
-      for (final guide in drag.guides) {
-        canvas.drawLine(screen(guide.from), screen(guide.to), line);
+        dash(Path()..addRect(Rect.fromPoints(screen(drag.frame.topLeft), screen(drag.frame.bottomRight))));
       }
     }
-    final loop = s._erasing ? s._eraserLasso : s._lasso;
-    if (loop.length > 1 && !(s._lassoRectangle && !s._erasing)) {
-      final path = Path()..addPolygon(loop.map(screen).toList(), s._erasing);
-      if (s._erasing) {
+    final guides = s.edits.selectionTransform;
+    final alpha = guides.opacity;
+    if (alpha > 0 && guides.guides.isNotEmpty) {
+      final pen = Paint()..color = accent.withValues(alpha: alpha)..strokeWidth = 1.2;
+      for (final guide in guides.guides) {
+        final a = screen(guide.from), b = screen(guide.to);
+        canvas.drawLine(a, b, pen);
+        if (guide.length case final distance? when alpha >= .4) {
+          final cap = a.dy == b.dy ? const Offset(0, 4) : const Offset(4, 0);
+          canvas.drawLine(a - cap, a + cap, pen);
+          canvas.drawLine(b - cap, b + cap, pen);
+          final at = (a + b) / 2;
+          if ((Offset.zero & size).contains(at)) badge('${distance.round()}', at + const Offset(0, -11));
+        }
+      }
+    }
+    final loop = s.input.erasing ? s.input.eraserLasso : s.input.lasso;
+    if (loop.length > 1 && !(s.edits.lassoRectangle && !s.input.erasing)) {
+      final path = Path()..addPolygon(loop.map(screen).toList(), s.input.erasing);
+      if (s.input.erasing) {
         canvas.drawPath(path, Paint()..color = state.chrome.accentWash);
       }
       dash(path);
     } else {
-      final r = s._marquee ?? (s._selectionReady ? null : s._sourceHighlight);
+      final r = s.input.marquee ?? (s.edits.selectionReady ? null : s.edits.sourceHighlight);
       if (r != null) {
-        dash(
-          Path()..addRect(
-            Rect.fromPoints(screen(r.topLeft), screen(r.bottomRight)),
-          ),
-        );
+        dash(Path()..addRect(Rect.fromPoints(screen(r.topLeft), screen(r.bottomRight))));
       }
     }
-    if (s._groupSelected &&
-        !s._groupTransform &&
-        !s._snapshotting) {
-      final points = s._selectionPolygon.isEmpty
-          ? s._rectCorners(s._selectionBounds!)
-          : s._selectionPolygon;
-      final session = s._transform.transformSession;
-      dash(
-        Path()..addPolygon([
-          for (final point in points) screen(session?.project(point) ?? point),
-        ], true),
-      );
+    if (s.edits.groupSelected && !s.edits.groupTransform && !s.transfer.snapshotting) {
+      final points = s.edits.selectionPolygon.isEmpty
+          ? s.edits.rectCorners(s.edits.selectionBounds!)
+          : s.edits.selectionPolygon;
+      final session = s.edits.selectionTransform.transformSession;
+      dash(Path()..addPolygon([for (final point in points) screen(session?.project(point) ?? point)], true));
     }
-    final cursor = s._eraserCursor;
+    final cursor = s.input.eraserCursor;
     if (cursor != null &&
-        (s._tool == StudyTool.eraser || s._temporaryEraser) &&
-        s._eraserMode != 'lasso') {
+        (s.tools.activeTool == StudyTool.eraser || s.input.usingTemporaryEraser) &&
+        s.tools.eraserMode != 'lasso') {
       canvas.drawCircle(
         cursor,
-        s._cursorRadius,
+        s.input.cursorRadius,
         Paint()..color = state.chrome.paper.withValues(alpha: .24),
       );
       canvas.drawCircle(
         cursor,
-        s._cursorRadius,
+        s.input.cursorRadius,
         Paint()
           ..color = state.chrome.paper
           ..style = PaintingStyle.stroke
@@ -251,27 +267,27 @@ class _InteractionFeedback extends CustomPainter {
       );
       canvas.drawCircle(
         cursor,
-        s._cursorRadius,
+        s.input.cursorRadius,
         Paint()
           ..color = state.chrome.inkSoft
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.3,
       );
-      if (s._temporaryEraser) {
+      if (s.input.usingTemporaryEraser) {
         canvas.drawCircle(cursor, 2, Paint()..color = accent);
       }
     }
   }
 
   @override
-  bool shouldRepaint(_InteractionFeedback old) => old.state != state;
+  bool shouldRepaint(CanvasInteractionFeedback old) => old.state != state || old.badgeStyle != badgeStyle;
 }
 
 /// A ring that fills under a finger resting on a card, so the hold that
 /// lifts the card reads as deliberate rather than as a stall. It stays
 /// hidden through the first moments, when most contacts become pans.
-class _HoldCue extends StatelessWidget {
-  const _HoldCue({required this.at});
+class CanvasHoldCue extends StatelessWidget {
+  const CanvasHoldCue({super.key, required this.at});
   final ValueListenable<Offset?> at;
 
   static const double _size = 44;
@@ -300,14 +316,10 @@ class _HoldRing extends StatefulWidget {
   State<_HoldRing> createState() => _HoldRingState();
 }
 
-class _HoldRingState extends State<_HoldRing>
-    with SingleTickerProviderStateMixin {
+class _HoldRingState extends State<_HoldRing> with SingleTickerProviderStateMixin {
   // Silent for the first quarter of the hold.
   static const _quiet = .25;
-  late final _fill = AnimationController(
-    vsync: this,
-    duration: canvasCardHoldDelay,
-  )..forward();
+  late final _fill = AnimationController(vsync: this, duration: canvasCardHoldDelay)..forward();
 
   @override
   void dispose() {
@@ -324,16 +336,8 @@ class _HoldRingState extends State<_HoldRing>
       builder: (context, _) {
         final t = ((_fill.value - _quiet) / (1 - _quiet)).clamp(0.0, 1.0);
         return Opacity(
-          opacity: Motion.emphasizedDecelerate.transform(
-            (t * 4).clamp(0.0, 1.0),
-          ),
-          child: CustomPaint(
-            painter: _RingPainter(
-              Motion.emphasized.transform(t),
-              cs.primary,
-              cs.surface,
-            ),
-          ),
+          opacity: Motion.emphasizedDecelerate.transform((t * 4).clamp(0.0, 1.0)),
+          child: CustomPaint(painter: _RingPainter(Motion.emphasized.transform(t), cs.primary, cs.surface)),
         );
       },
     );
@@ -373,6 +377,5 @@ class _RingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RingPainter o) =>
-      o.t != t || o.ink != ink || o.halo != halo;
+  bool shouldRepaint(_RingPainter o) => o.t != t || o.ink != ink || o.halo != halo;
 }

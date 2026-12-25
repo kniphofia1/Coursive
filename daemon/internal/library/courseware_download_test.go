@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walkerkiller/coursive/daemon/internal/canvas"
+	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/dl"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 const coursewareDownloadBody = "teacher's original courseware"
@@ -62,23 +65,23 @@ func TestCoursewareDownloadPreservesParseAndFormerPathOnCacheHit(t *testing.T) {
 	}); err != nil || !changed {
 		t.Fatalf("parse = %t, %v", changed, err)
 	}
-	source, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: asset.Path}})
+	source, err := l.ReadStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: canvas.StudyCourseSource{Path: asset.Path}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := l.coursewareAt(ctx, "one", asset.Path)
+	parsed, err := l.CoursewareAt(ctx, "one", asset.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	allow := rejectMirrorCommit(t, l.Store.DB, "INSERT ON assets WHEN NEW.kind = 'courseware'")
 	download("changed provider label.pdf")
 	allow()
-	cached, err := l.coursewareAt(ctx, "one", asset.Path)
+	cached, err := l.CoursewareAt(ctx, "one", asset.Path)
 	if err != nil || !bytes.Equal(cached.Meta, parsed.Meta) || cached.CreatedAt != parsed.CreatedAt {
 		t.Fatalf("cache hit changed registration: %+v, %v", cached, err)
 	}
-	batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{{
-		Op: "rename", Path: asset.Path, Name: "改名讲义.pdf", Version: materialHash([]byte(coursewareDownloadBody)),
+	batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{{
+		Op: "rename", Path: asset.Path, Name: "改名讲义.pdf", Version: vault.MaterialHash([]byte(coursewareDownloadBody)),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +103,7 @@ func TestCoursewareDownloadPreservesParseAndFormerPathOnCacheHit(t *testing.T) {
 	if _, err := l.Reindex(ctx); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := l.ResolveStudyCourseSource(ctx, "one", StudySourceRead{Source: source})
+	resolved, err := l.ResolveStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: source})
 	if err != nil || !strings.HasSuffix(resolved.Path, "/改名讲义.pdf") || resolved.Text != source.Text {
 		t.Fatalf("original citation after retry and reindex = %+v, %v", resolved, err)
 	}
@@ -108,7 +111,7 @@ func TestCoursewareDownloadPreservesParseAndFormerPathOnCacheHit(t *testing.T) {
 		t.Fatal(err)
 	}
 	download(file)
-	if _, err := l.ReadStudyCourseSource(ctx, "one", StudySourceRead{Source: StudyCourseSource{Path: resolved.Path}}); !errors.Is(err, ErrCoursewareStale) {
+	if _, err := l.ReadStudyCourseSource(ctx, "one", canvas.StudySourceRead{Source: canvas.StudyCourseSource{Path: resolved.Path}}); !errors.Is(err, canvas.ErrCoursewareStale) {
 		t.Fatalf("download registered stale parsed text against a new original: %v", err)
 	}
 }
@@ -196,11 +199,11 @@ func TestCoursewareDownloadReservesPathAndChecksItBeforePublishing(t *testing.T)
 			t.Fatal("a second download accessed the live checkpoint")
 			return nil
 		})
-		if !errors.Is(overlap, ErrStudyConflict) {
+		if !errors.Is(overlap, canvas.ErrStudyConflict) {
 			t.Fatalf("overlap = %v", overlap)
 		}
-		batch, err := l.PreviewCourseFiles(ctx, "os", []CourseFileEdit{{
-			Op: "rename", Path: a.Path, Name: "新讲义.pdf", Version: materialHash([]byte(coursewareDownloadBody)),
+		batch, err := l.PreviewCourseFiles(ctx, "os", []courses.CourseFileEdit{{
+			Op: "rename", Path: a.Path, Name: "新讲义.pdf", Version: vault.MaterialHash([]byte(coursewareDownloadBody)),
 		}})
 		if err != nil {
 			return err
@@ -210,7 +213,7 @@ func TestCoursewareDownloadReservesPathAndChecksItBeforePublishing(t *testing.T)
 		}
 		return publish(dest + ".part")
 	})
-	if !errors.Is(err, ErrStudyConflict) {
+	if !errors.Is(err, canvas.ErrStudyConflict) {
 		t.Fatalf("moved destination accepted a late publication: %v", err)
 	}
 	if _, err := os.Stat(l.Abs(a.Path)); !os.IsNotExist(err) {

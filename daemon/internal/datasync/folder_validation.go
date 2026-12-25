@@ -1,7 +1,6 @@
 package datasync
 
 import (
-	"bufio"
 	"bytes"
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
 
@@ -55,16 +54,22 @@ func validateFolderTransfer(entries map[string]folderEntry, local map[string]str
 	for p, v := range entries {
 		limit := folderObjectLimit
 		name := filepath.Base(p)
+		if strings.HasPrefix(p, "data/"+blobs) || strings.Contains(p, "/study-assets/chat-attachments/") {
+			limit = 20 << 20
+			if v.Deleted == 0 && name != v.Hash {
+				return errors.New("附件内容与标识不一致")
+			}
+		}
 		if strings.HasPrefix(p, "data/profile/") {
 			limit = dp.Limit(name)
 			if name != dp.Document && v.Deleted == 0 && !strings.HasPrefix(name, "avatar-"+v.Hash+".") {
 				return errors.New("头像名称与内容哈希不匹配")
 			}
 		}
-		if name == "course.json" || name == "lecture.json" || name == "metadata.json" || strings.Contains(p, "/quizzes/") {
+		if name == "space.json" || name == "canvas.json" || name == "conversation.json" || name == "metadata.json" || strings.Contains(p, "/quizzes/") {
 			limit = folderRecordLimit
 		}
-		if strings.HasPrefix(p, "library/workspaces/course-tutor/course-") && tutorEventName.MatchString(name) {
+		if strings.Contains(p, "/materials/learning-events/") && tutorEventName.MatchString(name) {
 			limit = folderRecordLimit
 			if v.Deleted == 0 && name != v.Hash+".json" {
 				return errors.New("伴学保存点与内容哈希不匹配")
@@ -131,29 +136,6 @@ func ReadFolderIndex(p string, v any) (err error) {
 	return decoder.Decode(v)
 }
 
-func folderSessionID(p string) (id string, err error) {
-	defer func() {
-		if err != nil {
-			err = fmt.Errorf("读取助手会话 %s：%w", p, err)
-		}
-	}()
-	f, err := os.Open(p)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	var h struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
-	}
-	if !scan.Scan() || json.Unmarshal(scan.Bytes(), &h) != nil || h.Type != "session" || h.ID == "" {
-		return "", errors.New("助手会话头无效，无法确认归属")
-	}
-	return h.ID, nil
-}
-
 // ReadFolderSessionMetadata rejects missing/null entries instead of treating
 // a damaged ownership index as instructions to release sessions.
 func ReadFolderSessionMetadata(p string) (map[string]map[string]any, error) {
@@ -178,19 +160,16 @@ func (e *indexConflict) Error() string { return fmt.Sprintf("%s：%s, %s", e.mes
 
 // Validate the projected library before installing its first file. The source
 // is either the verified staging object or the existing device file.
-func validateIndexes(files map[string]folderEntry, source func(string) string) error {
-	courses := map[string]string{}
-	lectures := map[string]string{}
-	sessions := map[string]string{}
+func validateIndexes(library string, files map[string]folderEntry, source func(string) (string, error), profile func() (dp.Profile, error), cache *folderCache) error {
+	checked := map[string]string{}
 	for p, e := range files {
 		if e.Deleted != 0 {
 			continue
 		}
-		abs := source(p)
-		parts := strings.Split(p, "/")
+
 		switch {
 		case p == "data/profile/profile.json":
-			_, profile, err := dp.ReadLocal(abs, dp.Document)
+			profile, err := profile()
 			if err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
@@ -200,46 +179,28 @@ func validateIndexes(files map[string]folderEntry, source func(string) string) e
 					return &indexConflict{p, image, "资料所引用的头像尚未到达"}
 				}
 			}
-		case p == "data/agent/sessions-meta.json":
-			if _, err := ReadFolderSessionMetadata(abs); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
+		case p == "data/agent/sessions-meta.json" || strings.Contains(p, "/quizzes/") && strings.HasSuffix(p, ".json"):
+			checked[p] = e.Hash
+			if cache != nil && e.Hash != "" && cache.Indexes[p] == e.Hash {
+				continue
 			}
-		case strings.HasPrefix(p, "data/agent/sessions/") && strings.HasSuffix(p, ".jsonl"):
-			id, err := folderSessionID(abs)
+			abs, err := source(p)
+			if err != nil {
+				return err
+			}
+			if p == "data/agent/sessions-meta.json" {
+				_, err = ReadFolderSessionMetadata(abs)
+			} else {
+				var doc map[string]json.RawMessage
+				err = ReadFolderIndex(abs, &doc)
+			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
-			if old, exists := sessions[id]; exists {
-				return &indexConflict{old, p, "会话标识重复"}
-			}
-			sessions[id] = p
-		case strings.HasPrefix(p, "library/quizzes/") && strings.HasSuffix(p, ".json"):
-			var doc map[string]json.RawMessage
-			if err := ReadFolderIndex(abs, &doc); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
-			}
-		case len(parts) >= 4 && parts[0] == "library" && parts[1] == "courses":
-			if (len(parts) != 4 || parts[3] != "course.json") && parts[len(parts)-1] != "lecture.json" {
-				continue
-			}
-			var doc struct {
-				ID       string
-				CourseID string `json:"course_id"`
-			}
-			if err := ReadFolderIndex(abs, &doc); err != nil {
-				return fmt.Errorf("%s: %w", p, err)
-			}
-			if parts[3] == "course.json" {
-				courses[parts[2]] = doc.ID
-			} else {
-				lectures[p] = doc.CourseID
-			}
 		}
 	}
-	for p, id := range lectures {
-		if course := courses[strings.Split(p, "/")[2]]; course != "" && id != "" && course != id {
-			return &indexConflict{"library/courses/" + strings.Split(p, "/")[2] + "/course.json", p, "课次与目录中的课程标识不一致"}
-		}
+	if cache != nil {
+		cache.Indexes = checked
 	}
-	return nil
+	return validateGraph(library, files, source, cache)
 }

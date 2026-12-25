@@ -72,10 +72,19 @@ void main() {
       tester,
     ) async {
       await _pumpGuide(tester, width);
-      expect(find.text('连上我的课程'), findsOneWidget);
-      expect(find.widgetWithText(OutlinedButton, '新建课程'), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, '查找课程源插件'), findsOneWidget);
-      expect(find.text('录像、转写和笔记都保存在本机'), findsOneWidget);
+      final actions = find.byKey(const ValueKey('onboarding-actions'));
+      expect(
+        find.descendant(
+          of: actions,
+          matching: find.bySubtype<ButtonStyleButton>(),
+        ),
+        findsNWidgets(2),
+      );
+      expect(find.widgetWithText(OutlinedButton, '新建画布'), findsOneWidget);
+      expect(find.text('从一份资料开始'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '新建课程'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '导入资料'), findsOneWidget);
+      expect(find.text('资料、画布和笔记都保存在本机'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -86,12 +95,15 @@ void main() {
       final boundary = GlobalKey();
       await loadDeskCaptureFonts(t);
       await _pumpGuide(t, 1000, boundary: boundary);
-      await t.tap(find.text('先逛逛'));
+      await t.tap(find.text('先随便逛逛'));
       await t.pumpAndSettle();
       expect(find.byType(FirstCoursePanel), findsNothing);
-      final app = t.element(find.byType(FirstCourseGuide)).read<AppState>() as _App;
+      final app =
+          t.element(find.byType(FirstCourseGuide)).read<AppState>() as _App;
       final refresh = app.loadCourses();
-      app._api.response.complete([{'id': 'new', 'title': 'Course'}]);
+      app._api.response.complete([
+        {'id': 'new', 'title': 'Course'},
+      ]);
       await refresh;
       await t.pump();
       expect(find.byType(FirstCoursePanel), findsNothing);
@@ -101,9 +113,9 @@ void main() {
       final host = t.element(find.byType(FirstCourseGuide));
       host.read<UiPrefs>().update((p) => p.onboardingRequested = true);
       await t.pumpAndSettle();
-      expect(find.text('连上我的课程'), findsOneWidget);
+      expect(find.text('从一份资料开始'), findsOneWidget);
       expect((await UiPrefs.load()).onboardingRequested, isTrue);
-      await t.tap(find.text('查找课程源插件'));
+      await t.tap(find.text('连接外部来源'));
       await t.pumpAndSettle();
       expect(find.textContaining('发送给你选择的服务商'), findsOneWidget);
       await captureDeskWidget(t, boundary, 'COURSIVE_ONBOARD_CAPTURE');
@@ -133,7 +145,7 @@ void main() {
 
   testWidgets('新建课程 opens the create window', (tester) async {
     await _pumpGuide(tester, 1000);
-    await tester.tap(find.widgetWithText(OutlinedButton, '新建课程'));
+    await tester.tap(find.widgetWithText(TextButton, '新建课程'));
     await tester.pumpAndSettle();
     expect(find.byType(LocalCourseDialog), findsOneWidget);
   });

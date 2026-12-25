@@ -336,8 +336,8 @@ void main() {
         PointerDownEvent(
           pointer: 51,
           position: at,
-          radiusMajor: 54,
-          radiusMinor: 22,
+          radiusMajor: 190,
+          radiusMinor: 120,
         ),
       );
       await t.sendEventToBinding(
@@ -365,6 +365,29 @@ void main() {
       await fixture.close(t);
     },
   );
+
+  // Android tablets report a fingertip's diameter (getToolMajor) as its
+  // radius: about 60 logical pixels with a large normalised size. Such a
+  // touch must still pan and pinch the canvas.
+  testWidgets('an Android fingertip with tablet-sized contact data pans', (t) async {
+    final key = await fixture.open(t, fixture.FixtureApi(sheet().json()));
+    final d = key.currentState!.document!, at = origin(t) + const Offset(700, 540);
+    Future<void> finger(int pointer, Offset from, Offset by) async {
+      await t.sendEventToBinding(
+        PointerDownEvent(pointer: pointer, position: from, radiusMajor: 62, radiusMinor: 48, size: .55),
+      );
+      for (var i = 1; i <= 4; i++) {
+        await t.sendEventToBinding(PointerMoveEvent(pointer: pointer, position: from + by * (i / 4)));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await t.sendEventToBinding(PointerUpEvent(pointer: pointer, position: from + by));
+      await t.pump();
+    }
+
+    await finger(61, at, const Offset(60, 40));
+    expect(d.camera, isNot(Offset.zero));
+    await fixture.close(t);
+  });
 
   for (final scale in [.2, .5, 1.0, 2.5]) {
     testWidgets('reader and header remain distinct at $scale', (t) async {

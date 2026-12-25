@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/walkerkiller/coursive/daemon/internal/filecommit"
+	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
 const (
@@ -187,12 +187,14 @@ func actionAuditSummary(a *appAction) string {
 			names = append(names, auditBasename(path))
 		}
 		return fmt.Sprintf("%d 个文件 · %s", len(q.Paths), strings.Join(names, "、"))
-	case "request_lecture_download", "request_material_prepare", "propose_schedule":
+	case "request_lecture_transcribe", "request_lecture_download", "request_material_prepare", "propose_schedule":
 		var task studyTaskInput
 		if json.Unmarshal(a.Input, &task) != nil {
 			return ""
 		}
 		switch a.Name {
+		case "request_lecture_transcribe":
+			return fmt.Sprintf("%d 个课次 · 仅本地转写", len(task.Lectures))
 		case "request_lecture_download":
 			return fmt.Sprintf("%d 个课次 · %d 类资料", len(task.Lectures), len(task.Kinds))
 		case "request_material_prepare":
