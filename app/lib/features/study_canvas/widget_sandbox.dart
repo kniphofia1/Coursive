@@ -377,7 +377,10 @@ td,th{padding:.48em .7em;text-align:start}th{color:var(--muted);font-weight:550}
 })();</script></head><body>$body</body></html>''';
   return '''<!doctype html><html><head><meta charset="utf-8">$csp
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style></head><body>
+<style>html,body{margin:0;overflow:hidden}
+iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;
+width:calc(100% / var(--view-scale,1));height:calc(100% / var(--view-scale,1));
+transform:scale(var(--view-scale,1))}</style></head><body>
 <script nonce="$nonce">
 addEventListener('message',e=>{
   if(e.source!==document.querySelector('iframe')?.contentWindow)return;

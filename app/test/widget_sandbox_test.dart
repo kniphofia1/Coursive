@@ -26,6 +26,10 @@ if (saved) coursive.jump('coursive://seek?t=3');
     );
     expect(html, contains('sandbox="allow-scripts"'));
     expect(html, isNot(contains('allow-same-origin')));
+    expect(html, contains('transform-origin:0 0'));
+    expect(html, contains('width:calc(100% / var(--view-scale,1))'));
+    expect(html, contains('height:calc(100% / var(--view-scale,1))'));
+    expect(html, contains('transform:scale(var(--view-scale,1))'));
     expect(html, isNot(contains('http://')));
     expect(html, isNot(contains('https://')));
     expect(
