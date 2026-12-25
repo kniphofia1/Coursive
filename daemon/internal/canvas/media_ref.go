@@ -229,11 +229,11 @@ func (l *Service) BindVideos(ctx context.Context, refs []MediaRef, path string, 
 func (l *Service) BoundVideo(ctx context.Context, m MediaRef) (*os.File, int64, error) {
 	var name, full, sample string
 	var size, offset int64
-	if !m.Valid() || m.SHA256 == "" {
+	if !m.Valid() || m.SHA256 == "" && m.Kind != "public" && m.Kind != "provider" && m.Kind != "unresolved" {
 		return nil, 0, os.ErrNotExist
 	}
 	e := l.Store.DB.QueryRowContext(ctx, "SELECT path,sha256,sample_sha256,size,offset_ms FROM device.media_bindings WHERE library_id=? AND media_id=?", l.mediaLibrary(), m.key()).Scan(&name, &full, &sample, &size, &offset)
-	if e != nil || full != m.SHA256 || m.Sample != "" && sample != m.Sample {
+	if e != nil || !mediaDigest.MatchString(full) || m.SHA256 != "" && full != m.SHA256 || m.Sample != "" && sample != m.Sample {
 		return nil, 0, os.ErrNotExist
 	}
 	info, e := os.Lstat(name)

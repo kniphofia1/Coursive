@@ -68,6 +68,8 @@ func TestMediaBindingOnlyServesMatchingFilesAndNeverSyncsPaths(t *testing.T) {
 		t.Fatal(e)
 	}
 	doc.Objects = append(doc.Objects, canvas.StudyObject{ID: "test", MediaRef: &m, Type: "video", Layer: doc.Layers[0].ID, W: 500, H: 360})
+	public := canvas.MediaRef{Kind: "public", Provider: "bilibili", ID: "BV1234567890"}
+	doc.Objects = append(doc.Objects, canvas.StudyObject{ID: "public", MediaRef: &public, Type: "video", Layer: doc.Layers[0].ID, W: 500, H: 360})
 	// Two source identities can point to the same bytes. Reject the second
 	// insert regardless of map order to reproduce a partial upload failure.
 	alias := m
@@ -119,6 +121,11 @@ func TestMediaBindingOnlyServesMatchingFilesAndNeverSyncsPaths(t *testing.T) {
 	}
 	if !bytes.Equal(call("GET", "media-file/alias", nil, 200), data) {
 		t.Fatal("second source did not resolve")
+	}
+	recording := []byte("\x00\x00\x00\x18ftypmp42video")
+	call("POST", "media-binding?upload=1&restore=1&offset_ms=0&object_id=public", recording, 200)
+	if !bytes.Equal(call("GET", "media-file/public", nil, 200), recording) {
+		t.Fatal("did not bind public video")
 	}
 	if after := call("GET", "document", nil, 200); !bytes.Equal(before, after) || bytes.Contains(after, []byte("local-secret")) {
 		t.Fatal("device binding changed shared document")

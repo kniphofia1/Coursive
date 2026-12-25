@@ -286,3 +286,5 @@ export async function replicationStatus() {
 
 // UI-only owner action. Pairing invitations must never enter a model tool result.
 export const startSyncHost = (usb = false) => api("POST", "/api/sync/host", {usb});
+export const restoreLectureVideo = id => api("POST", `/api/lectures/${encodeURIComponent(id)}/restore-video`, {});
+export const videoRecovery = (id, cancel = false) => api(cancel ? "DELETE" : "GET", `/api/video-recovery/${encodeURIComponent(id)}`);
