@@ -289,6 +289,9 @@ func visit(root *os.Root, dir, file string, read func(string) error) error {
 		}
 		name := dir + "/" + norm.NFC.String(entry.Name()) + "/" + file
 		if err := read(name); err != nil {
+			if errors.Is(err, fs.ErrNotExist) && vault.PruneShell(d, entry.Name()) {
+				continue
+			}
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
