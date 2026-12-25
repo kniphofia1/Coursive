@@ -392,6 +392,7 @@ class _LiveDemoState extends State<_LiveDemo> {
         _card.responses['widget_state'] ?? '{}',
         _theme,
         title: _card.title,
+        initialScale: widget.scale,
       );
       final controller = WebViewController(onPermissionRequest: (r) => r.deny());
       _controller = controller;

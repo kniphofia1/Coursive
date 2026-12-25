@@ -6,6 +6,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('the first iframe layout uses the camera scale before page finish', () {
+    String page(double scale, {bool preview = false}) => widgetPage(
+      '<button>Step</button>',
+      '{}',
+      widgetColors(const ColorScheme.dark()),
+      initialScale: scale,
+      preview: preview,
+    );
+    for (final scale in [.72, .8, 1.21, 1.5]) {
+      expect(page(scale), startsWith('<!doctype html><html style="--view-scale:$scale">'));
+    }
+    for (final scale in [0.0, -2.0, double.nan, double.infinity]) {
+      expect(page(scale), startsWith('<!doctype html><html style="--view-scale:1.0">'));
+    }
+    expect(page(.72, preview: true), startsWith('<!doctype html><html style="--view-scale:1.0">'));
+  });
+
   test('offline pages isolate user scripts, state and each activation', () {
     const source = '''<style>p{color:var(--fg)}</style><p id="result">Test</p>
 <script>
