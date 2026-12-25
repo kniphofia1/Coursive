@@ -155,7 +155,7 @@ func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys 
 		groups[id] = append(groups[id], p)
 	}
 	for _, id := range order {
-		if err := ready(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		group := groups[id]
@@ -164,6 +164,11 @@ func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys 
 			v := combined[p]
 			if v.Hash == snap.hashes[p] && (v.Deleted == 0 || snap.hashes[p] == "") {
 				continue
+			}
+			if len(changes) == 0 {
+				if err := ready(); err != nil {
+					return err
+				}
 			}
 			root := s.Roots.Library
 			if strings.HasPrefix(p, "data/") {

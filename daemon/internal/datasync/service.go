@@ -51,6 +51,7 @@ type Service struct {
 	Cloud       CloudJournal
 	cloudCursor int64
 	cloudTarget string
+	cloudHeads  map[string][]byte
 	seed        Transport
 
 	Launch              func(func())

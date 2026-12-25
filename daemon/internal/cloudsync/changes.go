@@ -24,6 +24,7 @@ type namespaceState struct {
 	Cursor int64
 	Heads  map[string]revision
 	notify chan struct{}
+	inline *InlineAppend
 }
 
 func (s *namespaceState) update(name, tag string) {
@@ -86,7 +87,7 @@ func (h *Handler) state(prefix string) (*namespaceState, error) {
 	return s, nil
 }
 
-func (h *Handler) commit(w http.ResponseWriter, prefix, name string, b []byte) {
+func (h *Handler) commit(w http.ResponseWriter, prefix, name string, prior, b []byte) {
 	s, err := h.state(prefix)
 	if err != nil {
 		w.WriteHeader(500)
@@ -99,6 +100,7 @@ func (h *Handler) commit(w http.ResponseWriter, prefix, name string, b []byte) {
 			return
 		}
 		s.update(name, tag)
+		s.inline = h.inlineAppend(prefix, name, before, prior, b)
 	}
 	index, _ := json.Marshal(s)
 	if filecommit.Replace(h.Root, prefix+"/.heads.json", bytes.NewReader(index), 0600) != nil {
@@ -139,10 +141,14 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request, prefix string)
 					heads[name] = head.Tag
 				}
 			}
+			reply := map[string]any{"version": 1, "cursor": cursor, "heads": heads, "envelope": nil}
+			if wait && r.URL.Query().Get("inline") == "1" && s.inline != nil && s.inline.Before == after {
+				reply["inline"] = s.inline
+			}
 			h.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			// Version 1 is plaintext. A later envelope needs explicit negotiation.
-			json.NewEncoder(w).Encode(map[string]any{"version": 1, "cursor": cursor, "heads": heads, "envelope": nil})
+			json.NewEncoder(w).Encode(reply)
 			return
 		}
 		signal := s.notify
