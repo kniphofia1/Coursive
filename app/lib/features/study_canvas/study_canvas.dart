@@ -193,7 +193,35 @@ class StudyCanvasState extends State<StudyCanvas>
       }
       unawaited(_canvasScope.repository.refreshFromSync());
     });
-    _canvasScope.repository.persistence.syncSubscription = widget.api.sse('/api/events').listen((e) {
+    _listenForCanvasChanges();
+    unawaited(_canvasScope.bars.titlebar(true));
+    unawaited(_canvasScope.input.startStylus());
+    _canvasScope.tools.loadBrushSettings();
+    _canvasScope.drawer.loadLayout();
+  }
+
+  Timer? _eventRetry;
+  int _retryDelayMs = 500;
+
+  void _listenForCanvasChanges() {
+    final persistence = _canvasScope.repository.persistence;
+    _eventRetry?.cancel();
+    unawaited(persistence.syncSubscription?.cancel());
+
+    void reconnect() {
+      if (!mounted || _eventRetry?.isActive == true) return;
+      _eventRetry = Timer(Duration(milliseconds: _retryDelayMs), () {
+        if (!mounted) return;
+        _listenForCanvasChanges();
+        // Events are live only. Recheck the open document for edits made
+        // while disconnected, using the same pen and unsaved-edit barrier.
+        unawaited(_canvasScope.repository.refreshFromSync(targeted: true, refreshNotes: true));
+      });
+      if (_retryDelayMs < 4000) _retryDelayMs *= 2;
+    }
+
+    persistence.syncSubscription = widget.api.sse('/api/events').listen((e) {
+      _retryDelayMs = 500;
       final data = e['data'] as Map?;
       if (e['type'] == 'desk_folder_receipt' && data?['canvas_id'] == (widget.canvasId)) {
         _canvasScope.desk.folderReceipt(data!);
@@ -221,11 +249,7 @@ class StudyCanvasState extends State<StudyCanvas>
       } else if (e['type'] == 'sync_done' && data?['targeted'] != true && (data?['downloaded'] as num? ?? 0) > 0) {
         unawaited(_canvasScope.repository.refreshFromSync(refreshNotes: true));
       }
-    }, onError: (_) {});
-    unawaited(_canvasScope.bars.titlebar(true));
-    unawaited(_canvasScope.input.startStylus());
-    _canvasScope.tools.loadBrushSettings();
-    _canvasScope.drawer.loadLayout();
+    }, onError: (_) => reconnect(), onDone: reconnect, cancelOnError: true);
   }
 
   @override
@@ -274,6 +298,7 @@ class StudyCanvasState extends State<StudyCanvas>
   @override
   void didUpdateWidget(StudyCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.api != widget.api) _listenForCanvasChanges();
     if (oldWidget.canvasId != widget.canvasId || oldWidget.api != widget.api) {
       _canvasScope.drawer.endConversations();
     }
@@ -329,6 +354,7 @@ class StudyCanvasState extends State<StudyCanvas>
     if (_canvasScope.repository.hasUnsavedEdits) {
       unawaited(_canvasScope.repository.checkpointRecoveryDraft(_canvasScope.document!));
     }
+    _eventRetry?.cancel();
     _canvasScope.repository.persistence.syncSubscription?.cancel();
     _canvasScope.input.shapeTimer?.cancel();
     _canvasScope.input.predictionExpiry?.cancel();

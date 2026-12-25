@@ -43,19 +43,20 @@ var (
 type FolderAccess func(bookmark string) (path string, release func(), err error)
 
 type Service struct {
-	pairRetry   *Settings
-	hostMu      sync.Mutex
-	host        *replicaHost
-	Adopt       func(Candidate) error
-	Mapping     *MigrationMap
-	Cloud       CloudJournal
-	cloudCursor int64
-	cloudTarget string
-	cloudHeads  map[string][]byte
-	cloudBoot   cloudBootstrap
-	cloudHint   verifiedHead
-	watchCancel context.CancelFunc
-	seed        Transport
+	pairRetry    *Settings
+	hostMu       sync.Mutex
+	host         *replicaHost
+	Adopt        func(Candidate) error
+	Mapping      *MigrationMap
+	Cloud        CloudJournal
+	cloudCursor  int64
+	cloudTarget  string
+	cloudLibrary string
+	cloudHeads   map[string][]byte
+	cloudBoot    cloudBootstrap
+	cloudHint    verifiedHead
+	watchCancel  context.CancelFunc
+	seed         Transport
 
 	Launch              func(func())
 	attachmentMu        sync.Mutex

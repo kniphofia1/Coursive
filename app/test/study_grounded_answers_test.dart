@@ -1,5 +1,7 @@
 // Protocol fixtures for host-issued citations, the views they lead to and
 // pinned answer identity (spec 0027). They do not exercise a real model.
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +39,22 @@ const escape = KeyDownEvent(
   logicalKey: LogicalKeyboardKey.escape,
   timeStamp: Duration.zero,
 );
+
+class InterruptedCanvasApi extends fixture.FixtureApi {
+  InterruptedCanvasApi(super.doc);
+  final first = StreamController<Map<String, dynamic>>.broadcast();
+  int connections = 0;
+
+  @override
+  Stream<Map<String, dynamic>> sse(
+    String path, {
+    String method = 'GET',
+    Object? body,
+  }) {
+    if (path != '/api/events') return super.sse(path, method: method, body: body);
+    return connections++ == 0 ? first.stream : syncEvents.stream;
+  }
+}
 
 class PagedApi extends fixture.FixtureApi {
   PagedApi(super.doc);
@@ -222,6 +240,42 @@ void main() {
       await fixture.close(t);
     },
   );
+
+  for (final failure in [false, true]) {
+    testWidgets('canvas reconnects and catches missed changes after SSE failure=$failure', (t) async {
+      final doc = canvas();
+      final api = InterruptedCanvasApi(doc.json());
+      final key = await openWith(t, [], doc: doc, api: api);
+      final camera = key.currentState!.document!.camera;
+      final zoom = key.currentState!.document!.zoom;
+      expect(api.connections, 1);
+      if (failure) api.first.addError(StateError('interrupted'));
+      await api.first.close();
+      await t.pump();
+      api.doc = (StudyDocument.fromJson(api.doc)..baseHash = 'while-offline').json();
+      await t.pump(const Duration(milliseconds: 650));
+      await t.pumpAndSettle();
+      expect(api.connections, 2);
+      expect(key.currentState!.document!.baseHash, 'while-offline');
+      api.doc = (StudyDocument.fromJson(api.doc)..baseHash = 'after-reconnect').json();
+      api.syncEvents.add({
+        'type': 'canvas_changed',
+        'data': {
+          'reason': 'sync',
+          'canvasIds': [key.currentState!.widget.canvasId],
+        },
+      });
+      await t.pumpAndSettle();
+      expect(key.currentState!.document!.baseHash, 'after-reconnect');
+      expect(key.currentState!.document!.camera, camera);
+      expect(key.currentState!.document!.zoom, zoom);
+      await api.syncEvents.close();
+      await t.pump();
+      await fixture.close(t);
+      await t.pump(const Duration(seconds: 2));
+      expect(api.connections, 2);
+    });
+  }
 
   testWidgets(
     'targeted refresh retains the reader and only applies its own canvas', (t) async {
