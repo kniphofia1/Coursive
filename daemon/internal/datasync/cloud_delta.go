@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
 )
 
 // CloudJournal is device-local. No tokens, media bodies or open file paths
@@ -35,6 +37,7 @@ type cloudDelta struct {
 	Cursor   int64
 	Heads    map[string]string
 	Envelope json.RawMessage
+	Inline   *cloudsync.InlineAppend
 }
 
 func (f *CloudTransport) changes(ctx context.Context, after int64, wait bool) (cloudDelta, error) {
@@ -42,6 +45,9 @@ func (f *CloudTransport) changes(ctx context.Context, after int64, wait bool) (c
 	p := fmt.Sprintf("changes?after=%d", after)
 	if wait {
 		p += "&wait=1"
+		if f.pinCompression {
+			p += "&inline=1"
+		}
 	}
 	resp, err := f.request(ctx, "GET", p, nil, "")
 	if err != nil {
@@ -218,11 +224,12 @@ func (s *Service) acknowledgeCloud(ctx context.Context, r *cloudRound) error {
 	if ctx.Err() == nil && s.cfg.targetID() == r.target {
 		s.cloudCursor = r.cursor
 		s.cloudTarget = r.target
+		s.cloudHeads = r.heads
 	}
 	return ctx.Err()
 }
 
-// A wakeup only schedules a normal round. Recheck the generation even when
+// A wakeup always schedules a normal round. Recheck the generation even when
 // the new connection happens to use the same endpoint (A to B to A).
 func (s *Service) waitCloud(ctx context.Context) bool {
 	s.mu.Lock()
@@ -240,6 +247,9 @@ func (s *Service) waitCloud(ctx context.Context) bool {
 	delta, err := f.Transport.(*CloudTransport).changes(ctx, cursor, true)
 	if err != nil || delta.Cursor <= cursor {
 		return false
+	}
+	if delta.Inline != nil && c.TLSPin != "" {
+		s.receiveAppend(ctx, delta, epoch, cursor, c.targetID())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

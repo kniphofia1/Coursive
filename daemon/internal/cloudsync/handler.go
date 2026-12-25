@@ -161,7 +161,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(412)
 		return
 	}
-	h.commit(w, prefix, name, b)
+	h.commit(w, prefix, name, prior, b)
 }
 
 func etag(b []byte) string { return fmt.Sprintf(`"%x"`, sha256.Sum256(b)) }

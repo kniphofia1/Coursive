@@ -106,6 +106,7 @@ func (s *Service) resetAutomaticSyncLocked() {
 	s.restoreIdle = false
 	s.lastPoll = time.Time{}
 	s.lastResume = time.Time{}
+	s.cloudHeads = nil
 }
 
 func (s *Service) scheduleSyncLocked(ctx context.Context, pending *pendingSync, delay time.Duration) {

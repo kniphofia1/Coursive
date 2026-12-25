@@ -380,13 +380,18 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 			s.setProgress(&Progress{Step: "校验并上传文件", Done: checked, Total: len(paths), Bytes: result.Bytes})
 		}
 		checked++
-		if err := checkReady(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return result, err
 		}
 		lf, present := local[p]
 		old, known := base.Files[p]
 		h := hashes[p]
 		if present && !verified[h] {
+			// An already verified digest needs no root I/O. Check identity
+			// immediately before reading, installing or publishing instead.
+			if err := checkReady(); err != nil {
+				return result, err
+			}
 			var uploaded bool
 			var err error
 			if c.Embedded && s.cloneObject(ctx, lf, h) {
