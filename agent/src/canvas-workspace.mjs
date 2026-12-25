@@ -91,7 +91,7 @@ const inkTool = tool("inspect_canvas_view", "学生明确问手写或圈画时�
 });
 const editTool = tool(
   "propose",
-  "一次提交本轮画布变更。add_widget_card 的 format 为 html 或 svg，text 为离线源码。以清单中的卡片标识为修改目标。新增卡片可用短标识，不指定位置时自动避让。引用填本轮读取的 evidence_ids。",
+  "仅当用户要求制作演示、图卡、架构图或整理成卡片时，调用 propose 提交待审草稿。多框图、中英混排、架构图、状态表和流程图优先用 format 为 html，用 CSS Grid 或 Flexbox 让文字换行撑高，局部内联 SVG 只画箭头或连线，避免按字符数手算文本框。纯矢量图可用 svg，预留边距。add_widget_card 的 format 为 html 或 svg，text 为离线源码。以清单中的卡片标识为修改目标。新增卡片可用短标识，不指定位置时自动避让。引用填本轮读取的 evidence_ids。",
   { title: str(160), stage_only: Type.Optional(Type.Boolean()), operations: Type.Array(operation, { minItems: 1, maxItems: 60 }) },
 );
 const quizTool = tool(
@@ -102,8 +102,9 @@ const quizTool = tool(
 const textResult = (value) => ({ content: [{ type: "text", text: neutralize(JSON.stringify(value)) }] });
 
 export function workspaceIntent(text, {skill, proposal_grant, quiz_grant}={}) {
-  const quiz=quiz_grant===true && !skill;
-  const edit=proposal_grant===true || skill==="handout" || quiz;
+  const answerOnly=skill==="socratic" || /只(?:需|要)?(?:回答|讲解|解释|问答)|(?:不|别|勿|无需|不用|不要).{0,6}(?:建卡|制卡|创建卡|[改动]画布|生成.{0,2}卡|添加.{0,2}卡)|answer only|(?:do not|don't|no) (?:create |add )?(?:any )?cards?/iu.test(text);
+  const quiz=!answerOnly && quiz_grant===true && !skill;
+  const edit=!answerOnly && (proposal_grant===true || skill==="handout" || quiz);
   const suppressInk =
     /(?:不要|不用|别|无需|忽略|不看|without|ignore|do not|don\x27t).{0,18}(?:手写|笔迹|我写|圈画|handwrit|my working)/iu.test(
       text,
@@ -399,7 +400,7 @@ export class CanvasWorkspace {
     });
     const result = await this.call("propose", {
       base: map.base,
-      stage_only: operations.some(op=>op.op==="add_widget_card") || !!this.skill || args.stage_only===true,
+      stage_only: this.query.get("auto_apply")!=="1" || operations.some(op=>op.op==="add_widget_card" || op.op==="remove") || !!this.skill || args.stage_only===true,
       title: args.title,
       operations,
     });

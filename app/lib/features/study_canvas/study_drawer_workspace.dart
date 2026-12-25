@@ -253,7 +253,7 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
               }
             : chip != null
             ? {
-                if (quote) 'widget': l10n.drawerDemo,
+
                 'translate': l10n.drawerTranslateIntent,
                 'parse': l10n.drawerParseIntent,
                 'logic': l10n.drawerLogicIntent,
@@ -286,6 +286,8 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
                 if (candidates.length > 1)
                   for (final card in candidates)
                     button(_cardFocus(card)['label'] as String, () => attach([_cardFocus(card)], null)),
+                if (studyMode=='propose' && chip!=null && !ink)
+                  button(l10n.drawerDemo,()=>send(preset:l10n.drawerDemo,intent:'widget')),
                 for (final action in actions.entries)
                   button(action.value, () {
                     if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
@@ -295,7 +297,7 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
                     send(preset: action.value, intent: action.key);
                   }),
                 for (final row in _shortcuts)
-                  if (row['scope'] == 'all' || row['scope'] == scope)
+                  if ((row['scope'] == 'all' || row['scope'] == scope) && (row['outputMode']!='widget'||studyMode=='propose'))
                     button(row['label'], () {
                       if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
                         owner.toast(l10n.drawerApproveInk);

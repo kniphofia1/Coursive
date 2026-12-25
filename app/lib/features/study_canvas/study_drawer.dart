@@ -46,7 +46,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
   @override List<StudyCard> cardMatches = [];
   @override List<Map> lessonMatches = [];
   @override String? ignoredFocus;
-  @override String studyMode = 'chat';
+  @override String studyMode = 'propose';
   @override void selectStudyMode(String mode) => setState(() => studyMode = mode);
   @override bool localVisuals = true, localAutoApply = false;
   @override final activityExpanded = <String>{};
@@ -673,6 +673,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     final useVisuals = visuals;
     final mode = intent == 'hint' ? 'socratic' : intent == 'quiz' ? 'quiz' : intent != null || retryTurn != null ? 'chat' : studyMode;
     final apply = autoApply && mode == 'propose';
+    if ((studyMode=='chat'||studyMode=='socratic') && (intent=='widget'||shortcut?['outputMode']=='widget')) return;
     final inheriting = retryTurn == null ? List.of(copied) : <Map<String, dynamic>>[];
     final receiptTurn = retryTurn ?? turns.lastOrNull;
     final receipts = {

@@ -399,16 +399,26 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (owner.edits.regionSelection != null && snapshots.isEmpty)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: const Icon(Icons.crop_free, size: 15),
+                          label: Text(l10n.drawerCapture, style: tt.labelSmall),
+                          onPressed: () => owner.drawer.startConversation(allowImages: true),
+                        ),
+                    ],
+                  ),
+                  SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(spacing:4,children:[
                       PopupMenuButton<String>(
                         key: const ValueKey('study-skills'),
                         enabled: !busy,
                         tooltip: l10n.builtinSkills,
                         initialValue: studyMode,
-                        icon: Icon(
-                          Icons.school_outlined,
-                          size: 18,
-                          color: studyMode == 'chat' ? cs.onSurfaceVariant : cs.primary,
-                        ),
                         onSelected: selectStudyMode,
                         itemBuilder: (_) => [
                           for (final option in {
@@ -424,38 +434,26 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                               child: Text(option.value),
                             ),
                         ],
-                      ),
-                      IconButton(
-                        key: const ValueKey('drawer-visuals'),
-                        visualDensity: VisualDensity.compact,
-                        tooltip: l10n.workspaceVisuals,
-                        isSelected: visuals,
-                        onPressed: busy ? null : () => setVisuals(!visuals),
-                        icon: Icon(
-                          visuals ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                          size: 17,
+                        child: Chip(
+                          label:Text(switch(studyMode){
+                            'chat'=>l10n.skillChat,'handout'=>l10n.skillHandout,
+                            'socratic'=>l10n.skillSocratic,'quiz'=>l10n.skillQuiz,_=>l10n.skillPropose,
+                          }),
+                          avatar:const Icon(Icons.expand_more,size:16),
+                          visualDensity:VisualDensity.compact,
                         ),
                       ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: autoApply ? l10n.workspaceAutomaticDelivery : l10n.workspaceReviewedDelivery,
-                        onPressed: busy ? null : toggleDelivery,
-                        icon: Icon(autoApply ? Icons.bolt : Icons.rate_review_outlined, size: 17),
+                      FilterChip(
+                        key:const ValueKey('drawer-visuals'),visualDensity:VisualDensity.compact,
+                        label:Text(l10n.drawerSee),selected:visuals,
+                        onSelected:busy?null:setVisuals,
                       ),
-                      if (owner.edits.regionSelection != null && snapshots.isEmpty)
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: const Icon(Icons.crop_free, size: 15),
-                          label: Text(l10n.drawerCapture, style: tt.labelSmall),
-                          onPressed: () => owner.drawer.startConversation(allowImages: true),
-                        ),
-                    ],
-                  ),
+                      if (studyMode=='propose') ActionChip(
+                        visualDensity:VisualDensity.compact,
+                        label:Text(autoApply?l10n.drawerApply:l10n.drawerReview),
+                        onPressed:busy?null:toggleDelivery,
+                      ),
+                  ])),
                   if (snapshots.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.sm, 0),
