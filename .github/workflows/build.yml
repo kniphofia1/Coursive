@@ -318,8 +318,10 @@ jobs:
           mkdir -p dist dmg
           cp -R "$APP" dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "Coursive" -srcfolder dmg -fs HFS+ -format UDZO "dist/$name.dmg"
           ditto -c -k --keepParent "$APP" "dist/$name.zip"
+          hdiutil makehybrid -hfs -hfs-volume-name Coursive -o "$RUNNER_TEMP/stage.dmg" dmg
+          hdiutil convert "$RUNNER_TEMP/stage.dmg" -format UDZO -o "dist/$name.dmg"
+          hdiutil verify "dist/$name.dmg"
 
       - uses: actions/upload-artifact@v7
         with:
