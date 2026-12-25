@@ -120,6 +120,7 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request, prefix string)
 		return
 	}
 	wait := r.URL.Query().Get("wait") == "1"
+	inline := wait && r.URL.Query().Get("inline") == "1"
 	for {
 		h.mu.Lock()
 		s, err := h.state(prefix)
@@ -142,7 +143,7 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request, prefix string)
 				}
 			}
 			reply := map[string]any{"version": 1, "cursor": cursor, "heads": heads, "envelope": nil}
-			if wait && r.URL.Query().Get("inline") == "1" && s.inline != nil && s.inline.Before == after {
+			if inline && s.inline != nil && s.inline.Before == after {
 				reply["inline"] = s.inline
 			}
 			h.mu.Unlock()
