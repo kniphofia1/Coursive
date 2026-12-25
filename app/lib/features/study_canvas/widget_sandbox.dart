@@ -310,7 +310,11 @@ String widgetPage(
   Map<String, String> theme, {
   String title = "",
   bool preview = false,
+  double initialScale = 1,
 }) {
+  // Android may cache a clipped iframe backing surface if the first scale
+  // arrives only after page finish. Size the first paint at the live zoom.
+  final scale = !preview && initialScale.isFinite && initialScale > 0 ? initialScale : 1.0;
   final rng = Random.secure();
   final nonce = base64Encode(List.generate(24, (_) => rng.nextInt(256)));
   final body = _markup(source, nonce: nonce);
@@ -375,7 +379,7 @@ td,th{padding:.48em .7em;text-align:start}th{color:var(--muted);font-weight:550}
     send({height:Math.ceil(document.body.getBoundingClientRect().height)});
   }).observe(document.body);});
 })();</script></head><body>$body</body></html>''';
-  return '''<!doctype html><html><head><meta charset="utf-8">$csp
+  return '''<!doctype html><html style="--view-scale:$scale"><head><meta charset="utf-8">$csp
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>html,body{margin:0;overflow:hidden}
 iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;
