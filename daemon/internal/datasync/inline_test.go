@@ -2,6 +2,7 @@ package datasync
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -21,7 +22,17 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	const token = "local-test-credential"
-	server := httptest.NewUnstartedServer(&cloudsync.Handler{Root: root, Token: token})
+	waiting := make(chan struct{}, 1)
+	handler := &cloudsync.Handler{Root: root, Token: token}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("inline") == "1" {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	server.TLS = tls
 	server.StartTLS()
 	defer server.Close()
@@ -37,8 +48,6 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	before := b.cloudCursor
 	body := `{"schemaVersion":1,"parents":[],"parts":{}}`
 	key := "library/" + testBoard + "/study-parts/changes/" + sum([]byte(body)) + ".json"
-	a.write(t, key, body, 0)
-	a.sync(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	f, err := b.folderStorage(b.cfg)
@@ -46,9 +55,22 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.close()
-	delta, err := f.Transport.(*CloudTransport).changes(ctx, before, true)
-	if err != nil || delta.Inline == nil {
-		t.Fatal("no append", err)
+	// Exercise a held request, as well as a waiter that arrives after commit.
+	result := make(chan cloudDelta, 1)
+	go func() {
+		delta, _ := f.Transport.(*CloudTransport).changes(ctx, before, true)
+		result <- delta
+	}()
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("no inline waiter")
+	}
+	a.write(t, key, body, 0)
+	a.sync(t)
+	delta := <-result
+	if delta.Inline == nil {
+		t.Fatal("held request lost its append on wake")
 	}
 	patch := delta.Inline
 	h := sum([]byte(body))
