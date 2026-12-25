@@ -311,6 +311,9 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 		if e := cloud.begin(ctx, s.Cloud, marker.ID, c.targetID()); e != nil {
 			return result, e
 		}
+		if cloud.pinCompression && marker.Version == folderVersion {
+			s.reusePinnedRecords(cloud, marker)
+		}
 	}
 	var exchangeCache *folderCache
 	if localFolder != nil {

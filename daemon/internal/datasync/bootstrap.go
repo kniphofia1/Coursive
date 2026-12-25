@@ -124,6 +124,9 @@ func fetchRecord(ctx context.Context, f *folderStorage, h string, v any) error {
 	if sum(b) != h {
 		return errObjectMismatch
 	}
+	if cloud, ok := f.Transport.(*CloudTransport); ok && cloud.round != nil && cloud.round.boot.hash == h && len(b) <= 8<<20 {
+		cloud.round.boot.body = b
+	}
 	return json.Unmarshal(b, v)
 }
 

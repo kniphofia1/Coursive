@@ -5,11 +5,27 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
 )
+
+func TestPinnedHeadHintRequiresCurrentRevisionAndTarget(t *testing.T) {
+	for _, tc := range []struct{ target, head string }{{"other", "hint"}, {"target", "newer"}, {"target", ""}} {
+		s := Service{cloudTarget: "target", cloudHint: verifiedHead{"name", []byte("hint")}}
+		f := CloudTransport{round: &cloudRound{target: tc.target, heads: map[string][]byte{}}, revisions: map[string]string{}}
+		if tc.head != "" {
+			f.revisions["name"] = cloudTag([]byte(tc.head))
+		}
+		s.reusePinnedRecords(&f, folderMarker{})
+		if len(f.round.heads) != 0 || s.cloudHint.body != nil {
+			t.Fatal("accepted stale hint", tc)
+		}
+	}
+}
 
 func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
@@ -23,6 +39,7 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	}
 	const token = "local-test-credential"
 	waiting := make(chan struct{}, 1)
+	var headGets atomic.Int32
 	handler := &cloudsync.Handler{Root: root, Token: token}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("inline") == "1" {
@@ -30,6 +47,9 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 			case waiting <- struct{}{}:
 			default:
 			}
+		}
+		if r.Method == "GET" && strings.Contains(r.URL.Path, "/devices/") {
+			headGets.Add(1)
 		}
 		handler.ServeHTTP(w, r)
 	}))
@@ -112,7 +132,12 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	if b.cloudCursor != before {
 		t.Fatal("advanced cursor before reconciliation")
 	}
+	headGets.Store(0)
 	b.sync(t)
+	// This fixture has no journal. The receiver may fetch its own head.
+	if headGets.Load() != 1 {
+		t.Fatal("re-fetched a verified append or skipped an unrelated head", headGets.Load())
+	}
 	if b.cloudCursor <= before || b.read(key) != body {
 		t.Fatal("failed to reconcile append")
 	}

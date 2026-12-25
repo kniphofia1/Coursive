@@ -23,7 +23,15 @@ type CloudJournal interface {
 	AckCloud(context.Context, string, string, int64, string) error
 }
 
+// Keep only one verified bootstrap manifest in memory for the active target.
+// It never replaces a fresh read of the marker or the migration routes.
+type cloudBootstrap struct {
+	hash string
+	body []byte
+}
+
 type cloudRound struct {
+	boot            cloudBootstrap
 	library, target string
 	journal         CloudJournal
 	cursor          int64
@@ -103,6 +111,27 @@ func (f *CloudTransport) begin(ctx context.Context, journal CloudJournal, librar
 	r.cursor = delta.Cursor
 	f.round = r
 	return nil
+}
+
+// A wakeup can reconstruct a head before a full round. Only reuse those
+// bytes when the independent changes response still names their exact tag.
+// Neither this hint nor the bootstrap cache can advance a cursor.
+func (s *Service) reusePinnedRecords(f *CloudTransport, marker folderMarker) {
+	r := f.round
+	r.boot.hash = marker.BootstrapManifest
+	s.mu.Lock()
+	target, boot, hint := s.cloudTarget, s.cloudBoot, s.cloudHint
+	s.cloudHint = verifiedHead{}
+	s.mu.Unlock()
+	if target != r.target {
+		return
+	}
+	if boot.hash == marker.BootstrapManifest {
+		r.boot = boot
+	}
+	if hint.body != nil && f.revisions[hint.name] == cloudTag(hint.body) {
+		r.heads[hint.name] = hint.body
+	}
 }
 
 func cloudTag(b []byte) string { return `"` + sum(b) + `"` }
@@ -225,6 +254,7 @@ func (s *Service) acknowledgeCloud(ctx context.Context, r *cloudRound) error {
 		s.cloudCursor = r.cursor
 		s.cloudTarget = r.target
 		s.cloudHeads = r.heads
+		s.cloudBoot = r.boot
 	}
 	return ctx.Err()
 }
@@ -234,11 +264,30 @@ func (s *Service) acknowledgeCloud(ctx context.Context, r *cloudRound) error {
 func (s *Service) waitCloud(ctx context.Context) bool {
 	s.mu.Lock()
 	c, epoch, cursor := s.cfg, s.epoch, s.cloudCursor
-	watch := c.Kind == "cloud" && c.URL != "" && c.FullLibrary && c.Auto && c.configured() && s.switchCancel == nil && !s.running && !s.indexPausedLocked() && s.cloudTarget == c.targetID()
-	s.mu.Unlock()
-	if !watch {
+	if c.Kind != "cloud" || c.URL == "" || !c.FullLibrary || !c.Auto || s.switchCancel != nil || s.indexPausedLocked() || s.cloudTarget != c.targetID() || s.watchCancel != nil {
+		s.mu.Unlock()
 		return false
 	}
+	if done := s.roundDone; done != nil {
+		s.mu.Unlock()
+		// A local save may have started while the previous watch was held.
+		// Subscribe from its new cursor as soon as it finishes.
+		select {
+		case <-ctx.Done():
+			return false
+		case <-done:
+			return true
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	s.watchCancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.watchCancel = nil
+		s.mu.Unlock()
+	}()
 	f, err := s.folderStorage(c)
 	if err != nil {
 		return false
@@ -253,9 +302,11 @@ func (s *Service) waitCloud(ctx context.Context) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx.Err() != nil || s.epoch != epoch || s.cloudCursor != cursor || s.cfg.targetID() != c.targetID() || s.switchCancel != nil {
+	if ctx.Err() != nil || s.epoch != epoch || s.cfg.targetID() != c.targetID() || s.switchCancel != nil || !s.cfg.Auto {
 		return false
 	}
-	s.lastPoll = time.Time{}
+	if s.cloudCursor == cursor {
+		s.lastPoll = time.Time{}
+	}
 	return true
 }

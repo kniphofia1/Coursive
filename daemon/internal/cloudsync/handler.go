@@ -99,7 +99,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer f.Close()
 		if object {
-			w.Header().Set("ETag", `"`+path.Base(name)+`"`)
+			tag := `"` + path.Base(name) + `"`
+			if r.Header.Get("If-None-Match") == tag {
+				// An object name alone cannot prove that the stored bytes survived.
+				hash := sha256.New()
+				n, err := io.Copy(hash, io.LimitReader(f, (32<<20)+1))
+				if err != nil || n > 32<<20 {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if fmt.Sprintf("%x", hash.Sum(nil)) == path.Base(name) {
+					w.Header().Set("ETag", tag)
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			w.Header().Set("ETag", tag)
 			io.Copy(w, f)
 			return
 		}

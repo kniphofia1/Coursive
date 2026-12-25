@@ -22,7 +22,13 @@ import (
 // and conflicted paths always require the ordinary round.
 var immutablePart = regexp.MustCompile(`^(changes|board/state|orders/(?:cards|ink|edges|plugins|decisions)|(?:cards|ink|edges|plugins|decisions|bodies)/[0-9a-f]{64})/([0-9a-f]{64})\.(json|md)$`)
 
+type verifiedHead struct {
+	name string
+	body []byte
+}
+
 type canvasAppend struct {
+	head       verifiedHead
 	dir, owner string
 	files      []string
 }
@@ -83,6 +89,7 @@ func verifyAppend(previous []byte, tag, library string, patch *cloudsync.InlineA
 	if err != nil || cloudTag(encoded) != tag {
 		return nil
 	}
+	out.head = verifiedHead{patch.Name, encoded}
 	// Readers can recover from an incomplete tail. Publish referenced blobs first.
 	sort.Slice(out.files, func(i, j int) bool {
 		return !strings.Contains(out.files[i], "/study-parts/changes/") && strings.Contains(out.files[j], "/study-parts/changes/")
@@ -126,6 +133,9 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, epoch uint64,
 		if _, known := s.cfg.Base[localPath(p)]; known {
 			ok = false
 		}
+	}
+	if ok {
+		s.cloudHint = changes.head
 	}
 	s.mu.Unlock()
 	if !ok || !s.local.TryLock() {
