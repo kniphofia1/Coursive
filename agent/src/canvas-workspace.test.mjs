@@ -330,3 +330,11 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
  assert.equal(staged.operations[0].y,focus.y);
  assert.equal(staged.operations[0].text,op.text);
 });
+
+test("an answer-only request overrides draft permission",()=>{
+ for(const question of ["只回答不建卡","不要创建卡片，讲讲流程","answer only"]){
+  assert.equal(workspaceIntent(question,{proposal_grant:true}).edit,false);
+ }
+ assert.equal(workspaceIntent("生成交互演示",{proposal_grant:true,skill:"socratic"}).edit,false);
+ assert.equal(workspaceIntent("做张图卡",{proposal_grant:true}).edit,true);
+});
