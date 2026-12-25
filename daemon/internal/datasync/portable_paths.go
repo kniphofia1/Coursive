@@ -31,7 +31,11 @@ func validatePortableNames(paths map[string]bool) error {
 		}
 		for rel := p; rel != ""; {
 			key := fold.String(rel)
-			if old := seen[key]; old != "" && old != rel {
+			// A previously checked parent has the same ancestors. Test
+			// each file/parent collision below before taking this shortcut.
+			if old := seen[key]; old == rel {
+				break
+			} else if old != "" {
 				return fmt.Errorf("大小写重名：%s 和 %s", old, rel)
 			}
 			seen[key] = rel

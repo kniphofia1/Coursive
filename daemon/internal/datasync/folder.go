@@ -308,7 +308,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	}
 	cloud, _ := f.Transport.(*CloudTransport)
 	if cloud != nil {
-		if e := cloud.begin(ctx, s.Cloud, marker.ID, c.targetID()); e != nil {
+		if e := s.beginCloud(ctx, cloud, marker.ID, c.targetID()); e != nil {
 			return result, e
 		}
 		if cloud.pinCompression && marker.Version == folderVersion {

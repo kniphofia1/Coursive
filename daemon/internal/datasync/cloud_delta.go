@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"strconv"
@@ -70,14 +71,26 @@ func (f *CloudTransport) changes(ctx context.Context, after int64, wait bool) (c
 
 var cloudHeadName = regexp.MustCompile(`^devices/[0-9a-f]{1,64}[.]json$`)
 
-func (f *CloudTransport) begin(ctx context.Context, journal CloudJournal, library, target string) error {
+func (s *Service) beginCloud(ctx context.Context, f *CloudTransport, library, target string) error {
+	journal := s.Cloud
 	r := &cloudRound{journal: journal, library: library, target: target, heads: map[string][]byte{}}
-	if journal != nil {
-		cursor, s, err := journal.CloudReceipt(ctx, library, target)
+	// After a successful acknowledgement we already hold the exact bytes
+	// persisted in the journal. The round may replace individual heads, so
+	// keep its map private. Restarts and switches still verify the disk receipt.
+	if journal != nil && f.pinCompression {
+		s.mu.Lock()
+		if s.cloudTarget == target && s.cloudLibrary == library && s.cloudCursor > 0 && s.cloudHeads != nil {
+			r.heads = maps.Clone(s.cloudHeads)
+			r.cursor = s.cloudCursor
+		}
+		s.mu.Unlock()
+	}
+	if journal != nil && r.cursor == 0 {
+		cursor, receipt, err := journal.CloudReceipt(ctx, library, target)
 		if err != nil {
 			return err
 		}
-		digest, payload, found := strings.Cut(s, "\n")
+		digest, payload, found := strings.Cut(receipt, "\n")
 		if found && cursor > 0 && digest == sum([]byte(fmt.Sprint(cursor, "\n", payload))) && json.Unmarshal([]byte(payload), &r.heads) == nil && r.heads != nil {
 			r.cursor = cursor
 		} else {
@@ -252,6 +265,7 @@ func (s *Service) acknowledgeCloud(ctx context.Context, r *cloudRound) error {
 	defer s.mu.Unlock()
 	if ctx.Err() == nil && s.cfg.targetID() == r.target {
 		s.cloudCursor = r.cursor
+		s.cloudLibrary = r.library
 		s.cloudTarget = r.target
 		s.cloudHeads = r.heads
 		s.cloudBoot = r.boot

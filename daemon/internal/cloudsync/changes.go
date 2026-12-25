@@ -171,12 +171,26 @@ func (h *Handler) missing(w http.ResponseWriter, r *http.Request, prefix string)
 		return
 	}
 	missing := []string{}
+	// Pin the namespace directory once per batch. Avoid resolving the same
+	// two parents for every hash, and never follow an object symlink.
+	objects, err := h.Root.OpenRoot(prefix + "/objects")
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		w.WriteHeader(409)
+		return
+	}
+	if objects != nil {
+		defer objects.Close()
+	}
 	for hash, size := range request {
 		if !namespace.MatchString(hash) || size < 0 {
 			w.WriteHeader(400)
 			return
 		}
-		info, err := h.Root.Stat(prefix + "/objects/" + hash)
+		if objects == nil {
+			missing = append(missing, hash)
+			continue
+		}
+		info, err := objects.Lstat(hash)
 		if errors.Is(err, os.ErrNotExist) {
 			missing = append(missing, hash)
 			continue
