@@ -63,7 +63,7 @@ func (s *Server) startRecovery(r *http.Request, run func(context.Context, videoP
 		}
 		if e != nil {
 			job.state = "failed"
-			job.message = "恢复失败，请检查来源插件、登录状态或选择本机视频"
+			job.message = recoveryFailure(e)
 			return
 		}
 		job.state = "done"
@@ -77,6 +77,23 @@ func (s *Server) startRecovery(r *http.Request, run func(context.Context, videoP
 	}()
 	return map[string]string{"id": job.id}, nil
 }
+
+func recoveryFailure(err error) string {
+	var se *sources.Error
+	if errors.As(err, &se) {
+		switch se.Kind {
+		case sources.KindRateLimited:
+			if se.RetryAfterSec > 0 {
+				return fmt.Sprintf("视频来源暂时限制了访问。请在 %d 秒后重试，或选择本机视频。", se.RetryAfterSec)
+			}
+			return "视频来源暂时限制了访问。请稍后重试，或选择本机视频。"
+		case sources.KindAuthRequired:
+			return "请在来源插件中登录后重试，或选择本机视频。"
+		}
+	}
+	return "恢复失败，请检查来源插件、登录状态或选择本机视频"
+}
+
 func (s *Server) recoveryStatus(_ http.ResponseWriter, r *http.Request) (any, error) {
 	studyMediaTasks.Lock()
 	defer studyMediaTasks.Unlock()

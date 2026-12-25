@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"github.com/walkerkiller/coursive/daemon/internal/library"
+	"github.com/walkerkiller/coursive/daemon/internal/sources"
 	"github.com/walkerkiller/coursive/daemon/internal/store"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +58,23 @@ func TestRecoveryRejectsCancelledReader(t *testing.T) {
 	defer cancel()
 	if err := writeRecording(ctx, f, bytes.NewBufferString("....ftypmp42demo"), -1, func(int64, int64) { cancel() }); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestRecoveryExplainsProviderFailuresWithoutLeakingDetails(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		delay int
+		want  string
+	}{
+		{sources.KindRateLimited, 60, "60 秒"},
+		{sources.KindRateLimited, -1, "稍后"},
+		{sources.KindAuthRequired, 0, "登录"},
+		{sources.KindUnavailable, 0, "本机视频"},
+	} {
+		got := recoveryFailure(&sources.Error{Kind: tc.kind, RetryAfterSec: tc.delay, Message: "untrusted provider detail"})
+		if strings.Contains(got, "untrusted") || !strings.Contains(got, tc.want) {
+			t.Fatal(tc, got)
+		}
 	}
 }

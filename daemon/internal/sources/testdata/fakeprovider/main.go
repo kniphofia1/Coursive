@@ -116,6 +116,10 @@ func main() {
 		case "url.match":
 			reply(m.ID, map[string]any{"matched": strings.HasSuffix(fmt.Sprint(p["url"]), "/demo")})
 		case "url.resolve":
+			if p["media_ref"] == "limited.1" {
+				fail(m.ID, "rate_limited", "untrusted plugin detail")
+				continue
+			}
 			reply(m.ID, map[string]any{"media_ref": "demo.1", "title": "Example", "audio": map[string]any{"url": "https://media.example/voice"}})
 		case "subtitles.list":
 			revision, _ := os.ReadFile("revision")
