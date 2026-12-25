@@ -26,6 +26,8 @@ Use a sibling. Stage immutable objects and verify the resulting graph before req
 
 Use the same causal manifests over each transport. An invitation contains a short-lived code and a pinned certificate digest. The receiving daemon exchanges the code over pinned TLS and seals the credential. Keep file versions local. Use short-lived directory hints for consecutive canvas saves and verify destination revisions at install. After index refresh, publish affected identities so the reader can retain the current view.
 
+An authenticated wakeup can carry the newest small append to a single canvas. Verify the preceding head and the complete resulting manifest against their digests. Only create previously absent content-addressed parts under a matching, existing owner. Publish change records last and refresh the affected canvas. Leave the cursor, baseline and outbox untouched until the regular round completes. A missing, stale or unsupported append falls back to that same round. This bounds memory to one optional notification per namespace and keeps mutable files and deletions on the ordinary conflict path.
+
 ## Pros and Cons of the Options
 
 An in-place change requires less disk space but loses the original ancestry. Clearing a library destroys the fallback on interruption. A sibling consumes temporary space and requires a writable parent. It gives each generation exclusive use of its own index and preserves a complete recovery copy.

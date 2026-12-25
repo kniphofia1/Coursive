@@ -21,6 +21,8 @@ Video recovery uses the configured provider or an explicitly selected file. Publ
 
 A cloud save schedules a round after 250 ms. A pending wait on the change cursor can wake the reader sooner than its next poll. After indexing, `canvas_changed` carries `reason` equal to `sync`, `spaceIds` and `canvasIds`. A targeted completion suppresses duplicate reloads from `sync_done`.
 
+A pinned waiter may request `inline=1`. The optional response can carry a single bounded append to one known canvas. Verify the prior receipt, recomputed full head digest, library identity, owner, generation, immutable paths, lengths and object hashes. Create only absent files and place change records last. Always reconcile the full round before acknowledging the cursor. If anything differs, use the normal round.
+
 ### Study surfaces
 
 The default drawer mode allows reviewed proposals. Keep answer-only and Socratic turns read-only. The external stdio server announces `tools.listChanged` and emits `notifications/tools/list_changed` after a verified registry replacement. Finish in-flight calls on their original generation.
@@ -41,4 +43,4 @@ Exercise empty and damaged structures, concurrent saves, interrupted transfers, 
 
 [Generation tests](../../daemon/internal/bootstrap/adopt_test.go) cover switch rollback. [Join tests](../../daemon/internal/datasync/live_test.go) exercise pinned transport and foreign archives. [Recording tests](../../daemon/internal/server/video_recovery_test.go) check completeness and cancellation. [Card tests](../../app/test/generative_cards_test.dart) cover projection and the workbench. [Registry tests](../../agent/src/desk-mcp.test.mjs) exercise live schema replacement.
 
-[Replica tests](../../daemon/internal/datasync/cloud_delta_test.go) cover the publication protocol.
+[Replica tests](../../daemon/internal/datasync/cloud_delta_test.go) cover the publication protocol. [Append tests](../../daemon/internal/datasync/inline_test.go) check early refresh, tampering, stale generations, local writes and acknowledgement order.

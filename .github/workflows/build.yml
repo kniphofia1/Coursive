@@ -245,7 +245,7 @@ jobs:
   macos:
     name: macOS universal
     needs: prepare
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:

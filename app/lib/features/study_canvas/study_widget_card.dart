@@ -362,7 +362,12 @@ class _LiveDemoState extends State<_LiveDemo> {
   Future<void> _scale() async {
     if (!active) return;
     try {
-      await _controller?.runJavaScript("document.querySelector('iframe').style.zoom='${widget.scale}'");
+      // CSS zoom on the iframe element does not scale the nested browsing
+      // context on every Android WebView. Let the browser hit-test its own
+      // scaled surface while keeping the native view in screen coordinates.
+      final scale = widget.scale;
+      if (!scale.isFinite || scale <= 0) return;
+      await _controller?.runJavaScript("document.documentElement.style.setProperty('--view-scale', '$scale')");
     } catch (_) {
       if (active) setState(() => _failed = true);
     }
