@@ -43,6 +43,10 @@ var (
 type FolderAccess func(bookmark string) (path string, release func(), err error)
 
 type Service struct {
+	pairRetry   *Settings
+	hostMu      sync.Mutex
+	host        *replicaHost
+	Adopt       func(Candidate) error
 	Mapping     *MigrationMap
 	Cloud       CloudJournal
 	cloudCursor int64
@@ -83,6 +87,8 @@ type Service struct {
 	folderIO       *folderIO
 	lastResume     time.Time
 	saveGeneration uint64
+	dirtyCanvas    string
+	burst          *burst // transfer gate only
 	lastPoll       time.Time
 	control        operationGate // admits a single round or a connection change
 	local          operationGate // metadata updates and short local publication only
@@ -211,6 +217,8 @@ func (s *Service) controlAvailable() bool {
 }
 
 type config struct {
+	TLSPin      string `json:"tls_pin,omitempty"`
+	Embedded    bool   `json:"embedded,omitempty"`
 	BoundTarget string `json:"bound_target,omitempty"`
 	BackupOnly  bool   `json:"backup_only,omitempty"`
 	FullLibrary bool   `json:"full_library_confirmed,omitempty"`
@@ -249,11 +257,16 @@ func (c config) configured() bool {
 
 // Settings are the user-editable part of the sync configuration.
 type Settings struct {
-	Switch        bool   `json:"switch,omitempty"`
-	Cancel        uint64 `json:"cancel_switch,omitempty"`
-	RestoreBridge bool   `json:"restore_bridge,omitempty"`
-	Kind          string `json:"kind,omitempty"`
-	LocalFolder   string `json:"local_folder,omitempty"`
+	ConfirmGeneration uint64 `json:"confirm_generation,omitempty"`
+	TLSPin            string `json:"tls_pin,omitempty"`
+	Pair              string `json:"pair,omitempty"`
+	embedded          bool
+	Adopt             bool   `json:"adopt,omitempty"`
+	Switch            bool   `json:"switch,omitempty"`
+	Cancel            uint64 `json:"cancel_switch,omitempty"`
+	RestoreBridge     bool   `json:"restore_bridge,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	LocalFolder       string `json:"local_folder,omitempty"`
 
 	BridgeURL   string  `json:"bridge_url,omitempty"`
 	BridgeToken string  `json:"bridge_token,omitempty"`
@@ -290,6 +303,8 @@ type Result struct {
 }
 
 type Status struct {
+	TLSPin                   string     `json:"tls_pin,omitempty"`
+	Embedded                 bool       `json:"embedded,omitempty"`
 	Switching                *Switching `json:"switching,omitempty"`
 	BackupOnly               bool       `json:"backup_only,omitempty"`
 	FolderVersion            int        `json:"folderVersion"`
@@ -588,7 +603,7 @@ func (s *Service) Status() Status {
 	if kind == "" {
 		kind = "webdav"
 	}
-	return Status{Switching: s.switching, BackupOnly: c.BackupOnly, FolderVersion: folderVersion, Kind: kind, LocalFolder: c.LocalFolder, Configured: c.configured(), URL: c.URL, User: c.User, HasPassword: c.Pass != "", Folder: c.Folder,
+	return Status{TLSPin: c.TLSPin, Embedded: c.Embedded, Switching: s.switching, BackupOnly: c.BackupOnly, FolderVersion: folderVersion, Kind: kind, LocalFolder: c.LocalFolder, Configured: c.configured(), URL: c.URL, User: c.User, HasPassword: c.Pass != "", Folder: c.Folder,
 		ScopeConfirmationPending: c.configured() && !c.FullLibrary, Auto: c.Auto && c.FullLibrary, Media: c.Media, Video: c.Video, Device: s.deviceName(), Files: len(c.Base), Running: s.running,
 		Progress: s.progress, Last: c.Last}
 }
@@ -733,6 +748,7 @@ func (s *Service) Disconnect() error {
 	if err != nil {
 		return err
 	}
+	s.StopHost()
 	s.publish("sync_changed", map[string]string{"what": "disconnect"})
 	return nil
 }

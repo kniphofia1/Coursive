@@ -7,13 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/spaces"
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,10 +81,13 @@ func (s *Server) homeStateChanged() {
 // DataArrived refreshes what reads files that came from another device.
 func (s *Server) DataArrived(ctx context.Context, scope datasync.RefreshScope) datasync.RefreshScope {
 	var failed datasync.RefreshScope
+	var delta spaces.ChangeSet
+	var before *spaces.Graph
 	if scope.Library || scope.Canvases {
 		var err error
 		if changes := s.Data.IndexChanges(); len(changes) > 0 {
-			_, err = s.Lib.Courses.ApplyIndexChanges(ctx, changes)
+			before = s.Lib.Native.Snapshot()
+			delta, err = s.Lib.Courses.ApplyIndexChanges(ctx, changes)
 		} else if scope.Library {
 			// A restore or a legacy pending receipt has no entity list.
 			_, err = s.Lib.Courses.Reindex(ctx)
@@ -102,8 +108,35 @@ func (s *Server) DataArrived(ctx context.Context, scope datasync.RefreshScope) d
 			}
 		}
 	}
-	if scope.Canvases && !failed.Library && !failed.Canvases {
-		s.canvasChanged("")
+	if (scope.Canvases || scope.Library) && !failed.Library && !failed.Canvases {
+		if before == nil {
+			s.canvasChanged("")
+		} else {
+			after := s.Lib.Native.Snapshot()
+			for _, g := range []*spaces.Graph{before, after} {
+				for _, conv := range g.Conversations {
+					if delta.Conversations[conv.ID] {
+						delta.Spaces[conv.SpaceID] = true
+						if conv.CanvasID != "" {
+							delta.Canvases[conv.CanvasID] = true
+						}
+					}
+				}
+				for id := range delta.Canvases {
+					if b, ok := g.Canvases[id]; ok {
+						delta.Spaces[b.SpaceID] = true
+					}
+				}
+				for id := range delta.Materials {
+					if m, ok := g.Materials[id]; ok {
+						delta.Spaces[m.SpaceID] = true
+					}
+				}
+			}
+			event := map[string]any{"reason": "sync", "spaceIds": slices.Sorted(maps.Keys(delta.Spaces)), "canvasIds": slices.Sorted(maps.Keys(delta.Canvases))}
+			s.Bus.Publish("canvas_changed", event)
+			s.Bus.Publish("notes_changed", event)
+		}
 	}
 	if scope.Assistant {
 		s.Bus.Publish("profile_changed", nil)

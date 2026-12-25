@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -126,6 +127,24 @@ func (s *Service) prepareIncoming(ctx context.Context, i *installation, source s
 }
 
 func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys []string, combined map[string]folderEntry, staged map[string]string, next, base map[string]folderEntry, result *Result, arrived *installedFiles, ready func() error) error {
+	// Publish parents before children, retire descriptors only after their
+	// payloads. An interrupted removal can then leave only empty shells.
+	rank := func(p string) int {
+		n := 0
+		switch filepath.Base(p) {
+		case "space.json":
+			n = 3
+		case "canvas.json":
+			n = 2
+		case "conversation.json":
+			n = 1
+		}
+		if combined[p].Deleted == 0 {
+			return -n
+		}
+		return n
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return rank(keys[i]) < rank(keys[j]) })
 	var order []string
 	groups := map[string][]string{}
 	for _, p := range keys {
@@ -268,7 +287,7 @@ func (s *Service) installGroup(ctx context.Context, changes []installation, read
 		}
 		for _, i := range changes {
 			if i.incoming.Deleted != 0 {
-				if e := removeWorkingFile(i.dest); e != nil {
+				if e := removeWorkingFile(i.dest, i.root); e != nil {
 					if os.IsNotExist(e) {
 						continue
 					}

@@ -37,7 +37,7 @@ func (s *roundSnapshot) close() {
 
 func (s *Service) snapshot(ctx context.Context, video *bool, cache *folderCache) (*roundSnapshot, error) {
 	s.setProgress(&Progress{Step: "检查本地文件"})
-	library, err := s.Roots.ScanLibrary(true)
+	library, err := s.scanWorking(ctx, cache)
 	if err != nil {
 		return nil, err
 	}

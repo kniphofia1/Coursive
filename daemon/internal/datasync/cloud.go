@@ -2,10 +2,12 @@ package datasync
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +20,7 @@ import (
 // as folder replicas. Each instance belongs to a single attempt.
 type CloudTransport struct {
 	endpoint, token string
+	pinCompression  bool
 	client          *http.Client
 	revisions       map[string]string
 	round           *cloudRound
@@ -32,9 +35,18 @@ func (s *Service) cloudStorage(c config, token string) (*folderStorage, error) {
 	if s.HC != nil {
 		hc = *s.HC
 	}
+	if c.TLSPin != "" {
+		if u.Scheme != "https" {
+			return nil, errors.New("指纹配对需要 HTTPS")
+		}
+		hc.Transport, err = cloudsync.Pinned(c.TLSPin)
+		if err != nil {
+			return nil, err
+		}
+	}
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	key := sum([]byte(c.User + "\x00" + c.Folder))
-	return &folderStorage{&CloudTransport{endpoint: c.URL + "v1/" + key + "/", token: token, client: &hc, revisions: map[string]string{}}}, nil
+	return &folderStorage{&CloudTransport{pinCompression: c.TLSPin != "", endpoint: c.URL + "v1/" + key + "/", token: token, client: &hc, revisions: map[string]string{}}}, nil
 }
 
 func (f *CloudTransport) close() { f.client.CloseIdleConnections() }
@@ -48,6 +60,19 @@ func (f *CloudTransport) request(ctx context.Context, method, p string, r io.Rea
 		req.Header.Set("If-None-Match", "*")
 	} else if condition != "" {
 		req.Header.Set("If-Match", condition)
+	}
+	if method == "PUT" && strings.HasPrefix(p, "devices/") && f.pinCompression {
+		var compressed bytes.Buffer
+		writer, _ := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+		if _, err = io.Copy(writer, r); err != nil {
+			return nil, err
+		}
+		if err = writer.Close(); err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(&compressed)
+		req.ContentLength = int64(compressed.Len())
+		req.Header.Set("Content-Encoding", "gzip")
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {

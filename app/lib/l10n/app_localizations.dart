@@ -98,6 +98,78 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @restoreVideo.
+  ///
+  /// In zh, this message translates to:
+  /// **'恢复视频到本地'**
+  String get restoreVideo;
+
+  /// No description provided for @drawerSee.
+  ///
+  /// In zh, this message translates to:
+  /// **'看图'**
+  String get drawerSee;
+
+  /// No description provided for @drawerReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览待确认草稿'**
+  String get drawerReview;
+
+  /// No description provided for @drawerApply.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动落盘'**
+  String get drawerApply;
+
+  /// No description provided for @syncHostStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'开启实时主机'**
+  String get syncHostStart;
+
+  /// No description provided for @syncHostPair.
+  ///
+  /// In zh, this message translates to:
+  /// **'无线配对'**
+  String get syncHostPair;
+
+  /// No description provided for @syncHostUsb.
+  ///
+  /// In zh, this message translates to:
+  /// **'USB 直连'**
+  String get syncHostUsb;
+
+  /// No description provided for @syncJoin.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入配对码'**
+  String get syncJoin;
+
+  /// No description provided for @syncHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择本机与另一设备能互通的地址。配对码仅可使用一次，5 分钟内有效。'**
+  String get syncHostHint;
+
+  /// No description provided for @syncAdopt.
+  ///
+  /// In zh, this message translates to:
+  /// **'备份并加入'**
+  String get syncAdopt;
+
+  /// No description provided for @syncForeign.
+  ///
+  /// In zh, this message translates to:
+  /// **'资料库不同。将本机原库保留在同级目录，切换至备份中的空间和画布。设备设置保留在本机。'**
+  String get syncForeign;
+
+  /// No description provided for @syncPin.
+  ///
+  /// In zh, this message translates to:
+  /// **'TLS 证书指纹（可选）'**
+  String get syncPin;
+
   /// No description provided for @bundleShare.
   ///
   /// In zh, this message translates to:
@@ -617,7 +689,7 @@ abstract class AppLocalizations {
   /// No description provided for @skillPropose.
   ///
   /// In zh, this message translates to:
-  /// **'提议画布修改'**
+  /// **'可提画布草稿'**
   String get skillPropose;
 
   /// No description provided for @skillQuiz.
@@ -629,7 +701,7 @@ abstract class AppLocalizations {
   /// No description provided for @skillChat.
   ///
   /// In zh, this message translates to:
-  /// **'仅对话'**
+  /// **'仅问答'**
   String get skillChat;
 
   /// No description provided for @skillGentle.
@@ -17251,12 +17323,6 @@ abstract class AppLocalizations {
   /// **'贴到画布'**
   String get drawerPaste;
 
-  /// No description provided for @drawerReview.
-  ///
-  /// In zh, this message translates to:
-  /// **'预览待确认草稿'**
-  String get drawerReview;
-
   /// No description provided for @drawerContinue.
   ///
   /// In zh, this message translates to:
@@ -20020,7 +20086,7 @@ abstract class AppLocalizations {
   /// No description provided for @widgetFocus.
   ///
   /// In zh, this message translates to:
-  /// **'放大交互'**
+  /// **'右侧分屏实验台'**
   String get widgetFocus;
 
   /// No description provided for @widgetStop.
@@ -20056,7 +20122,7 @@ abstract class AppLocalizations {
   /// No description provided for @drawerDemo.
   ///
   /// In zh, this message translates to:
-  /// **'生成交互演示'**
+  /// **'✨ 生成交互图卡'**
   String get drawerDemo;
 
   /// No description provided for @drawerManageShortcuts.

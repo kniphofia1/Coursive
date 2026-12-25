@@ -187,6 +187,7 @@ func (s *Service) writeBackup(ctx context.Context, w io.Writer, withMedia bool) 
 
 // Preview summarizes a backup before it is restored.
 type Preview struct {
+	Foreign        bool   `json:"foreign,omitempty"`
 	ProfileOmitted bool   `json:"profile_omitted,omitempty"`
 	ID             string `json:"id"`
 	Created        int64  `json:"created"`
@@ -312,13 +313,23 @@ func (s *Service) Inspect(id string) (Preview, error) {
 		return Preview{}, err
 	}
 	defer zr.Close()
-	if err := s.Roots.checkArchive(zr.File, m, ""); err != nil {
+	view := s.Roots
+	foreign := s.foreignArchive(m)
+	if foreign {
+		stage, e := blankStage(view.Library, m.LibraryID)
+		if e != nil {
+			return Preview{}, e
+		}
+		defer os.RemoveAll(stage)
+		view.Library = stage
+	}
+	if err := view.checkArchive(zr.File, m, ""); err != nil {
 		return Preview{}, err
 	}
 	if _, err := backupProfile(zr.File); err != nil {
 		return Preview{}, fmt.Errorf("%w: %v", ErrNotBackup, err)
 	}
-	pv := Preview{ProfileOmitted: m.ProfileOmitted, ID: id, Created: m.Created, Device: m.Device, App: m.App, Media: m.Media}
+	pv := Preview{Foreign: foreign, ProfileOmitted: m.ProfileOmitted, ID: id, Created: m.Created, Device: m.Device, App: m.App, Media: m.Media}
 	for _, f := range zr.File {
 		switch {
 		case f.Name == manifestName:
@@ -371,6 +382,9 @@ func (s *Service) cleanImports(age time.Duration) {
 // newer local ones (library and assistant data) to the conflict folder.
 func (s *Service) Restore(ctx context.Context, id, mode string) (RestoreResult, error) {
 	var res RestoreResult
+	if mode == "adopt" && s.Adopt != nil {
+		return s.adoptArchive(ctx, id)
+	}
 	if mode != "merge" && mode != "overwrite" {
 		return res, errors.New("未知的恢复方式")
 	}
@@ -644,7 +658,7 @@ func (s *Service) restoreProfile(a *archiveProfile, mode, conflicts string, res 
 		return err
 	}
 	if old.Kind == "file" && (a.profile.Kind != "file" || old.Value != a.profile.Value) {
-		if err := removeWorkingFile(filepath.Join(dir, old.Value)); err != nil && !os.IsNotExist(err) {
+		if err := removeWorkingFile(filepath.Join(dir, old.Value), s.Roots.Data); err != nil && !os.IsNotExist(err) {
 			slog.Warn("could not retire previous avatar after restore", "err", err)
 		}
 	}
