@@ -229,3 +229,26 @@ func TestFolderRecordMergeBoundsAllVersions(t *testing.T) {
 		t.Fatal("oversized merge dropped conflict versions")
 	}
 }
+
+func TestSharedManifestPathStillValidatesEveryClock(t *testing.T) {
+	s, _ := folderFixture(t)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	storage := &folderStorage{&LocalFolder{root}}
+	const name = "library/" + testSpace + "space.json"
+	peer := func(id string, n uint64) folderManifest {
+		return folderManifest{Device: id, Files: map[string]folderEntry{
+			name: {Clock: map[string]uint64{id: n}},
+		}}
+	}
+	for _, invalid := range []uint64{0, math.MaxUint64} {
+		peers := []folderManifest{peer("a", 1), peer("b", invalid)}
+		_, _, err := s.mergeDeviceManifests(t.Context(), storage, folderMarker{}, peers, false, func(string) bool { return true })
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("invalid clock in second replica accepted or wrong path: %v", err)
+		}
+	}
+}
