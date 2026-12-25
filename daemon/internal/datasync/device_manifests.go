@@ -101,14 +101,19 @@ func (s *Service) mergeDeviceManifests(ctx context.Context, f *folderStorage, ma
 	combined := map[string]folderEntry{}
 	for _, m := range manifests {
 		for p, v := range m.Files {
-			if _, ok := s.Roots.Abs(p); !ok || !portablePath(p) {
-				return nil, nil, fmt.Errorf("无效的同步路径：%s", p)
+			// A path can occur in every replica. The root and spelling
+			// checks are per name, but the clocks belong to each operation.
+			old, seen := combined[p]
+			if !seen {
+				if _, ok := s.Roots.Abs(p); !ok || !portablePath(p) {
+					return nil, nil, fmt.Errorf("无效的同步路径：%s", p)
+				}
 			}
 			if err := validateClocks(v); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", p, err)
 			}
 			if enabled(p) {
-				combined[p] = combine(combined[p], v)
+				combined[p] = combine(old, v)
 			}
 		}
 	}
