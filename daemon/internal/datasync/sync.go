@@ -54,10 +54,9 @@ func (s *Service) sync(ctx context.Context, admit func() bool) (Result, error) {
 		// A completion observer may immediately disconnect or start another
 		// round. Release the old round before delivering the event.
 		if completed != nil {
-			s.publish("sync_done", struct {
-				Result
-				Targeted bool `json:"targeted"`
-			}{*completed, true})
+			event := *completed
+			event.Targeted = true
+			s.publish("sync_done", event)
 		}
 	}()
 	s.mu.Lock()

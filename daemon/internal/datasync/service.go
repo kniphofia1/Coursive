@@ -288,6 +288,7 @@ type Progress struct {
 }
 
 type Result struct {
+	Targeted    bool     `json:"targeted,omitempty"`
 	Phase       string   `json:"phase,omitempty"`
 	Waiting     int      `json:"waiting,omitempty"`
 	Rebind      bool     `json:"rebind,omitempty"`
