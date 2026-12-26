@@ -290,17 +290,30 @@ class PlayerViewState extends State<PlayerView> {
             ),
             if (ctl.media?.transcriptOnly == true)
               Center(
-                child: Wrap(alignment:WrapAlignment.center,crossAxisAlignment:WrapCrossAlignment.center,spacing:8,runSpacing:6,children:[
-                  VideoRecovery(key:ValueKey(ctl.lectureId),api:ctl.api,
-                    path:'/api/lectures/${Uri.encodeComponent(ctl.lectureId)}/restore-video',onReady:ctl.playRestored),
-                  if(ctl.media?.sourceAt(0) case final Uri source)
-                    FilledButton.tonalIcon(
-                      onPressed: () => ctl.openCitedTime(ctl.positionMs),
-                      icon: const Icon(Icons.open_in_new),
-                      label: Text('${l10n.recordingOpenSource} · ${source.host}'),
-                    )
-                  else Text(l10n.transcriptOnlyRecording, style: const TextStyle(color: Colors.white)),
-                ]),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      VideoRecovery(
+                        key: ValueKey(ctl.lectureId),
+                        api: ctl.api,
+                        path: '/api/lectures/${Uri.encodeComponent(ctl.lectureId)}/restore-video',
+                        onReady: ctl.playRestored,
+                      ),
+                      if (ctl.media?.sourceAt(0) case final Uri source)
+                        FilledButton.tonalIcon(
+                          onPressed: () => ctl.openCitedTime(ctl.positionMs),
+                          icon: const Icon(Icons.open_in_new),
+                          label: Text('${l10n.recordingOpenSource} · ${source.host}'),
+                        )
+                      else
+                        Text(l10n.transcriptOnlyRecording, style: const TextStyle(color: Colors.white)),
+                    ],
+                  ),
+                ),
               ),
             // Picture-in-picture second view
             if (ctl.pipVideo != null)

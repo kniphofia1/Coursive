@@ -531,17 +531,22 @@ mixin CanvasCards on SceneBase {
                                   Icons.center_focus_strong_rounded,
                                   () => canvasScope.viewport.centerCard(c),
                                 ),
-                                if(c.type=='video' && c.mediaRef!=null)
-                                  VideoRecovery(key:ValueKey('recover/${c.id}'),api:widget.api,
-                                    compact:true,objectId:c.id,
-                                    path:'${widget.api.canvasPath(widget.canvasId)}/media-binding',
-                                    prepare:()=>canvasScope.mount.flush(),
-                                    onReady:()async{
-                                      if(!canvasScope.mounted || canvasScope.document?.cardById(c.id)!=c)return;
-                                      canvasScope.update(()=>canvasScope.media.activeLocalVideo=null);
+                                if (c.type == 'video' && c.mediaRef != null)
+                                  VideoRecovery(
+                                    key: ValueKey('recover/${c.id}'),
+                                    api: widget.api,
+                                    compact: true,
+                                    objectId: c.id,
+                                    path: '${widget.api.canvasPath(widget.canvasId)}/media-binding',
+                                    onNotice: canvasScope.toast,
+                                    prepare: canvasScope.mount.flush,
+                                    onReady: () async {
+                                      if (!canvasScope.mounted || canvasScope.document?.cardById(c.id) != c) return;
+                                      canvasScope.update(() => canvasScope.media.activeLocalVideo = null);
                                       await WidgetsBinding.instance.endOfFrame;
-                                      if(canvasScope.mounted)await canvasScope.reader.openVideo(c,expanded:false);
-                                    }),
+                                      if (canvasScope.mounted) await canvasScope.reader.openVideo(c, expanded: false);
+                                    },
+                                  ),
                                 if(c.type=='widget'&&c.format=='html')
                                   WidgetHeaderActions(canvasScope,c)
                                 else action(

@@ -43,10 +43,12 @@ void main() {
   const task = '/api/video-recovery/job';
   late _RecoveryApi api;
   late int plays;
+  late List<String> notices;
 
   Future<void> start(WidgetTester tester, {bool compact = false}) async {
     api = _RecoveryApi();
     plays = 0;
+    notices = [];
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -54,6 +56,7 @@ void main() {
             api: api,
             path: compact ? card : lecture,
             compact: compact,
+            onNotice: notices.add,
             objectId: compact ? 'clip' : null,
             onReady: () async {
               plays++;
@@ -96,21 +99,51 @@ void main() {
     },
   );
 
-  testWidgets(
-    'source cooldown offers a local file without triggering playback',
-    (tester) async {
-      await start(tester, compact: true);
-      api.status = {'state': 'failed', 'message': 'retry in 60s'};
-      api.started.complete({'id': 'job'});
-      // The pending download spinner keeps animating behind the dialog.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('retry in 60s'), findsOneWidget);
-      expect(find.text(l10n.mediaFile), findsOneWidget);
-      await tester.tap(find.text(l10n.commonCancel));
-      await tester.pumpAndSettle();
-      expect(api.requests, ['POST $card', 'GET $task']);
-      expect(plays, 0);
-    },
-  );
+  for (final compact in [false, true]) {
+    testWidgets(
+      'a failed ${compact ? "card" : "recording"} keeps file selection and dismissal on the same route',
+      (tester) async {
+        await start(tester, compact: compact);
+        final recovery = find.byType(VideoRecovery);
+        final navigator = Navigator.of(tester.element(recovery));
+        final barriers = find.byType(ModalBarrier).evaluate().length;
+        api.status = {'state': 'failed', 'message': 'retry in 60s'};
+        api.started.complete({'id': 'job'});
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(navigator.canPop(), isFalse);
+        expect(find.byType(ModalBarrier), findsNWidgets(barriers));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        if (compact) {
+          expect(notices, ['retry in 60s']);
+        } else {
+          expect(find.text('retry in 60s'), findsOneWidget);
+        }
+        expect(
+          find.descendant(of: recovery, matching: find.text(l10n.mediaFile)),
+          findsOneWidget,
+        );
+        final semantics = tester.ensureSemantics();
+        try {
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip(l10n.commonCancel));
+          await tester.pumpAndSettle();
+          expect(find.byIcon(Icons.download_rounded), findsOneWidget);
+          expect(find.text(l10n.mediaFile), findsNothing);
+          expect(api.requests, [
+            'POST ${compact ? card : lecture}',
+            'GET $task',
+          ]);
+          expect(plays, 0);
+          api.status = {'state': 'done'};
+          await tester.tap(find.byIcon(Icons.download_rounded));
+          await tester.pumpAndSettle();
+          expect(plays, 1);
+        } finally {
+          semantics.dispose();
+        }
+      },
+      semanticsEnabled: false,
+    );
+  }
 }
