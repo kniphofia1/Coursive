@@ -20598,6 +20598,168 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'编辑快捷指令'**
   String get drawerShortcutEdit;
+
+  /// No description provided for @inkBeauty.
+  ///
+  /// In zh, this message translates to:
+  /// **'✨ 整理笔迹'**
+  String get inkBeauty;
+
+  /// No description provided for @inkBeautyPage.
+  ///
+  /// In zh, this message translates to:
+  /// **'整理本页笔迹'**
+  String get inkBeautyPage;
+
+  /// No description provided for @inkBeautyView.
+  ///
+  /// In zh, this message translates to:
+  /// **'整理本区笔迹'**
+  String get inkBeautyView;
+
+  /// No description provided for @inkBeautyEdit.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑整理稿'**
+  String get inkBeautyEdit;
+
+  /// No description provided for @inkBeautyConsent.
+  ///
+  /// In zh, this message translates to:
+  /// **'将发送选中笔迹、周围画布截图（可能包含其他笔记）及邻近标题和文字给识图模型。只转写原文，结果经你确认才应用。'**
+  String get inkBeautyConsent;
+
+  /// No description provided for @inkBeautyBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在整理笔迹，可继续书写'**
+  String get inkBeautyBusy;
+
+  /// No description provided for @inkBeautyRaw.
+  ///
+  /// In zh, this message translates to:
+  /// **'原稿'**
+  String get inkBeautyRaw;
+
+  /// No description provided for @inkBeautyClean.
+  ///
+  /// In zh, this message translates to:
+  /// **'整理稿'**
+  String get inkBeautyClean;
+
+  /// No description provided for @inkBeautyHold.
+  ///
+  /// In zh, this message translates to:
+  /// **'按住看原稿'**
+  String get inkBeautyHold;
+
+  /// No description provided for @inkBeautyUndo.
+  ///
+  /// In zh, this message translates to:
+  /// **'还原为原笔迹'**
+  String get inkBeautyUndo;
+
+  /// No description provided for @inkBeautySketch.
+  ///
+  /// In zh, this message translates to:
+  /// **'手绘感'**
+  String get inkBeautySketch;
+
+  /// No description provided for @inkBeautyAligned.
+  ///
+  /// In zh, this message translates to:
+  /// **'原笔迹整理'**
+  String get inkBeautyAligned;
+
+  /// No description provided for @inkBeautyHand.
+  ///
+  /// In zh, this message translates to:
+  /// **'自然手写'**
+  String get inkBeautyHand;
+
+  /// No description provided for @inkBeautyPrint.
+  ///
+  /// In zh, this message translates to:
+  /// **'清晰排版'**
+  String get inkBeautyPrint;
+
+  /// No description provided for @inkBeautyApply.
+  ///
+  /// In zh, this message translates to:
+  /// **'应用'**
+  String get inkBeautyApply;
+
+  /// No description provided for @inkBeautyUncertain.
+  ///
+  /// In zh, this message translates to:
+  /// **'发现 {count} 处待确认'**
+  String inkBeautyUncertain(Object count);
+
+  /// No description provided for @inkBeautyReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'校对文字或 LaTeX'**
+  String get inkBeautyReview;
+
+  /// No description provided for @inkBeautyFonts.
+  ///
+  /// In zh, this message translates to:
+  /// **'笔记与手写字体'**
+  String get inkBeautyFonts;
+
+  /// No description provided for @inkBeautyCjk.
+  ///
+  /// In zh, this message translates to:
+  /// **'霞鹜文楷'**
+  String get inkBeautyCjk;
+
+  /// No description provided for @inkBeautyFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂用系统字体，可在设置中下载手写字体包'**
+  String get inkBeautyFallback;
+
+  /// No description provided for @inkBeautyCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'移除缓存'**
+  String get inkBeautyCache;
+
+  /// No description provided for @inkBeautyDownload.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载手写字体包'**
+  String get inkBeautyDownload;
+
+  /// No description provided for @inkBeautyLimit.
+  ///
+  /// In zh, this message translates to:
+  /// **'请分区整理，每次最多 1500 笔'**
+  String get inkBeautyLimit;
+
+  /// No description provided for @inkBeautyLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅在本机拉直'**
+  String get inkBeautyLocal;
+
+  /// No description provided for @inkBeautyPdf.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出批注 PDF'**
+  String get inkBeautyPdf;
+
+  /// No description provided for @inkBeautyPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'预览整理稿'**
+  String get inkBeautyPreview;
+
+  /// No description provided for @inkBeautyEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有可整理的笔迹，已保留原稿'**
+  String get inkBeautyEmpty;
 }
 
 class _AppLocalizationsDelegate

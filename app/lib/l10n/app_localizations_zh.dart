@@ -11472,4 +11472,88 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get drawerShortcutEdit => '编辑快捷指令';
+
+  @override
+  String get inkBeauty => '✨ 整理笔迹';
+
+  @override
+  String get inkBeautyPage => '整理本页笔迹';
+
+  @override
+  String get inkBeautyView => '整理本区笔迹';
+
+  @override
+  String get inkBeautyEdit => '编辑整理稿';
+
+  @override
+  String get inkBeautyConsent =>
+      '将发送选中笔迹、周围画布截图（可能包含其他笔记）及邻近标题和文字给识图模型。只转写原文，结果经你确认才应用。';
+
+  @override
+  String get inkBeautyBusy => '正在整理笔迹，可继续书写';
+
+  @override
+  String get inkBeautyRaw => '原稿';
+
+  @override
+  String get inkBeautyClean => '整理稿';
+
+  @override
+  String get inkBeautyHold => '按住看原稿';
+
+  @override
+  String get inkBeautyUndo => '还原为原笔迹';
+
+  @override
+  String get inkBeautySketch => '手绘感';
+
+  @override
+  String get inkBeautyAligned => '原笔迹整理';
+
+  @override
+  String get inkBeautyHand => '自然手写';
+
+  @override
+  String get inkBeautyPrint => '清晰排版';
+
+  @override
+  String get inkBeautyApply => '应用';
+
+  @override
+  String inkBeautyUncertain(Object count) {
+    return '发现 $count 处待确认';
+  }
+
+  @override
+  String get inkBeautyReview => '校对文字或 LaTeX';
+
+  @override
+  String get inkBeautyFonts => '笔记与手写字体';
+
+  @override
+  String get inkBeautyCjk => '霞鹜文楷';
+
+  @override
+  String get inkBeautyFallback => '暂用系统字体，可在设置中下载手写字体包';
+
+  @override
+  String get inkBeautyCache => '移除缓存';
+
+  @override
+  String get inkBeautyDownload => '下载手写字体包';
+
+  @override
+  String get inkBeautyLimit => '请分区整理，每次最多 1500 笔';
+
+  @override
+  String get inkBeautyLocal => '仅在本机拉直';
+
+  @override
+  String get inkBeautyPdf => '导出批注 PDF';
+
+  @override
+  String get inkBeautyPreview => '预览整理稿';
+
+  @override
+  String get inkBeautyEmpty => '没有可整理的笔迹，已保留原稿';
 }

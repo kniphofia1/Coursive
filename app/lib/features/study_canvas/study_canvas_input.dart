@@ -211,6 +211,7 @@ class InkInputController extends InkInputBase with StudyStylus, StudyShapeIntera
     };
   }
 
+  (InkBeautifyGroup,Offset)? _reviewTap;
   String? _toggleCard;
   Offset? _mousePress;
   ({Set<String> cards, Set<String> ink})? _boxBase;
@@ -321,6 +322,24 @@ class InkInputController extends InkInputBase with StudyStylus, StudyShapeIntera
       contacts.claim(CanvasGesture.connectionDragging);
       canvasScope.edits.clearSelection();
       return;
+    }
+    _reviewTap = null;
+    if (!pan && canvasScope.tools.activeTool == StudyTool.select && d.review.preview == null && !d.review.busy) {
+      for (final g in d.review.visible) {
+        final s = d.strokeById(g.sourceStrokeIds.first);
+        if (s == null || !d.strokeVisible(s) || !d.editable(g.layerId)) continue;
+        final bounds = d.linkedInkBounds(g.sourceStrokeIds);
+        if (bounds == null || !bounds.contains(point)) continue;
+        final edits = canvasScope.edits;
+        edits.clearSelection();
+        edits.detail.strokeIds.addAll(g.sourceStrokeIds);
+        edits.selectionBounds = bounds;
+        edits.selectionReady = true;
+        edits.refreshSelection();
+        _reviewTap = (g, e.position);
+        _beginTranslation(point, bounds);
+        return;
+      }
     }
     _dispatchContact(e, point, card, pan);
     if (contacts.role == CanvasGesture.objectDragging) {
@@ -810,6 +829,14 @@ class InkInputController extends InkInputBase with StudyStylus, StudyShapeIntera
     }
     canvasScope.viewport.motion.stopEdge();
     final d = document!, role = contacts.role;
+    final reviewTap=_reviewTap;
+    _reviewTap=null;
+    if(reviewTap!=null&&(e.position-reviewTap.$2).distance<=kTouchSlop){
+      canvasScope.edits.finishTransform(cancel:true);
+      contacts.reset();
+      canvasScope.edits.editInkGroups([reviewTap.$1]);
+      return;
+    }
     final tap = contacts.blankTapStart;
     if (tap != null && (e.position - tap).distance <= kTouchSlop) {
       canvasScope.drawer.panelKey.currentState?.dismiss();

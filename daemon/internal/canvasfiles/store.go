@@ -50,8 +50,8 @@ func validKey(key string) bool {
 	case "board":
 		return id == "state"
 	case "orders":
-		return id == "ink" || id == "cards" || id == "edges" || id == "plugins" || id == "decisions"
-	case "ink", "cards", "edges", "plugins", "decisions":
+		return id == "ink" || id == "cards" || id == "edges" || id == "plugins" || id == "decisions" || id == "presentations"
+	case "ink", "cards", "edges", "plugins", "decisions", "presentations":
 		return validHash(id)
 	}
 	return false

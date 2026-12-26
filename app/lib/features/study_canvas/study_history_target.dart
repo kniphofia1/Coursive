@@ -1,9 +1,11 @@
 import 'study_card.dart';
 import 'study_content.dart';
 import 'study_ink.dart';
+import 'ink_beautify.dart';
 import 'study_plugin_objects.dart';
 
 abstract interface class StudyHistoryTarget {
+  InkReview get review;
   String get activeLayer;
   set activeLayer(String value);
   List<StudyLayer> get layers;

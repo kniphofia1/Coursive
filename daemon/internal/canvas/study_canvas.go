@@ -115,16 +115,17 @@ type StudyStroke struct {
 
 // StudyDocument is a lecture-local vector document, not a Markdown note. See spec 0019.
 type StudyDocument struct {
-	BaseHash      string            `json:"base_hash,omitempty"`
-	Version       int               `json:"version"`
-	Revision      int64             `json:"revision"`
-	Camera        StudyCamera       `json:"camera"`
-	Layers        []StudyLayer      `json:"layers"`
-	Objects       []StudyObject     `json:"objects"`
-	Strokes       []StudyStroke     `json:"strokes"`
-	Connections   []StudyConnection `json:"connections,omitempty"`
-	DeskDecisions []DeskDecision    `json:"desk_decisions,omitempty"`
-	AppliedRuns   []string          `json:"applied_runs,omitempty"`
+	InkBeautify   []InkBeautifyGroup `json:"ink_beautify,omitempty"`
+	BaseHash      string             `json:"base_hash,omitempty"`
+	Version       int                `json:"version"`
+	Revision      int64              `json:"revision"`
+	Camera        StudyCamera        `json:"camera"`
+	Layers        []StudyLayer       `json:"layers"`
+	Objects       []StudyObject      `json:"objects"`
+	Strokes       []StudyStroke      `json:"strokes"`
+	Connections   []StudyConnection  `json:"connections,omitempty"`
+	DeskDecisions []DeskDecision     `json:"desk_decisions,omitempty"`
+	AppliedRuns   []string           `json:"applied_runs,omitempty"`
 	// PluginObjects are what plugins put on the canvas, in the shared
 	// CanvasObject contract (docs/specs/0032-ui-extension-protocol.md). They
 	// need version 5, so an app that cannot show them refuses the document
@@ -425,6 +426,9 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 			return invalid("插件对象标识重复")
 		}
 		ids[o.ID], objects[o.ID] = true, true
+	}
+	if !validInkPresentation(d) {
+		return invalid("整理笔迹")
 	}
 	if len(d.Connections) > 4000 {
 		return ErrStudyLimit

@@ -1,3 +1,4 @@
+import {reviewInput, beautifyInk} from "./ink-beautify.mjs";
 import {compactUiBlocks, fabricSourceIds, quotationText, uiFabricPrompt} from "./ui-fabric.mjs";
 import {skillPrompt} from "./builtin-skills.mjs";
 import {ExecutionContext,ToolRegistry} from "./tool-registry/index.mjs";
@@ -370,7 +371,8 @@ export class CanvasRunner {
    if (request.notebook_id !== request.canvas_id || request.lecture_id || request.context_scope === "course" || request.selection?.include_video) throw new Error("独立画布只使用当前画布的资料");
   } else requireText(request.lecture_id,100);
   requireText(request.question,4000);
-  if(request.task!==undefined&&request.task!=="answer")throw new Error("未知的画布任务");
+  if(request.task==="ink_beautify")reviewInput(request);
+  else if(request.task!==undefined&&request.task!=="answer")throw new Error("未知的画布任务");
   if(request.selected_excerpt!=null){
    requireText(request.selected_excerpt.object_id,120);
    requireText(request.selected_excerpt.text,4000);
@@ -408,6 +410,13 @@ export class CanvasRunner {
    const model=await cancellable(this.pipeline.currentModel(),signal);if(!model)throw new Error("所选模型不可用，请在设置中检查对应服务的登录或重新选择模型。");
    if(request.model_choice && (model.provider!==request.model_choice.provider || model.id!==request.model_choice.model))throw new CanvasModelFailure('模型选择已变化，请重新选择后重试');
    view.model={provider:model.provider,model:model.id};
+   if(request.task==="ink_beautify"){
+    view.state="running";
+    view.blocks=await cancellable(beautifyInk(request,context,(images,sig,prompt)=>this.vision(this.pipeline,images,sig,prompt),signal),signal);
+    signal.throwIfAborted();
+    view.state="done";
+    return;
+   }
    const visualAttachments=new Map((request.visuals??[]).map(i=>[i.source_id,i]));
    for(const id of visualAttachments.keys())if(!context.sources.some(s=>s.id===id))throw new Error("视觉附件不属于本次选择");
    let inspected=0;

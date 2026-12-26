@@ -40,6 +40,10 @@ List<StudyStroke>? alignedInk(StudyDocument d, Set<String> ids) {
   }
   final gestures = ink.map((s) => s.gesture).toSet();
   if (d.strokes.any((s) => gestures.contains(s.gesture) && !ids.contains(s.id))) return null;
+  return alignedInkSamples(ink);
+}
+
+List<StudyStroke>? alignedInkSamples(List<StudyStroke> ink){
   final h = inkLineHeight(ink);
   final glyphs = <_Glyph>[];
   ink.sort((a, b) => a.bounds.left.compareTo(b.bounds.left));

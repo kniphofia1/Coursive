@@ -19,6 +19,7 @@ import 'study_history.dart';
 import 'study_history_target.dart';
 import 'widget_sandbox.dart';
 import 'study_ink.dart';
+import 'ink_beautify.dart';
 import 'ink_surface.dart';
 export 'ink_surface.dart';
 import 'study_plugin_objects.dart';
@@ -26,6 +27,7 @@ export 'study_geometry.dart' show studyId;
 export 'study_transcript.dart';
 export 'study_card.dart';
 export 'study_ink.dart';
+export 'ink_beautify.dart';
 export 'study_content.dart';
 export 'study_brush.dart';
 export 'study_plugin_objects.dart';
@@ -37,7 +39,10 @@ class _ActionHistory {
   bool active = true;
 }
 
-class DocumentModel extends ChangeNotifier with DocumentInkProjection implements StudyHistoryTarget {
+class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReviewHost implements StudyHistoryTarget {
+  @override
+  bool get reviewErasing=>_erase!=null;
+
   static const currentFormatVersion = 10;
   static const _positionLockFormat = 8;
   static const _maxObjects = 2000;
@@ -134,23 +139,6 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
     _ink = IndexedStrokes(value)..retired = _releaseInk;
   }
 
-  Rect? linkedInkBounds(Iterable<String> ids, {Rect? region, Rect Function(StudyStroke)? project}) {
-    Rect? bounds;
-    for (final id in ids) {
-      final stroke = _ink.byId(id);
-      if (stroke == null || !visible(stroke.layer)) return null;
-      final box = project?.call(stroke) ?? worldStroke(stroke).bounds;
-      bounds = bounds?.expandToInclude(box) ?? box;
-    }
-    if (bounds == null || region == null) return bounds;
-    return Rect.fromLTWH(
-      bounds.left + region.left * bounds.width,
-      bounds.top + region.top * bounds.height,
-      region.width * bounds.width,
-      region.height * bounds.height,
-    ).intersect(bounds);
-  }
-
   int get inkPointCount => _ink.pointCount;
   Iterable<StudyStroke> inkIn(Rect area, {Iterable<String> include = const []}) sync*{
     yield* _ink.within(area,include:include).where((s)=>s.space==InkSpace.world);
@@ -236,6 +224,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
   int get debugUndoDepth => kDebugMode ? _undo.length : 0;
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
+  @override
   bool visible(String id) => layers.any((a) => a.id == id && a.visible);
   bool strokeVisible(StudyStroke s) {
     if (!visible(s.layer)) return false;
@@ -245,6 +234,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
     return card == null || (!card.hiddenBySection && !card.collapsed && (s.page == 0 || card.page == s.page));
   }
 
+  @override
   bool editable(String id) => layers.any((a) => a.id == id && a.visible && !a.locked);
   bool canTransformCard(StudyCard card) =>
       !card.positionLocked &&
@@ -306,6 +296,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
     d.strokes = d.loadInk(items('strokes').map(row),version:version,
        reserved:()=>{for(final c in d.cards)c.id,for(final e in d.connections)e.id,for(final o in d.pluginObjects)o.id},
        maxStrokes:_maxStrokes,maxPoints:maxInkPoints,split:chunks);
+    d.review.load(m['ink_beautify'] as List? ?? [],d.strokes);
     for(final edge in d.connections){
       if(edge.anchorLink?.source.kind=='ink'||edge.anchorLink?.target.kind=='ink')d._edges.refresh(edge.id);
     }
@@ -340,6 +331,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
 
   @override
   void dispose() {
+    review.cancel?.call();
     _widgetChanges?.cancel();
     endNudge();
     _ink.pictures.dispose();
@@ -367,7 +359,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
 
   // A later card may need anchors even after a geometry lock raised the floor.
   int get _wireVersion {
-    if(strokes.any((s)=>s.space!=InkSpace.world)||cards.any((c)=>c.paperWidth!=760||c.readingMarks.isNotEmpty)||connections.any((e)=>e.anchorLink!=null))return 10;
+    if(review.saved.isNotEmpty||strokes.any((s)=>s.space!=InkSpace.world)||cards.any((c)=>c.paperWidth!=760||c.readingMarks.isNotEmpty)||connections.any((e)=>e.anchorLink!=null))return 10;
     var version = math.max(formatVersion, pluginObjects.isEmpty ? 3 : 5);
     if (version >= _anchorFormat) return version;
     for (final card in cards) {
@@ -412,6 +404,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
       if (includeView) 'camera': {'x': _savedCamera.dx, 'y': _savedCamera.dy, 'z': zoom},
       'layers': rows(snapshot?.layers ?? layers, (a) => a.json()),
       'objects': rows(snapshot?.cards ?? cards, _cardRow),
+      if(review.saved.isNotEmpty)'ink_beautify':rows(snapshot?.groups??review.saved,(g)=>g.json()),
       'strokes': rows(
         snapshot == null
             ? committedInk
@@ -435,6 +428,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
     ];
   }
 
+  @override
   void checkpoint() => _record(HistorySnapshot(this));
 
   void checkpointTransform(List<StudyCard> cards, List<StudyStroke> ink, {bool nudge = false}) {
@@ -547,6 +541,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
 
   @override
   void changed() {
+    review.reconcile(strokeById);
     _cards.syncSections();
     edit++;
     notifyListeners();
@@ -750,7 +745,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
   void beginErase({StudyStroke? prefix}) {
     if (_erase != null) throw StateError('Erase already in progress');
     _cutLimited = false;
-    _erase = EraseUndo([]);
+    _erase = EraseUndo([],true,review.saved);
     if (prefix != null) {
       _replaceInk(strokes.length, 0, chunks(prefix));
     }
@@ -830,6 +825,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
   // Both queries return document order. Splice each contiguous run once so a
   // cut through stacked strokes shifts the tail only once, including on undo.
   void _applyCuts(List<(int, List<StudyStroke>)> cuts) {
+    expandReviewCuts(cuts);
     var end = cuts.length;
     while (end > 0) {
       var start = end - 1;
@@ -914,7 +910,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection implements
       if (!intersection.getBounds().isEmpty) hit.add(s.gesture);
     }
     if (hit.isEmpty) return {};
-    return _ink.gestures(hit).where(strokeVisible).map((s) => s.id).toSet();
+    return review.expand(_ink.gestures(hit).where(strokeVisible).map((s) => s.id));
   }
 
   /// Caller owns the gesture checkpoint; source IDs survive edits and undo.

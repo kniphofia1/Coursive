@@ -339,6 +339,11 @@ class DocumentRepository extends DocumentRepositoryBase {
   @override
   void changed() {
     if (disposed) return;
+    if(document?.refreshingReview==true){
+      canvasScope.scene.invalidateScene();
+      update((){});
+      return;
+    }
     // Undo and canvas operations may replace card instances while preserving IDs.
     final editing = canvasScope.edits.textCard;
     if (editing != null && !canvasScope.edits.newText) {

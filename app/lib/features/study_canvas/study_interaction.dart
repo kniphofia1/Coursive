@@ -112,7 +112,7 @@ mixin StudyInteraction on EditingBase {
   Rect? boundsOfSelection() {
     final d = document!;
     final bounds = [
-      for (final id in detail.strokeIds) ?d.strokeById(id)?.bounds,
+      for (final id in detail.strokeIds) if(d.strokeById(id) case final s?) d.worldStroke(s).bounds,
       for (final id in selection) ?d.cardById(id)?.visualBounds,
     ];
     return bounds.isEmpty ? null : bounds.reduce((a, b) => a.expandToInclude(b));
@@ -161,6 +161,7 @@ mixin StudyInteraction on EditingBase {
             ? Offset(28 / d.zoom, 28 / d.zoom)
             : canvasScope.viewport.visibleWorld.center - bounds.center);
     final gestureIds = {for (final s in ink) s.gesture: studyId()};
+    final copies=<String,StudyStroke>{};
     final edges=[for(final edge in d.connectionsFor(cardIds.keys))
       if(cardIds.containsKey(edge.from)&&cardIds.containsKey(edge.to))
         StudyConnection.fromJson({...edge.json(),'id':studyId(),'from':cardIds[edge.from],'to':cardIds[edge.to]})];
@@ -184,11 +185,13 @@ mixin StudyInteraction on EditingBase {
         gesture: gestureIds[s.gesture],
         anchor: cardIds[s.anchor],
       );
+      copies[s.id]=copy;
       d.strokes.add(copy);
       if (!direct || !selection.contains(copy.anchor)) {
         detail.strokeIds.add(copy.id);
       }
     }
+    d.review.duplicate(copies);
     d.connections.addAll(edges);
     canvasScope.tools.activeTool = direct ? StudyTool.select : StudyTool.region;
     selectionBounds = boundsOfSelection();
@@ -220,6 +223,7 @@ mixin StudyInteraction on EditingBase {
         .map((s) => s.id)
         .toSet();
     if (cards.isEmpty && ink.isEmpty) return;
+    ink.addAll(d.review.expand(ink));
     d.checkpoint();
     if (cards.contains('lecture')) unawaited(widget.ctl.pause());
     for(final c in d.cards) {

@@ -21,6 +21,7 @@ import 'study_document.dart';
 import 'study_ink_alignment.dart';
 import 'study_ink_cluster.dart';
 import 'study_shape.dart';
+import 'ink_review_request.dart';
 
 mixin StudySelectionTools on EditingBase {
   String _kindLabel(StudySelectionKind kind) => switch (kind) {
@@ -136,7 +137,7 @@ mixin StudySelectionTools on EditingBase {
     }
   }
 
-  Future<Uint8List> _paintRegion(Rect region, List<Offset> polygon) async {
+  Future<Uint8List> _paintRegion(Rect region, List<Offset> polygon,{double edge=1600}) async {
     final d = document!;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) throw FormatException(l10n.studySelectionChanged);
@@ -157,7 +158,7 @@ mixin StudySelectionTools on EditingBase {
     final ratio = selectionRasterRatio(boundary.size);
     final full = await boundary.toImage(pixelRatio: ratio);
     try {
-      final scale = math.min(ratio, 1600 / math.max(screen.width, screen.height));
+      final scale = math.min(ratio, edge / math.max(screen.width, screen.height));
       final size = Size((screen.width * scale).roundToDouble(), (screen.height * scale).roundToDouble());
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
@@ -382,6 +383,211 @@ mixin StudySelectionTools on EditingBase {
   }
 
   @override
+  Future<void> beautifyInk({StudyCard? card, bool visible = false}) async {
+    final d = document!, r = d.review;
+    if (r.busy || r.preview != null) return;
+    final viewport = canvasScope.viewport.visibleWorld;
+    final area = regionSelection;
+    final selected = detail.strokeIds;
+    final source = d.strokes.where((s) {
+      if (s.marker || !d.editable(s.layer) || !isLiveInk(d, s)) return false;
+      if (card != null) {
+        return s.anchor == (card.pdfColumn.isEmpty ? card.id : card.pdfColumn) &&
+            (s.page == 0 || s.page == card.page);
+      }
+      if (!visible && selected.isNotEmpty) return selected.contains(s.id);
+      return (visible ? viewport : area ?? viewport).overlaps(d.worldStroke(s).bounds);
+    }).toList();
+    final existing = source.map((s) => r.owner(s.id)).nonNulls.toSet();
+    if (!visible && card == null && selected.isNotEmpty && existing.isNotEmpty) {
+      editInkGroups(existing.toList());
+      return;
+    }
+    source.removeWhere((s) => r.owner(s.id) != null);
+    if (source.isEmpty) {
+      toast(l10n.inkBeautyEmpty);
+      return;
+    }
+    if (source.length > 1500) {
+      toast(l10n.inkBeautyLimit);
+      return;
+    }
+    final request = InkReviewRequest(source, source.map(d.worldStroke).toList());
+    final online = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.inkBeauty),
+        content: Text(l10n.inkBeautyConsent),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.inkBeautyLocal)),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.studyRecognizeStart)),
+        ],
+      ),
+    );
+    if (!mounted || document != d || online == null) return;
+    r.snapshot = request.sources;
+    final api = widget.api;
+    String? run;
+    bool stopped = false;
+    bool active() => !stopped && mounted && document == d && identical(r.snapshot, request.sources);
+    void cancel() {
+      if (stopped) return;
+      stopped = true;
+      if (run != null) unawaited(api.cancelCanvasRun(run).catchError((_) => null));
+    }
+
+    r.busy = true;
+    r.cancel = cancel;
+    d.refreshReview();
+    try {
+      List<InkBeautifyGroup> groups;
+      if (!online) {
+        groups = request.local();
+      } else {
+        final bounds = request.bounds;
+        final region = bounds.inflate(math.max(120, bounds.longestSide * .4)).intersect(viewport);
+        if (region.isEmpty) throw FormatException(l10n.studyCaptureOutside);
+        final hints = d.cards
+            .where((c) => c.onCanvas && d.visible(c.layer) && !c.collapsed && c.visualBounds.overlaps(region))
+            .take(6)
+            .map((c) => '${c.title} ${String.fromCharCodes(c.text.runes.take(110))}')
+            .join('\n');
+        if (!await canvasScope.mount.flush() || !active()) throw FormatException(l10n.studySelectionChanged);
+        final crop = await _inkRaster(request.projected, bounds, beautify: true);
+        if (!active()) return;
+        Uint8List? surroundings;
+        update(() => canvasScope.viewport.visibility.capture = region);
+        try {
+          for (final size in [1600.0, 1080.0, 720.0, 480.0]) {
+            if (!active()) return;
+            surroundings = await _paintRegion(region, const [], edge: size);
+            if (surroundings.length <= 450000) break;
+          }
+        } finally {
+          if (mounted) update(() => canvasScope.viewport.visibility.capture = null);
+        }
+        if (!active()) return;
+        if (surroundings == null || surroundings.length > 450000) {
+          throw FormatException(l10n.studySelectionImageLimit);
+        }
+        if (source.any((s) => d.strokeById(s.id) != s || !d.strokeVisible(s))) {
+          throw FormatException(l10n.studySelectionChanged);
+        }
+        final out = await api.startCanvasRun({
+          ...widget.agentWorkspace,
+          'task': 'ink_beautify',
+          'question': l10n.inkBeauty,
+          'selection': {
+            'objects': <String>[],
+            'include_video': false,
+            'selection': {'stroke_ids': source.map((s) => s.id).toList()},
+          },
+          'ink': request.metadata(),
+          'keywords': String.fromCharCodes(hints.runes.take(480)),
+          'allow_images': true,
+          'visuals': [
+            {'source_id': 'selected-ink', 'mime_type': 'image/png', 'data': base64Encode(crop)},
+            {'source_id': 'ink-context', 'mime_type': 'image/png', 'data': base64Encode(surroundings)},
+          ],
+        });
+        run = out['id'] as String;
+        if (!active()) {
+          await api.cancelCanvasRun(run);
+          return;
+        }
+        while (true) {
+          final result = await api.canvasRun(run);
+          if (!active()) return;
+          if (result['state'] == 'done') {
+            groups = request.parse(result['blocks'] as List);
+            break;
+          }
+          if (result['state'] == 'cancelled' || result['state'] == 'error') {
+            throw FormatException(result['error'] as String? ?? l10n.studyRecognizeFailed);
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+          if (!active()) return;
+        }
+      }
+      if (!active()) return;
+      if (groups.isEmpty) throw FormatException(l10n.inkBeautyEmpty);
+      if (source.any((s) => d.strokeById(s.id) != s || r.owner(s.id) != null)) {
+        throw FormatException(l10n.studySelectionChanged);
+      }
+      r.preview = groups;
+      r.busy = false;
+      r.cancel = null;
+      r.snapshot = {
+        for (final g in groups)
+          for (final id in g.sourceStrokeIds) id: request.sources[id]!,
+      };
+      d.refreshReview();
+    } catch (error) {
+      if (active()) {
+        cancel();
+        r.reset();
+        d.refreshReview();
+        toast(
+          error is FormatException && error.message.isNotEmpty ? error.message : l10n.studyRecognizeFailed,
+          kind: ToastKind.error,
+        );
+      }
+    }
+  }
+
+  @override
+  void editInkGroups(List<InkBeautifyGroup> groups) {
+    final d = document!, r = d.review;
+    if (r.busy || r.preview != null || groups.isEmpty || groups.any((g) => !d.editable(g.layerId))) return;
+    r.snapshot = {
+      for (final g in groups)
+        for (final id in g.sourceStrokeIds) id: d.strokeById(id)!,
+    };
+    r.preview = groups.map((g) => g.copy(original: false)).toList();
+    d.refreshReview();
+  }
+
+  Future<Uint8List> _inkRaster(List<StudyStroke> ink, Rect bounds, {bool beautify = false}) async {
+    Uint8List? bytes;
+    for (final edge in [if (beautify) 1600.0, 1000.0, 720.0, 480.0]) {
+      final scale = math.min(beautify ? 3.0 : 1.0, edge / math.max(bounds.width, bounds.height));
+      final recorder = ui.PictureRecorder();
+      // A dedicated ink raster includes no unselected page or handwriting.
+      final c = Canvas(recorder);
+      c.drawColor(Colors.white, BlendMode.src);
+      c.scale(scale);
+      c.translate(-bounds.left, -bounds.top);
+      for (final stroke in ink) {
+        paintInk(
+          c,
+          stroke.points,
+          beautify && Color(stroke.color).computeLuminance() < .86 ? stroke.color : 0xff111111,
+          stroke.width,
+          stroke.tool,
+          brush: stroke.brush,
+        );
+      }
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(
+        math.max(1, (bounds.width * scale).ceil()),
+        math.max(1, (bounds.height * scale).ceil()),
+      );
+      try {
+        bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+      } finally {
+        image.dispose();
+        picture.dispose();
+      }
+      if (bytes.length <= 450000) break;
+    }
+    if (bytes == null || bytes.length > 450000) {
+      throw FormatException(l10n.studySelectionImageLimit);
+    }
+    return bytes;
+  }
+
+  @override
   Future<void> recognizeSelectedInk() async {
     final d = document!, edit = d.edit;
     final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id) && d.strokeVisible(s)).map(d.worldStroke).toList();
@@ -407,34 +613,7 @@ mixin StudySelectionTools on EditingBase {
     final sources = await selectionSources(query);
     checkSelectionEdit(d, edit);
     final bounds = ink.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)).inflate(8);
-    Uint8List? bytes;
-    for (final edge in [1000.0, 720.0, 480.0]) {
-      final scale = math.min(1.0, edge / math.max(bounds.width, bounds.height));
-      final recorder = ui.PictureRecorder();
-      // A dedicated ink raster includes no unselected page or handwriting.
-      final c = Canvas(recorder);
-      c.drawColor(Colors.white, BlendMode.src);
-      c.scale(scale);
-      c.translate(-bounds.left, -bounds.top);
-      for (final stroke in ink) {
-        paintInk(c, stroke.points, 0xff111111, stroke.width, stroke.tool, brush: stroke.brush);
-      }
-      final picture = recorder.endRecording();
-      final image = await picture.toImage(
-        math.max(1, (bounds.width * scale).ceil()),
-        math.max(1, (bounds.height * scale).ceil()),
-      );
-      try {
-        bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
-      } finally {
-        image.dispose();
-        picture.dispose();
-      }
-      if (bytes.length <= 450000) break;
-    }
-    if (bytes == null || bytes.length > 450000) {
-      throw FormatException(l10n.studySelectionImageLimit);
-    }
+    final bytes=await _inkRaster(ink,bounds);
     checkSelectionEdit(d, edit);
     if (!context.mounted) return;
     final result = await showDialog<String>(
@@ -443,12 +622,12 @@ mixin StudySelectionTools on EditingBase {
       builder: (_) => _InkRecognitionDialog(
         api: widget.api,
         request: {
-          'lecture_id': widget.ctl.lectureId,
+          ...widget.agentWorkspace,
           'question': l10n.studyRecognizePrompt,
           'selection': query,
           'allow_images': true,
           'visuals': [
-            {'source_id': 'selected-ink', 'mime_type': 'image/png', 'data': base64Encode(bytes!)},
+            {'source_id': 'selected-ink', 'mime_type': 'image/png', 'data': base64Encode(bytes)},
           ],
         },
       ),

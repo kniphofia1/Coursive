@@ -37,6 +37,7 @@ import 'study_canvas_papers.dart';
 import 'study_conversation_ui.dart';
 import 'study_desk_rich.dart';
 import 'study_document.dart';
+import 'rendered_ink.dart';
 import 'study_video_reader.dart';
 import 'study_drawer_view.dart';
 import 'study_image_reader.dart';
@@ -766,7 +767,11 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
           return FittedBox(fit:BoxFit.fitWidth,alignment:Alignment.topLeft,
             child:SizedBox(width:card.paperWidth,child:Stack(children:[
               ConstrainedBox(constraints:BoxConstraints(minHeight:bottom),child:child),
-              Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_PaperInk(document!,card.id)))),
+              Positioned.fill(child:IgnorePointer(child:ListenableBuilder(listenable:document!, builder:(_,_) {
+                final current={for(final s in document!.inkOnCard(card.id))if(s.space==InkSpace.markdown&&document!.visible(s.layer))s.id:s};
+                final render=RenderedInkLayer(document!.review.visible,(id)=>current[id]);
+                return Stack(fit:StackFit.expand,children:[CustomPaint(painter:_PaperInk(render.strokes(current.values).toList())),...render.widgets()]);
+              }))),
             ])));
         }),
       )),
@@ -775,15 +780,16 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
 
 }
 
-class _PaperInk extends CustomPainter{
-  _PaperInk(this.doc,this.id):super(repaint:doc);
-  final StudyDocument doc;
-  final String id;
+class _PaperInk extends CustomPainter {
+  _PaperInk(this.strokes);
+  final List<StudyStroke> strokes;
   @override
-  void paint(Canvas canvas,Size size){
-    for(final mark in doc.inkOnCard(id)){
-      if(mark.space==InkSpace.markdown&&doc.visible(mark.layer))mark.paint(canvas);
+  void paint(Canvas canvas, Size size) {
+    for (final stroke in strokes) {
+      stroke.paint(canvas);
     }
   }
-  @override bool shouldRepaint(_PaperInk old)=>old.doc!=doc||old.id!=id;
+
+  @override
+  bool shouldRepaint(_PaperInk old) => old.strokes != strokes;
 }

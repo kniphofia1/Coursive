@@ -27,6 +27,8 @@ import 'package:provider/provider.dart';
 import 'study_agent_ui.dart';
 import 'study_canvas_paint.dart';
 import 'study_document.dart';
+import 'rendered_ink.dart';
+import 'ink_review_bar.dart';
 import 'study_drawer.dart';
 import 'study_edge_dock.dart';
 import 'evidence_painter.dart';
@@ -201,6 +203,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
                 onWidthChanged: () => _drawerLayout.value++,
               ),
             if (!widget.fullscreen) canvasScope.evidence.anchorOverlay(),
+            if(!canvasScope.transfer.snapshotting)Positioned(top:canvasScope.bars.topBarsBottom+8,left:8,right:8,child:Center(child:InkReviewBar(canvasScope))),
           ],
         );
       },
@@ -466,14 +469,39 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
                   : Listenable.merge([revision, canvasScope.viewport.visibility.pictures.eraseRevision]),
               builder: (_, _) {
                 final session = canvasScope.edits.transformSession;
-                final ink = CanvasInkScene.visible(
-                  d,
-                  preview
-                      ? canvasScope.input.inkGesture.prefix.where((s) => s.bounds.overlaps(stage))
-                      : d.inkIn(stage, include: session?.strokeIds ?? const []),
-                  canvasScope.reader.inlinePDF,
-                  canvasScope.bars.dark,
-                );
+                final raw = preview
+                    ? canvasScope.input.inkGesture.prefix.where((s) => s.bounds.overlaps(stage))
+                    : d.inkIn(stage, include: session?.strokeIds ?? const []);
+                final inline = canvasScope.reader.inlinePDF;
+                final dark = canvasScope.bars.dark;
+                if (!preview && session == null && (d.review.saved.isNotEmpty || d.review.preview != null)) {
+                  final visible = CanvasInkScene.visible(d, raw, inline, dark);
+                  final sources = {for (final (s, _) in visible) s.id: s};
+                  final render = RenderedInkLayer(
+                    d.review.visible.where(
+                      (g) => g.space != InkSpace.markdown && (g.space != InkSpace.world || g.item.bounds.overlaps(stage)),
+                    ),
+                    (id) {
+                      if (sources[id] != null) return sources[id];
+                      final s = d.strokeById(id);
+                      if (s == null || s.space == InkSpace.markdown || !d.strokeVisible(s)) return null;
+                      final world = d.worldStroke(s);
+                      return CanvasInkScene.visible(d, [world], inline, dark).isEmpty ? null : world;
+                    },
+                  );
+                  final painted = CanvasInkScene.visible(d, render.strokes(sources.values), inline, dark);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (painted.isNotEmpty) _inkLayers(d, stage, painted, budget, preview: false),
+                      ...render.widgets(
+                        origin: stage.topLeft,
+                        dark: (g) => dark && !studyOnPrintedPage(d.inkCard(d.strokeById(g.sourceStrokeIds.first)!)?.type),
+                      ),
+                    ],
+                  );
+                }
+                final ink = CanvasInkScene.visible(d, raw, inline, dark);
                 if (ink.isEmpty) return const SizedBox.shrink();
                 if (!preview && session != null && session.originalInk.isNotEmpty) {
                   return CanvasInkScene.dragging(

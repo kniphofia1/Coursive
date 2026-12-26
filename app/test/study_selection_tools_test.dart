@@ -60,7 +60,89 @@ Future<void> menu(WidgetTester t, String text) async {
   await t.pump();
 }
 
+class ReviewApi extends ToolsApi {
+  ReviewApi(super.doc);
+  bool offline=false;
+  @override
+  Future<dynamic> canvasRun(String id) async => offline?{'state':'error','error':'offline'}:{
+    'state':'done','blocks':[
+      {'kind':'text','sourceStrokeIds':['ink'],'text':'swtch','uncertainSpans':['swtch']},
+    ],
+  };
+}
+
 void main() {
+  testWidgets('two approved PNGs preview in place, correct locally, compare and undo', (t) async {
+    final api = ReviewApi(doc().json());
+    final key = await fixture.open(t, api);
+    final d = key.currentState!.document!;
+    final original = d.strokes.single;
+    await select(t, const Rect.fromLTRB(240, 280, 400, 320));
+    await t.tap(find.byTooltip(l10n.inkBeauty));
+    await t.pump(const Duration(milliseconds: 350));
+    expect(api.starts, 0);
+    await t.tap(find.text(l10n.studyRecognizeStart));
+    await settleAsync(t);
+    expect(api.starts, 1);
+    expect(api.request!['task'], 'ink_beautify');
+    expect(api.request!['visuals'].length, 2);
+    expect(api.request!['keywords'], contains('Source'));
+    expect(d.review.saved, isEmpty);
+    expect(d.review.preview!.single.item.text, 'swtch');
+    await t.tap(find.text(l10n.inkBeautyUncertain(1)));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'swtch()');
+    await t.tap(find.text(l10n.commonSave).last);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('ink-review-font')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Excalifont').last);
+    await t.pumpAndSettle();
+    expect(d.review.preview!.single.fontFamily, 'excalifont');
+    await t.tap(find.text(l10n.inkBeautyHand).hitTestable().first);
+    await t.pumpAndSettle();
+    await t.tap(find.text(l10n.inkBeautyPrint).last);
+    await t.pumpAndSettle();
+    final held = await t.startGesture(t.getCenter(find.text(l10n.inkBeautyHold)));
+    await t.pump();
+    expect(d.review.visible, isEmpty);
+    await held.up();
+    await t.pumpAndSettle();
+    await t.tap(find.text(l10n.inkBeautyApply));
+    await settleAsync(t);
+    expect(d.review.saved.single.item.text, 'swtch()');
+    expect(d.review.saved.single.mode, InkStyle.print);
+    expect(d.strokes.single, same(original));
+    await t.tap(find.text(l10n.inkBeautyRaw));
+    await t.pumpAndSettle();
+    expect(d.review.visible, isEmpty);
+    await t.tap(find.text(l10n.inkBeautyClean));
+    await t.pumpAndSettle();
+    expect(d.review.visible.length, 1);
+    expect(api.starts, 1);
+    await d.undo();
+    await t.pumpAndSettle();
+    expect(d.review.saved, isEmpty);
+    expect(d.strokes.single, same(original));
+    await fixture.close(t);
+  });
+  testWidgets('vision failure leaves all samples untouched and no preview', (t) async {
+    final api = ReviewApi(doc().json())..offline = true;
+    final key = await fixture.open(t, api);
+    final d = key.currentState!.document!;
+    final original = d.strokes.single;
+    await select(t, const Rect.fromLTRB(240, 280, 400, 320));
+    await t.tap(find.byTooltip(l10n.inkBeauty));
+    await t.pump(const Duration(milliseconds: 350));
+    await t.tap(find.text(l10n.studyRecognizeStart));
+    await settleAsync(t);
+    expect(api.starts, 1);
+    expect(d.strokes.single, same(original));
+    expect(d.review.saved, isEmpty);
+    expect(d.review.preview, isNull);
+    await fixture.close(t);
+  });
+
   testWidgets('lasso snaps to a rotated card and its corner resizes the card', (t) async {
     final original = doc()..strokes.clear();
     original.cards.single.rotation = .12;
@@ -233,7 +315,7 @@ void main() {
       final api = ToolsApi(doc().json());
       final key = await fixture.open(t, api);
       await select(t, const Rect.fromLTRB(240, 280, 400, 320));
-      await t.tap(find.byTooltip(l10n.studyRecognizeInk));
+      await menu(t, l10n.studyRecognizeInk);
       await t.pump(const Duration(milliseconds: 350));
       expect(api.starts, 0);
       await t.tap(find.text('开始识别'));

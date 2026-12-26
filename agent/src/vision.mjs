@@ -84,8 +84,19 @@ export async function readLessonSlide(pipeline, path, signal, withRevision = fal
 }
 
 /** Images are already resolved to the run's approved sources; no URL or file access here. */
-export async function seeCanvasImages(pipeline, images, signal) {
+export async function seeCanvasImages(pipeline, images, signal, transcription) {
  const model=await pipeline.currentModel();
+ if(transcription){
+  const reader=model?.input?.includes("image") ? model : await pipeline.visionModel();
+  if(!reader)return {mode:"unavailable"};
+  const content=[{type:"text",text:transcription},...images.flatMap(i=>[
+    {type:"text",text:i.label},{type:"image",data:i.img.bytes.toString("base64"),mimeType:i.img.mimeType}
+  ])];
+  const res=await pipeline.runtime.completeSimple(reader,{messages:[{role:"user",timestamp:Date.now(),content}]},{signal,maxTokens:8000});
+  pipeline.usage?.record(entryFrom(res,{purpose:"vision"}));
+  if(["error","aborted","length"].includes(res.stopReason))throw new Error("图像转写未完成");
+  return {mode:"transcription",text:res.content.filter(c=>c.type==="text").map(c=>c.text).join("")};
+ }
  if((model?.input??[]).includes("image"))return {mode:"image",content:images.flatMap(i=>[{type:"text",text:i.label},{type:"image",data:i.img.bytes.toString("base64"),mimeType:i.img.mimeType}])};
  const vm=await pipeline.visionModel();
  if(!vm)return {mode:"unavailable",content:[{type:"text",text:"当前模型不支持图像，且未设置识图模型。无法理解所选笔迹/扫描件；请在 设置 → 助手 配置识图模型。"}]};

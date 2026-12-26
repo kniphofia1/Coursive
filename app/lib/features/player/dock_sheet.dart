@@ -13,6 +13,7 @@ import '../../core/stylus_contact.dart';
 import '../study_canvas/study_brush.dart';
 import '../study_canvas/study_shape.dart';
 import 'dock_document.dart';
+import '../study_canvas/rendered_ink.dart';
 import 'dock_painter.dart';
 
 class PDFSheet extends StatefulWidget {
@@ -316,7 +317,7 @@ class PDFSheetState extends State<PDFSheet> {
                       child: ListenableBuilder(
                         listenable: Listenable.merge([_marks, pdf.canvasChanges]),
                         builder: (_, child) {
-                          final marks =
+                          final raw =
                               _preview?.visible ??
                               [
                                 ...pdf.visiblePage(widget.number),
@@ -325,10 +326,25 @@ class PDFSheetState extends State<PDFSheet> {
                               ];
                           // Keep complete blocks in a retained layer. Appending
                           // a short stroke normally invalidates just the tail.
+                          final groups = pdf.review?.visible;
+                          final indexed = groups == null || groups.isEmpty ? null : {for (final s in raw) s.id: s};
+                          final rendered = RenderedInkLayer(groups ?? const [], (id) {
+                            final s = indexed?[id];
+                            return s?.withPoints(s.mappedPoints((p) => Offset(p.dx * w, p.dy * h)), width: s.width * w);
+                          });
+                          final marks = rendered.hidden.isEmpty
+                              ? raw
+                              : [
+                                  for (final s in raw)
+                                    if (!rendered.hidden.contains(s.id)) s,
+                                  for (final s in rendered.vectors)
+                                    s.withPoints(s.mappedPoints((p) => Offset(p.dx / w, p.dy / h)), width: s.width / w),
+                                ];
                           final tail = marks.length ~/ 64 * 64;
                           return Stack(
                             fit: StackFit.expand,
                             children: [
+                              ...rendered.widgets(),
                               for (var block = 0; block < tail; block += 64)
                                 RepaintBoundary(
                                   child: CustomPaint(

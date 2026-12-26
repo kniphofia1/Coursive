@@ -32,6 +32,8 @@ class TestPDF extends Fake implements DockPDF {
   @override
   Listenable? get canvasChanges => null;
   @override
+  InkReview? review;
+  @override
   void bindCanvas(StudyDocument doc, String paper) {}
   @override
   bool canEraseStroke(StudyStroke stroke) => true;

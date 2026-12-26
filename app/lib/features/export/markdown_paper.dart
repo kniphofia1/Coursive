@@ -7,6 +7,9 @@ import 'package:flutter/rendering.dart';
 
 import '../../widgets/coursive_markdown.dart';
 import '../study_canvas/study_card.dart';
+import '../study_canvas/rendered_ink.dart';
+import '../study_canvas/handwriting_fonts.dart';
+import '../study_canvas/ink_beautify.dart';
 
 typedef PaperTile = ({Rect region, Uint8List bytes});
 typedef PaperLayout = ({double height, List<PaperTile> tiles});
@@ -69,6 +72,49 @@ Future<PaperLayout> renderPaper(BuildContext context, StudyCard card) async {
       }
     }
     return (height: height, tiles: tiles);
+  } finally {
+    entry.remove();
+    entry.dispose();
+  }
+}
+
+/// Shape the same glyphs and LaTeX as the live layer. Bound both pixel axes.
+Future<PaperTile> captureInkLabel(BuildContext context, InkLabel label) async {
+  final group = label.group, rect = label.bounds;
+  if (group.mode == InkStyle.handwritten && group.item.kind == 'text') {
+    await HandwritingFontManager.instance.ensure(group.fontFamily, remote: false);
+  }
+  if (!context.mounted) throw StateError('closed');
+  final key = GlobalKey();
+  final ratio = math.min(4096 / rect.longestSide, math.max(4.0, 120 / rect.shortestSide));
+  final size = rect.size * ratio;
+  final entry = OverlayEntry(
+    builder: (_) => Positioned(
+      left: -10000,
+      top: 0,
+      width: size.width,
+      height: size.height,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: _Capture(
+            key: key,
+            child: Material(type: MaterialType.transparency, child: InkBlockView(group, proof: false)),
+          ),
+        ),
+      ),
+    ),
+  );
+  Overlay.of(context).insert(entry);
+  try {
+    await WidgetsBinding.instance.endOfFrame;
+    final boundary = key.currentContext!.findRenderObject()! as _PaperBoundary;
+    final image = await boundary.tile(Offset.zero & size, 1);
+    try {
+      final data = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      return (region: rect, bytes: Uint8List.sublistView(data));
+    } finally {
+      image.dispose();
+    }
   } finally {
     entry.remove();
     entry.dispose();

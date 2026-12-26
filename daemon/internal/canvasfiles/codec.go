@@ -80,6 +80,7 @@ var groups = []struct {
 	limit      int
 }{
 	{"desk_decisions", "decisions", 65536}, {"objects", "cards", 2000}, {"connections", "edges", 20000}, {"plugin_objects", "plugins", 2000}, {"strokes", "ink", 30000},
+	{"ink_beautify", "presentations", 30000},
 }
 
 func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
@@ -104,9 +105,9 @@ func encode(raw []byte, previous View, retainInk bool) (snapshot, error) {
 		}
 	}
 	for _, group := range groups {
-		if group.dir == "ink" && retainInk {
+		if (group.dir == "ink" || group.dir == "presentations") && retainInk {
 			for key, hash := range previous.parts {
-				if strings.HasPrefix(key, "ink/") || key == "orders/ink" {
+				if strings.HasPrefix(key, group.dir+"/") || key == "orders/"+group.dir {
 					s.parts[key] = hash
 				}
 			}

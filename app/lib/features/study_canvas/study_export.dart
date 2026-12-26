@@ -1,5 +1,8 @@
 import '../../widgets/ui_fabric/fabric_fallback.dart';
 import 'canvas_ports.dart';
+import 'study_document.dart';
+import 'rendered_ink.dart';
+import 'package:pdf/pdf.dart';
 import '../../core/study_reference.dart';
 import '../../core/android_bridge.dart';
 import '../../core/api.dart';
@@ -62,6 +65,57 @@ mixin StudySelectionExport on ImportExportBase {
     return true;
   }
 
+  /// Export a separate reading copy. The native working PDF retains all
+  /// editable managed annotations even when its tidy view is selected.
+  @override
+  Future<void> exportAnnotatedPdf(StudyCard card) async {
+    final d = document!;
+    final root = card.pdfColumn.isEmpty ? card : d.cardById(card.pdfColumn) ?? card;
+    final lease = canvasScope.edits.acquirePaper(root);
+    try {
+      final source = await lease.document;
+      if (!context.mounted || document != d) return;
+      final groups = d.review.visible.toList();
+      final originals = [
+        for (final s in d.inkOnCard(root.id))
+          if (s.space == InkSpace.pdf && d.visible(s.layer)) s,
+      ];
+      final present = originals.map((s) => s.id).toSet();
+      final ink = [
+        ...originals,
+        for (final s in source.strokes)
+          if (!present.contains(s.id) && d.strokeById(s.id) == null) s,
+      ];
+      final margin = source.margin;
+      final saved = await const ExportDestination().save(context, root.title, CanvasFormat.pdf, (target) async {
+        final pdf = PdfDocument();
+        for (final (i, size) in source.sizes.indexed) {
+          final w = size.width, h = size.height;
+          final page = Rect.fromLTWH(0, 0, w * (1 + margin / 100), h);
+          final graphics = PdfPage(pdf, pageFormat: PdfPageFormat(page.width, h)).getGraphics();
+          final image = PdfImage.file(pdf, bytes: await source.render(i + 1));
+          graphics.drawImage(image, 0, 0, w * (1 + source.baseMargin / 100), h);
+          final marks = {
+            for (final s in ink)
+              if (s.page == i + 1)
+                s.id: s.withPoints(s.mappedPoints((p) => Offset(p.dx * w, p.dy * h)), width: s.width * w),
+          };
+          final layer = RenderedInkLayer(groups, (id) => marks[id]);
+          final labels = <PaperTile>[];
+          for (final label in layer.labels) {
+            if (!context.mounted) throw StateError(l10n.exportPending);
+            labels.add(await captureInkLabel(context, label));
+          }
+          paintPdfInk(pdf, graphics, page, 1, 0, layer.strokes(marks.values), labels);
+        }
+        await target.writeAsBytes(await pdf.save(enableEventLoopBalancing: true), flush: true);
+      });
+      if (mounted && saved != null) toast(l10n.exportSaved, kind: ToastKind.success);
+    } finally {
+      await lease.release();
+    }
+  }
+
   @override
   Future<void> chooseExport() async {
     final choice = await showDialog<ExportChoice>(
@@ -111,6 +165,7 @@ mixin StudySelectionExport on ImportExportBase {
           selection: choice.selected ? cards : null,
           ink: ink,
           asset: api.studyImageBytes,
+          renderLabel:choice.format==CanvasFormat.markdown?null:(label)=>captureInkLabel(context,label),
           paper:choice.format==CanvasFormat.markdown?null:(card)=>renderPaper(context,card),
           conversation: (id) async => await api.studyConversation(canvasId, id) as Map,
         );

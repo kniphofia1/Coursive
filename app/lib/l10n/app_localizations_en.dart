@@ -11677,4 +11677,90 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get drawerShortcutEdit => 'Edit shortcut';
+
+  @override
+  String get inkBeauty => '✨ Tidy handwriting';
+
+  @override
+  String get inkBeautyPage => 'Tidy page handwriting';
+
+  @override
+  String get inkBeautyView => 'Tidy visible handwriting';
+
+  @override
+  String get inkBeautyEdit => 'Edit tidy copy';
+
+  @override
+  String get inkBeautyConsent =>
+      'Send the selected ink, a screenshot of nearby material (possibly including other notes), titles and excerpts to the vision model. Review the transcription before applying.';
+
+  @override
+  String get inkBeautyBusy => 'Tidying handwriting. You can keep writing.';
+
+  @override
+  String get inkBeautyRaw => 'Original';
+
+  @override
+  String get inkBeautyClean => 'Tidy';
+
+  @override
+  String get inkBeautyHold => 'Hold to compare';
+
+  @override
+  String get inkBeautyUndo => 'Restore original ink';
+
+  @override
+  String get inkBeautySketch => 'Sketch';
+
+  @override
+  String get inkBeautyAligned => 'Align ink';
+
+  @override
+  String get inkBeautyHand => 'Handwriting';
+
+  @override
+  String get inkBeautyPrint => 'Print';
+
+  @override
+  String get inkBeautyApply => 'Apply';
+
+  @override
+  String inkBeautyUncertain(Object count) {
+    return 'Review $count uncertain marks';
+  }
+
+  @override
+  String get inkBeautyReview => 'Review text or LaTeX';
+
+  @override
+  String get inkBeautyFonts => 'Notes and handwriting fonts';
+
+  @override
+  String get inkBeautyCjk => 'LXGW WenKai';
+
+  @override
+  String get inkBeautyFallback =>
+      'Using a system font. Download handwriting fonts in Settings.';
+
+  @override
+  String get inkBeautyCache => 'Remove downloaded font';
+
+  @override
+  String get inkBeautyDownload => 'Download handwriting font';
+
+  @override
+  String get inkBeautyLimit => 'Select up to 1,500 strokes at once';
+
+  @override
+  String get inkBeautyLocal => 'Align locally';
+
+  @override
+  String get inkBeautyPdf => 'Export annotated PDF';
+
+  @override
+  String get inkBeautyPreview => 'Preview tidy copy';
+
+  @override
+  String get inkBeautyEmpty =>
+      'No suitable handwriting found. Original preserved.';
 }

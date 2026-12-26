@@ -298,6 +298,8 @@ abstract class EditingBase extends CanvasComponent {
   Future<void> captureRegionCard();
   Future<void> linkSelection();
   Future<void> recognizeSelectedInk();
+  Future<void> beautifyInk({StudyCard? card,bool visible=false});
+  void editInkGroups(List<InkBeautifyGroup> groups);
   bool keyboardTransform(LogicalKeyboardKey key, HardwareKeyboard keys);
   void refreshSelection();
   void finishTransform({bool cancel = false});
@@ -522,6 +524,7 @@ abstract class ImportExportBase extends CanvasComponent {
   ImportExportBase(super.canvasScope);
   bool showExportTarget(String id);
   Future<void> chooseExport();
+  Future<void> exportAnnotatedPdf(StudyCard card);
   Future<void> exportSelectionMarkdown();
   Future<bool> saveCanvasText(String content, {required String name, required String mime, List<XTypeGroup> types = const []});
   bool get snapshotting; set snapshotting(bool value);

@@ -276,6 +276,7 @@ func (l *Service) placeTransfer(ctx context.Context, r *os.Root, src transferBoa
 		}
 		dst.Strokes = append(dst.Strokes, v)
 	}
+	transferPresentation(src.StudyDocument, &dst.StudyDocument, s.ink, q.Layer, dx, dy)
 	for _, edge := range src.Connections {
 		if s.cards[edge.From] != "" && s.cards[edge.To] != "" {
 			edge.ID, edge.From, edge.To = StudyID(), s.cards[edge.From], s.cards[edge.To]
@@ -309,6 +310,9 @@ func removeTransfer(src *transferBoard, s transferSelection, child, target, firs
 			layer = c.Layer
 		}
 		return true
+	})
+	src.InkBeautify = slices.DeleteFunc(src.InkBeautify, func(g InkBeautifyGroup) bool {
+		return slices.ContainsFunc(g.SourceStrokeIDs, func(id string) bool { return s.ink[id] != "" })
 	})
 	src.Strokes = slices.DeleteFunc(src.Strokes, func(v StudyStroke) bool { return s.ink[v.ID] != "" })
 	src.Connections = slices.DeleteFunc(src.Connections, func(edge StudyConnection) bool { return s.cards[edge.From] != "" || s.cards[edge.To] != "" })

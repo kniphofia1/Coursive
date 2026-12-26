@@ -645,6 +645,59 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
       group: extra,
     );
   }
+  final reviewing = d.review.busy || d.review.preview != null;
+  final paper = card != null && (card.markdownReader || card.type == 'pdf' || card.type == 'pdfdoc');
+  if (paper && !card.markdownReader && scope.reader.inlinePDF && card.source.isNotEmpty) {
+    add(
+      'ink-export-pdf',
+      l10n.inkBeautyPdf,
+      Icons.picture_as_pdf_outlined,
+      () => scope.transfer.exportAnnotatedPdf(card),
+      group: extra,
+      reason: busy,
+    );
+  }
+  if (ink || paper || s.region != null) {
+    final edit = ink && s.strokes.any((id) => d.review.owner(id) != null);
+    add(
+      'ink-beautify',
+      edit
+          ? l10n.inkBeautyEdit
+          : paper
+          ? l10n.inkBeautyPage
+          : l10n.inkBeauty,
+      Icons.auto_awesome,
+      () => e.beautifyInk(card: paper ? card : null),
+      group: learn,
+      reason: reviewing ? l10n.canvasBusy : locked,
+      primary: ink ? 87 : 0,
+    );
+  }
+  if (d.strokes.isNotEmpty) {
+    add(
+      'ink-beautify-visible',
+      l10n.inkBeautyView,
+      Icons.auto_awesome_outlined,
+      () => e.beautifyInk(visible: true),
+      group: learn,
+      reason: reviewing ? l10n.canvasBusy : busy,
+      global: true,
+    );
+  }
+  if (d.review.saved.isNotEmpty) {
+    add(
+      'ink-view',
+      d.review.original ? l10n.inkBeautyClean : l10n.inkBeautyRaw,
+      Icons.compare,
+      () {
+        d.review.original = !d.review.original;
+        d.refreshReview();
+      },
+      group: extra,
+      global: true,
+      reason: reviewing ? l10n.canvasBusy : null,
+    );
+  }
   if (ink) {
     add(
       'color',

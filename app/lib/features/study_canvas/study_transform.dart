@@ -52,7 +52,8 @@ class StudyTransformSession extends ChangeNotifier {
        originals = [
          for (final c in document.cardsById(cards)) captureTransform(c),
        ],
-       originalInk = document.selectedInk(cards, ink).where((s)=>s.space==InkSpace.world).toList() {
+       originalInk = document.selectedInk(cards, document.review.expand(ink)).where((s)=>
+          s.space==InkSpace.world || !cards.contains(s.anchor)&&ink.contains(s.id)&&document.review.owner(s.id)!=null).toList() {
     allowed = document.canRotateSelection(cards, ink);
   }
   final bool singleCard, nudge;
@@ -138,8 +139,8 @@ class StudyTransformSession extends ChangeNotifier {
     }
     // Pick one feasible scale for the group so annotations stay registered.
     for (final stroke in originalInk) {
-      lo = math.max(lo, stroke.minScale);
-      hi = math.min(hi, stroke.maxScale);
+      lo = math.max(lo, document.worldStroke(stroke).minScale);
+      hi = math.min(hi, document.worldStroke(stroke).maxScale);
     }
     return (math.min(lo, 1.0), math.max(hi, 1.0));
   }
@@ -269,8 +270,14 @@ class StudyTransformSession extends ChangeNotifier {
     );
   }
 
-  StudyStroke projectedStroke(StudyStroke old) =>
-      old.withPoints(old.mappedPoints(project), width: old.scaledWidth(_scale));
+  StudyStroke projectedStroke(StudyStroke old) {
+    if(old.space==InkSpace.world)return old.withPoints(old.mappedPoints(project),width:old.scaledWidth(_scale));
+    final card=document.inkCard(old);
+    final surface=card==null?null:document.surfaceFor(card);
+    if(surface==null)return old;
+    final world=surface.project(old);
+    return surface.encode(world.withPoints(world.mappedPoints(project),width:world.scaledWidth(_scale)));
+  }
 
   bool commit() {
     if (_closed) return false;
