@@ -50,6 +50,14 @@ type cloudDelta struct {
 	Inline   *cloudsync.InlineAppend
 }
 
+// The host holds an idle poll for 20 seconds. Give the first request
+// and each continuation the same allowance for the response to arrive.
+func (f *CloudTransport) waitChanges(ctx context.Context, after int64) (cloudDelta, error) {
+	wait, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	return f.changes(wait, after, true)
+}
+
 func (f *CloudTransport) changes(ctx context.Context, after int64, wait bool) (cloudDelta, error) {
 	var d cloudDelta
 	p := fmt.Sprintf("changes?after=%d", after)
@@ -165,8 +173,26 @@ func (f *CloudTransport) fetchHead(ctx context.Context, p string) (io.ReadCloser
 		if err != nil {
 			return nil, err
 		}
-		if int64(len(b)) > folderRecordLimit || f.revisions[p] != resp.Header.Get("ETag") || cloudTag(b) != f.revisions[p] {
+		tag := resp.Header.Get("ETag")
+		if int64(len(b)) > folderRecordLimit || cloudTag(b) != tag {
 			return nil, ErrChanged
+		}
+		if tag != f.revisions[p] {
+			if !f.pinCompression {
+				return nil, ErrChanged
+			}
+			// A peer can publish between listing and reading its manifest.
+			// Only extend the round if the next delta proves this exact body
+			// was the sole change. Other peers may already have been merged.
+			delta, err := f.changes(ctx, f.round.cursor, false)
+			if err != nil {
+				return nil, err
+			}
+			if delta.Cursor <= f.round.cursor || len(delta.Heads) != 1 || delta.Heads[p] != tag {
+				return nil, ErrChanged
+			}
+			f.round.cursor = delta.Cursor
+			f.revisions[p] = tag
 		}
 		f.round.heads[p] = b
 	}
@@ -312,9 +338,7 @@ func (s *Service) waitCloud(ctx context.Context) bool {
 	}
 	defer f.close()
 	transport := f.Transport.(*CloudTransport)
-	initial, finish := context.WithTimeout(ctx, 25*time.Second)
-	delta, err := transport.changes(initial, cursor, true)
-	finish()
+	delta, err := transport.waitChanges(ctx, cursor)
 	if err != nil || delta.Cursor <= cursor {
 		return false
 	}

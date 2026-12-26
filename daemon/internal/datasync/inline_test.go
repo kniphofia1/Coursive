@@ -219,3 +219,40 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 		t.Fatal("overwrote concurrent change")
 	}
 }
+
+func TestAppendFollowAllowsAFullHostPoll(t *testing.T) {
+	a, b, _, _ := newAppendPeers(t, true)
+	before := b.cloudCursor
+	body := "{}"
+	key := "library/" + testBoard + "/study-parts/changes/" + sum([]byte(body)) + ".json"
+	a.write(t, key, body, 0)
+	a.sync(t)
+	f, err := b.folderStorage(b.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	transport := f.Transport.(*CloudTransport)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	delta, err := transport.changes(ctx, before, true)
+	if err != nil || delta.Inline == nil {
+		t.Fatal("missing append", err)
+	}
+	var allowance time.Duration
+	transport.client.Transport = webdavRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Query().Get("wait") != "1" {
+			t.Fatal("expected a held change request")
+		}
+		until, _ := req.Context().Deadline()
+		allowance = time.Until(until)
+		return nil, context.Canceled
+	})
+	b.followAppends(ctx, transport, delta, appendSequence{epoch: b.epoch, target: b.cfg.targetID(), cursor: before, after: before})
+	if allowance <= 20*time.Second || allowance > 30*time.Second {
+		t.Fatalf("follow-up timeout %v must allow the host's 20s poll plus network time", allowance)
+	}
+	if b.cloudCursor != before || b.read(key) != body {
+		t.Fatal("failed poll lost the edit or acknowledged it early")
+	}
+}
