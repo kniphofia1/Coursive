@@ -177,6 +177,7 @@ class CoursiveMarkdown extends StatelessWidget {
     this.lectureId = '',
     this.baseDir = '',
     this.onRef,
+    this.onEditRef,
     this.onFragment,
     this.onImage,
     this.allowRemoteImages = true,
@@ -205,6 +206,7 @@ class CoursiveMarkdown extends StatelessWidget {
   /// (a note's folder, or a parsed courseware folder).
   final String baseDir;
   final ValueChanged<CoursiveRef>? onRef;
+  final void Function(int start, String raw, String label, String url, VoidCallback open)? onEditRef;
 
   /// Handles links within a document whose sections render separately.
   final bool Function(String target)? onFragment;
@@ -259,6 +261,7 @@ class CoursiveMarkdown extends StatelessWidget {
     final data = fabric?.prepareEvidence?.call(raw) ?? raw;
     final cs = Theme.of(context).colorScheme;
     final scope = context.dependOnInheritedWidgetOfExactType<MarkdownTimeScope>();
+    final sources=<String,MarkdownTime>{};
     final times = <String, ({TimeRef ref, String id, int until, VoidCallback open})>{};
     String? bind(MarkdownTime stamp) {
       if (scope == null) return null;
@@ -266,10 +269,24 @@ class CoursiveMarkdown extends StatelessWidget {
       if (stamp.ref.quote != null) return null;
       final binding = scope.bind(stamp);
       final uri = '${lectureTimeUri(binding.id, stamp.ref.seconds, stamp.ref.endMs)}#stamp-${stamp.offset}';
+      sources[uri]=stamp;
       times[uri] = (ref: stamp.ref, id: binding.id, until: binding.until, open: binding.open);
       return uri;
     }
     final markdown = prepareMarkdown(data, lectureId: lectureId, onTime: scope == null ? null : bind);
+    final occurrences=<String,int>{};
+    Widget chip(String label,String url,VoidCallback open,Widget child){
+      if(onEditRef==null)return child;
+      final stamp=sources[url];
+      final code=stamp?.raw??'[$label]($url)';
+      final start=stamp?.offset??raw.indexOf(code,occurrences[code]??0);
+      if(start<0)return child;
+      if(stamp==null)occurrences[code]=start+code.length;
+      final absolute=stamp!=null?start:originalOffset?.call(start)??offset+start;
+      final original=RegExp(r'\]\((.*)\)$').firstMatch(code)?[1]??url.split('#stamp-').first;
+      void edit()=>onEditRef!(absolute,code,label,original,open);
+      return GestureDetector(onLongPress:edit,onSecondaryTap:edit,child:child);
+    }
     final md = GptMarkdown(
       markdown,
       style: component ? (style ?? const TextStyle()).merge(DefaultTextStyle.of(context).style).merge(override) : style,
@@ -315,21 +332,24 @@ class CoursiveMarkdown extends StatelessWidget {
         ref != null && onRef != null ? onRef!(ref) : openPlainLink(context, url);
       },
       inlineLinkBuilder: (d) {
+        if(d.url=='coursive-highlight:mark'){
+          return TextSpan(text:d.label,style:d.style.copyWith(color:cs.onSurface,decoration:TextDecoration.none,backgroundColor:const Color(0x75ffca28)));
+        }
         if (evidenceBuilder != null && d.url.startsWith(_evidenceScheme)) {
           return WidgetSpan(alignment: PlaceholderAlignment.middle, child: evidenceBuilder!(d.url.substring(_evidenceScheme.length), d.label));
         }
         final stamp = times[d.url];
         if (stamp != null) {
-          return WidgetSpan(alignment: PlaceholderAlignment.middle, child: TimestampChip(
+          return WidgetSpan(alignment: PlaceholderAlignment.middle, child:chip(d.label,d.url,stamp.open,TimestampChip(
             label: d.label, onTap: stamp.open, clock: scope!.clock,
             external: stamp.id.isNotEmpty && lectureId.isNotEmpty && stamp.id != lectureId,
             activeAt: (p) => p.lectureId == stamp.id && p.seconds >= stamp.ref.seconds && p.seconds < stamp.until,
-          ));
+          )));
         }
         final ref = CoursiveRef.parse(d.url);
         if (ref is TimeRef && fabric?.onSeek != null && ref.lectureId.isEmpty) {
-          return WidgetSpan(alignment: PlaceholderAlignment.middle, child: TimestampChip(
-            label: d.label, onTap: () => fabric!.onSeek!(ref.seconds)));
+          return WidgetSpan(alignment: PlaceholderAlignment.middle, child:chip(d.label,d.url,()=>fabric!.onSeek!(ref.seconds),TimestampChip(
+            label: d.label, onTap: () => fabric!.onSeek!(ref.seconds))));
         }
         if (ref == null || onRef == null) {
           return d.defaultSpan(
@@ -340,7 +360,7 @@ class CoursiveMarkdown extends StatelessWidget {
         }
         return WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: switch (ref) {
+          child: chip(d.label,d.url,()=>onRef!(ref),switch (ref) {
             TimeRef(:final lectureId) => TimestampChip(label: d.label, external: lectureId.isNotEmpty && lectureId != this.lectureId, onTap: () => onRef!(ref)),
             SlideRef() => RefChip(icon: Icons.slideshow_outlined, label: d.label, onTap: () => onRef!(ref)),
             CoursewareRef() => RefChip(icon: Icons.description_outlined, label: d.label, onTap: () => onRef!(ref)),
@@ -348,7 +368,7 @@ class CoursiveMarkdown extends StatelessWidget {
             NoteRef() => RefChip(icon: Icons.description_outlined, label: d.label, onTap: () => onRef!(ref)),
             CanvasRef() => RefChip(icon: Icons.dashboard_outlined, label: d.label, onTap: () => onRef!(ref)),
             LibraryRef() || FileRef() => RefChip(icon: Icons.attach_file_rounded, label: d.label, onTap: () => onRef!(ref)),
-          },
+          }),
         );
       },
       imageBuilder: (context, url, w, h) {

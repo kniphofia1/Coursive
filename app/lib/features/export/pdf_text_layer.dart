@@ -28,6 +28,11 @@ class PaperText {
       17,
       bold: true,
     );
+    if(c.paperWidth>0){
+      final ratio=r.width/c.paperWidth;
+      yield PaperText(c.markdown,Rect.fromLTWH(r.left+18*ratio,r.top+36+18*ratio,r.width-36*ratio,r.height-36),16*ratio);
+      return;
+    }
     yield PaperText(
       c.markdown,
       Rect.fromLTWH(r.left + 14, r.top + 45, r.width - 28, r.height - 56),
@@ -238,7 +243,7 @@ class PdfTextLayer {
   Future<void> addPage(ExportCard card) async {
     final source = card.pageText;
     if (source.isEmpty || card.boxes.isEmpty || card.image == null) return;
-    final frame = card.contentBounds ?? card.bounds;
+    final frame = card.imageBounds??card.contentBounds ?? card.bounds;
     final buffer = await ui.ImmutableBuffer.fromUint8List(card.image!);
     late Size image;
     try {

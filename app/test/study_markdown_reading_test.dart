@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:coursive/core/locator.dart' show Locator;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -865,7 +866,7 @@ void main() {
   });
 
   testWidgets(
-    'the selected Markdown corner reflows text and independently grows the viewport',
+    'the selected Markdown corner scales fixed-width text and independently grows the viewport',
     (t) async {
       final card = imported()..text = List.filled(70, 'lecture').join(' ');
       final api = fixture.FixtureApi((sheet()..cards.add(card)).json());
@@ -889,7 +890,8 @@ void main() {
       await t.pumpAndSettle();
       expect(current.rect.width, closeTo(original.width + 160, .01));
       expect(current.rect.height, original.height);
-      expect(paragraph().size.height, lessThan(previousHeight));
+      expect(paragraph().size.height, previousHeight);
+      expect(current.paperWidth,760);
       await t.drag(grip, const Offset(0, 80));
       await t.pumpAndSettle();
       expect(current.rect.height, closeTo(original.height + 80, .01));
@@ -1325,7 +1327,7 @@ void main() {
       verifyMarks(hasNote: true);
       final d = key.currentState!.document!;
       final sourceCard = d.cards.first;
-      sourceCard.rect = Rect.fromLTWH(240, 200, 170, 400);
+      sourceCard.paperWidth = 170;
       d.changed();
       await t.pumpAndSettle();
       expect(boxes(12, 19).first.top, greaterThan(boxes(0, 7).first.top));
@@ -1415,7 +1417,7 @@ void main() {
     }
 
     final doc = key.currentState!.document!;
-    doc.cards.first.rect = const Rect.fromLTWH(240, 200, 220, 400);
+    doc.cards.first.paperWidth = 220;
     doc.changed();
     await t.pumpAndSettle();
     final lines = paragraph
@@ -1523,6 +1525,29 @@ void main() {
     },
   );
 
+  testWidgets('passage anchors track scroll and a reading highlight never edits Markdown',(t)async{
+    final original=imported();
+    final key=await fixture.open(t,fixture.FixtureApi((sheet()..cards.add(original)).json()));
+    final d=key.currentState!.document!;
+    await selectWord(t,0,7);
+    await t.tap(find.byKey(const ValueKey('mark-yellow')));
+    await t.pumpAndSettle();
+    final card=d.cards.single;
+    expect(card.text,original.text);
+    expect(card.readingMarks.single['style'],'yellow');
+    expect(StudyDocument.fromJson(d.json()).cards.single.readingMarks,card.readingMarks);
+    final view=d.passageViews[card.id]!;
+    final point=Locator.read({'kind':'text','card':card.id,'start':card.text.indexOf('process'),'end':card.text.indexOf('process')+7,'quote':'process'})!;
+    final before=view.passageRect(point)!;
+    final scroll=t.state<ScrollableState>(find.descendant(of:find.byKey(const PageStorageKey('study-reader/md')),matching:find.byType(Scrollable)).first).position;
+    scroll.jumpTo(80);
+    await t.pumpAndSettle();
+    expect(before.top-view.passageRect(point)!.top,closeTo(80,.01));
+    await d.undo();
+    expect(d.cards.single.readingMarks,isEmpty);
+    await fixture.close(t);
+  });
+
   testWidgets(
     'passage selection offers only app actions and standard text actions',
     (t) async {
@@ -1568,22 +1593,14 @@ void main() {
         region.contextMenuButtonItems.map((item) => item.label),
         containsAll(['外部搜索', '外部问答']),
       );
-      final menu = t.widget<AdaptiveTextSelectionToolbar>(
-        find.byType(AdaptiveTextSelectionToolbar),
-      );
-      expect(
-        menu.buttonItems!
-            .where((item) => item.type == ContextMenuButtonType.custom)
-            .map((item) => item.label),
-        ['加注释', '旁问', '编辑 Markdown'],
-      );
-      final expected = [
-        ContextMenuButtonType.copy,
-        ContextMenuButtonType.selectAll,
-        if (defaultTargetPlatform == TargetPlatform.android)
-          ContextMenuButtonType.share,
-      ];
-      expect(menu.buttonItems!.map((item) => item.type), containsAll(expected));
+      for(final label in ['加注释','旁问','编辑 Markdown']){
+        expect(find.text(label),findsOneWidget);
+      }
+      expect(find.byIcon(Icons.circle),findsAtLeastNWidgets(4));
+      expect(find.byIcon(Icons.format_underline),findsOneWidget);
+      expect(find.byIcon(Icons.strikethrough_s),findsOneWidget);
+      expect(find.text('外部搜索'),findsNothing);
+      expect(find.text('外部问答'),findsNothing);
       await t.tap(find.text('加注释'));
       await t.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);

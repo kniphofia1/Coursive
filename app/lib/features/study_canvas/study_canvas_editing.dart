@@ -1,3 +1,5 @@
+import '../../widgets/markdown_editing.dart';
+import 'reference_picker.dart';
 import 'study_ink_cluster.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
@@ -101,8 +103,6 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
   bool selectionBusy = false;
   @override
   List<StudyAnchor>? linkStart;
-  @override
-  Rect? linkStartBounds;
   @override
   final links = ConnectionGesture();
   @override
@@ -503,7 +503,11 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
     child: Column(
       children: [
         Expanded(
-          child: TextField(
+          child: MarkdownEditing(controller:textInput,readOnly:textSaving,
+            pick:()=>pickReference(context,widget.api,doc:document,canvas:widget.canvasId,playheadMs:widget.playheadMs,
+              player:widget.player,videoTimes:canvasScope.media.localVideoTimes),
+            builder:(menu,changed)=>TextField(
+            contextMenuBuilder:menu,onChanged:changed,
             key: const ValueKey('study-inline-text'),
             controller: textInput,
             focusNode: textFocus,
@@ -520,7 +524,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
               contentPadding: const EdgeInsets.all(12),
               hintText: l10n.studyTextHint,
             ),
-          ),
+          )),
         ),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -690,7 +694,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
     InkJournal.of(d).commit(added);
     detail.clear();
     detail.strokeIds.addAll(added.map((s) => s.id));
-    var region = added.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)).inflate(16);
+    var region = added.map((s) => d.worldStroke(s).bounds).reduce((a, b) => a.expandToInclude(b)).inflate(16);
     selectionPolygon = [];
     regionSelection = region;
     selection.clear();

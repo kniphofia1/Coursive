@@ -423,11 +423,19 @@ func (s *Server) stageDeskDraft(w http.ResponseWriter, r *http.Request, ctx cont
 	if e := deskBodyLimit(w, r, &q, 2<<20); e != nil {
 		return nil, e
 	}
-	if !g.drawer && s.draftDeskTools == nil {
-		for _, op := range q.Operations {
-			if op.Op == "link_anchor" || op.Op == "upsert_term_card" {
-				return nil, canvas.ErrStudyInvalid
+	for i := range q.Operations {
+		op := &q.Operations[i]
+		if op.Op != "link_anchor" {
+			continue
+		}
+		current := s.canvasForDesk(g.Kind, g.ID)
+		for _, l := range []*canvas.Locator{op.Source, op.Target} {
+			if l != nil && l.CanvasID == current {
+				l.CanvasID = ""
 			}
+		}
+		if op.Source == nil || op.Source.CanvasID != "" {
+			return nil, canvas.ErrStudyInvalid
 		}
 	}
 	if g.External {
@@ -442,6 +450,14 @@ func (s *Server) stageDeskDraft(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 	}
 	if g.drawer {
+		if r.URL.Query().Get("handout") == "1" {
+			q.StageOnly = true
+			expanded, err := canvas.LayoutHandout(q.Operations)
+			if err != nil {
+				return nil, badRequest(err.Error())
+			}
+			q.Operations = expanded
+		}
 		if r.URL.Query().Get("widget") == "1" && (len(q.Operations) != 1 || q.Operations[0].Op != "add_widget_card") {
 			return nil, badRequest("不支持这种画布修改")
 		}
@@ -478,6 +494,9 @@ func (s *Server) stageDeskDraft(w http.ResponseWriter, r *http.Request, ctx cont
 		}
 	}
 	out := map[string]any{"task": g.Task}
+	if g.drawer && r.URL.Query().Get("handout") == "1" {
+		out["added"] = len(slices.DeleteFunc(slices.Clone(q.Operations), func(op canvas.DeskOperation) bool { return op.Op == "connect" }))
+	}
 	if g.Direct && !q.StageOnly {
 		result, err := s.decideDesk(ctx, g.Kind, g.ID, g.Task, "accepted")
 		if err != nil {

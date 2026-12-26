@@ -178,7 +178,7 @@ mixin StudyInteraction on EditingBase {
     }
     for (final s in ink) {
       final copy = s.withPoints(
-        s.mappedPoints((p) => p + delta),
+        s.space==InkSpace.world?s.mappedPoints((p) => p + delta):s.points,
         id: studyId(),
         layer: d.activeLayer,
         gesture: gestureIds[s.gesture],

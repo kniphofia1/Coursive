@@ -1,4 +1,6 @@
+import '../../l10n/l10n.dart';
 import 'canvas_guides.dart';
+import 'anchor_graph.dart';
 import 'package:flutter/foundation.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
@@ -250,6 +252,14 @@ mixin StudyTransforms on EditingBase {
           (e.position - drag.down).distance < drag.slop &&
           d == document &&
           d.connectionById(link.id) == link) {
+        if(link.anchorLink case final edge?){
+          final a=d.endpointBounds(link.from),b=d.endpointBounds(link.to);
+          if(a==null||b==null)return;
+          final press=canvasScope.viewport.toWorld(_surfacePoint(e.position));
+          final nearFrom=(a.center-press).distance<(b.center-press).distance;
+          final anchor=canvasScope.evidence.anchorAt(nearFrom?edge.source:edge.target,link.id);
+          if(anchor!=null)unawaited(canvasScope.evidence.focusSource(anchor));
+        }
         update(() => editingConnectionId = link.id);
       }
       return;
@@ -266,7 +276,8 @@ mixin StudyTransforms on EditingBase {
     final drop = _surfacePoint(e.position);
     if (!(Offset.zero & canvasScope.viewport.size).contains(drop)) return;
     final target = drag.resolve(drop);
-    final valid = target != null && _commitCardLink(d, card, drag, target);
+    final passage=target==null?null:d.passageViews[target.card.id]?.passageAt(canvasScope.viewport.toWorld(drop));
+    final valid = target != null && _commitCardLink(d, card, drag, target,passage);
     if (MediaQuery.disableAnimationsOf(context)) return;
     links.feedback.value = (valid
         ? canvasScope.viewport.toScreen(StudyCardTransform(target.card).edgeCenter(target.edge))
@@ -276,7 +287,7 @@ mixin StudyTransforms on EditingBase {
     }
   }
 
-  bool _commitCardLink(StudyDocument d, StudyCard card, LinkPress drag, Port target) {
+  bool _commitCardLink(StudyDocument d, StudyCard card, LinkPress drag, Port target, Locator? passage) {
     final reconnect = drag.reconnect;
     final link = reconnect?.link;
     final index = link == null ? -1 : d.connectionSlot(link.id);
@@ -295,13 +306,18 @@ mixin StudyTransforms on EditingBase {
     final toEdge = moveFrom ? drag.edge : target.edge;
     bool matches(StudyConnection c) =>
         c.from == from && c.to == to && c.fromEdge == fromEdge && c.toEdge == toEdge;
-    if (d.connectionsFor([from]).any(matches)) return false;
+    if (passage==null && d.connectionsFor([from]).any(matches)) return false;
     final id = link?.id ?? studyId();
+    final prior=link?.anchorLink;
+    final anchor=passage==null&&prior==null?null:AnchorLink(id,
+      moveFrom?passage??Locator.cardRef(from):prior?.source??Locator.cardRef(from),
+      moveFrom?prior?.target??Locator.cardRef(to):passage??Locator.cardRef(to),
+      prior?.relation??AnchorRelation.expand,prior?.preview??l10n.studyLinkTitle);
     d.checkpointConnection(id);
     if (link == null) {
-      d.connections.add(StudyConnection(id, from, to, '', fromEdge: fromEdge, toEdge: toEdge));
+      d.connections.add(StudyConnection(id, from, to, '',anchorLink:anchor, fromEdge: fromEdge, toEdge: toEdge));
     } else {
-      d.connections[index] = link.copy(from: from, to: to, fromEdge: fromEdge, toEdge: toEdge);
+      d.connections[index] = link.copy(from: from, to: to, anchorLink:anchor,fromEdge: fromEdge, toEdge: toEdge);
     }
     d.changed();
     // Keep prompt link persistence, after the drop frame and outside the input callback.
@@ -648,7 +664,14 @@ class _CardLinkPreviewPainter extends CustomPainter {
     final d = drag.document;
     Offset screen(Offset world) => world * d.zoom + d.camera;
     final fixed = screen(StudyCardTransform(drag.card!).edgeCenter(drag.edge));
-    final tip = target == null ? position : screen(StudyCardTransform(target.card).edgeCenter(target.edge));
+    var tip = target == null ? position : screen(StudyCardTransform(target.card).edgeCenter(target.edge));
+    final view=d.passageViews[target?.card.id];
+    final p=view?.passageAt((position-d.camera)/d.zoom);
+    final r=p==null?null:view?.passageRect(p);
+    if(r!=null){
+      canvas.drawRect(Rect.fromPoints(screen(r.topLeft),screen(r.bottomRight)).inflate(3),Paint()..color=accent.withValues(alpha:.2));
+      tip=screen(r.center);
+    }
     final fixedCenter = screen(drag.card!.rect.center);
     final movingCenter = target == null ? null : screen(target.card.rect.center);
     final path = drag.reconnect?.fromEnd == true

@@ -62,7 +62,9 @@ void main() {
       if (pinned) {
         await t.tap(find.byKey(const ValueKey('drawer-capsule')));
         await t.pumpAndSettle();
-        await t.tap(find.byTooltip('钉住抽屉'));
+        await t.tap(find.byKey(const ValueKey('drawer-more')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('钉住抽屉'));
         await t.pumpAndSettle();
       }
       final doc = key.currentState!.document!;

@@ -174,7 +174,7 @@ export class CanvasWorkspace {
     this.hostCall = call;
     this.policy = workspaceIntent(request.question, request.drawer);
     this.skill=request.drawer.skill;
-    this.widgetOnly=request.drawer.intent==="widget";
+    this.widgetOnly=request.drawer.intent==="widget" && this.skill!=="handout";
     const ambient=request.drawer.ambient_focus;
     this.focusId=request.drawer.chips?.findLast(c=>c.object_id && c.id!==ambient?.id)?.object_id ?? ambient?.object_id;
     this.visuals = request.drawer.allow_visuals !== false;
@@ -187,6 +187,7 @@ export class CanvasWorkspace {
       ink: this.policy.ink ? "1" : "0",
       edit: this.policy.edit ? "1" : "0",
       quiz: this.policy.quiz ? "1" : "0",
+      handout: this.skill==="handout"?"1":"0",
       widget: this.widgetOnly?"1":"0",
       auto_apply: !this.widgetOnly && !this.skill && request.drawer.auto_apply === true ? "1" : "0",
     });
@@ -371,8 +372,12 @@ export class CanvasWorkspace {
       if (!["add", "add_widget_card", "update", "remove", "connect", "disconnect", "add_quiz_card", "upsert_term_card", "link_anchor"].includes(op.op))
         throw new Error("不支持这种画布修改");
       if(op.sources && (!Array.isArray(op.sources) || op.sources.some(token=>![...this.tokens.values()].includes(token))))throw Error("引用须使用本轮证据编号");
-      if(this.skill && !["add","connect"].includes(op.op))throw Error("学习技能只允许添加草稿");
-      if(this.skill==="handout" && op.op==="add" && !evidence_ids?.length && !op.sources?.length)throw Error("请先核实每张卡片的来源");
+      const handout = this.skill === "handout";
+      if (this.skill && !(handout && op.op==="add_widget_card") && !["add","connect"].includes(op.op))
+        throw Error("学习技能只允许添加草稿");
+      if (handout && op.op==="add" && /[┌┬┐╔╦╗├┼┤└┴┘]|(?:[+][-═=]{2,}){2,}|(?:[|][^|\n]{0,16}){3,}[|]\s*\n\s*\d+\s+\d+/u.test(op.text))
+        throw Error("请把字符框图或甘特图改成窄列 Markdown 表格或交互图卡");
+      if(handout && op.op!=="connect" && !evidence_ids?.length && !op.sources?.length)throw Error("请先核实每张卡片的来源");
       if (this.widgetOnly && (args.operations.length!==1 || op.op!=="add_widget_card"))
         throw Error("本轮只能提交一张待审演示卡");
       const widget=op.op==="add_widget_card";
@@ -380,7 +385,7 @@ export class CanvasWorkspace {
       if (evidence_ids?.length) op.sources = evidence_ids.map((id) => this.token(id));
       if (widget || op.op === "add" || op.op === "add_quiz_card" || op.op === "upsert_term_card") {
         op.layer ??= map.layers.find((l) => !l.locked)?.id;
-        const focus = widget && !op.layout && cards.find(c => c.id === this.focusId);
+        const focus = widget && !handout && !op.layout && cards.find(c => c.id === this.focusId);
         op.layout = {
           origin: { x: op.x ?? this.viewport[0], y: op.y ?? this.viewport[1] },
           ...(focus ? { anchor: focus.id, side: "right" } : op.layout),

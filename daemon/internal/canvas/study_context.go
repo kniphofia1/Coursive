@@ -66,15 +66,16 @@ type StudyBlock struct {
 }
 
 type StudyConnection struct {
-	Color     uint32 `json:"color,omitempty"`
-	Direction string `json:"direction,omitempty"`
-	ShowLabel bool   `json:"show_label,omitempty"`
-	ID        string `json:"id"`
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Label     string `json:"label"`
-	FromEdge  string `json:"from_edge,omitempty"`
-	ToEdge    string `json:"to_edge,omitempty"`
+	AnchorLink *AnchorLink `json:"anchor_link,omitempty"`
+	Color      uint32      `json:"color,omitempty"`
+	Direction  string      `json:"direction,omitempty"`
+	ShowLabel  bool        `json:"show_label,omitempty"`
+	ID         string      `json:"id"`
+	From       string      `json:"from"`
+	To         string      `json:"to"`
+	Label      string      `json:"label"`
+	FromEdge   string      `json:"from_edge,omitempty"`
+	ToEdge     string      `json:"to_edge,omitempty"`
 }
 
 type StudySelection struct {

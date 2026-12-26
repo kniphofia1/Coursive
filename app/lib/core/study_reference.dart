@@ -1,3 +1,6 @@
+import 'locator.dart';
+export 'locator.dart';
+
 /// A study destination addressed by a `coursive://` or `coursive-app://` URI.
 sealed class CoursiveRef {
   const CoursiveRef();
@@ -38,6 +41,7 @@ sealed class CoursiveRef {
       }
       return LibraryRef(uri);
     }
+    if(host=='discussion'&&seg.length==3&&seg.every((s)=>s.isNotEmpty&&s.length<=1024&&!s.contains('/')))return LibraryRef(uri);
     if (host == 'slide' && seg.length >= 2) {
       final idx = int.tryParse(seg[1]);
       return idx == null
@@ -66,10 +70,22 @@ sealed class CoursiveRef {
         seg.every(
           (id) => id.isNotEmpty && id.length <= 1024 && !id.contains(RegExp(r'[\x00-\x1f]')),
         )) {
+      Locator? point;
+      if (query.containsKey('kind')) {
+        final data=<String,dynamic>{'card':seg[1],'canvas_id':seg[0],'kind':query['kind'],
+          if(query['q']!=null)'quote':query['q'],
+          for(final name in ['page','start','end','item_index','from_ms','to_ms'])
+            if(query.containsKey(name))name:int.tryParse(query[name]!)??-1,
+          if(query['rect'] case final r?)'region':r.split(',').map((v)=>double.tryParse(v)??-1).toList(),
+          if(query.containsKey('stroke'))'stroke_ids':uri.queryParametersAll['stroke'],
+        };
+        point=Locator.read(data);
+        if(point==null)return null;
+      }
       return CanvasRef(
         seg[0],
         seg[1],
-        notebook: host == 'notebook',
+        locator:point,notebook: host == 'notebook',
         ink: query['ink'] == '1',
         page: int.tryParse(query['page'] ?? ''),
         seconds: seconds,
@@ -155,6 +171,7 @@ class CanvasRef extends CoursiveRef {
   const CanvasRef(
     this.canvasId,
     this.cardId, {
+    this.locator,
     this.notebook = false,
     this.ink = false,
     this.page,
@@ -162,15 +179,30 @@ class CanvasRef extends CoursiveRef {
   });
   final String canvasId, cardId;
   final bool notebook, ink;
+  final Locator? locator;
+  factory CanvasRef.at(String canvas,Locator p)=>CanvasRef(
+    p.canvasId.isEmpty?canvas:p.canvasId,p.card,locator:p,ink:p.kind=='ink',
+    page:p.page>0?p.page:null,seconds:p.kind=='media'?p.fromMs~/1000:null);
+  Map<String,dynamic> get _coordinates {
+    final p=locator;
+    if(p==null||p.kind=='card') return const {};
+    final data=p.json();
+    return {'kind':p.kind,if(p.quote.isNotEmpty)'q':p.quote,
+      if(data['region'] case final List box)'rect':box.join(','),
+      if(p.strokeIds.isNotEmpty)'stroke':p.strokeIds,
+      for(final key in ['start','end','item_index','from_ms','to_ms','page'])
+        if(data[key]!=null)key:data[key].toString()};
+  }
   final int? page, seconds;
   String get targetId => ink ? 'ink/$cardId' : cardId;
   Uri get link => _uri('coursive');
-  Uri get external => _uri('coursive-app');
+  Uri get external => link;
   Uri _uri(String scheme) => Uri(
     scheme: scheme,
     host: notebook ? 'notebook' : 'canvas',
     pathSegments: [canvasId, cardId],
-    queryParameters: !ink && page == null && seconds == null ? null : {
+    queryParameters: !ink && page == null && seconds == null && _coordinates.isEmpty ? null : {
+      ..._coordinates,
       if (ink) 'ink': '1', if (page != null) 'page': '$page', if (seconds != null) 't': '$seconds',
     },
   );

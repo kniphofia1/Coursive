@@ -6,6 +6,7 @@ import '../plugins/canvas_fallback.dart';
 import '../plugins/selection_context.dart';
 import '../plugins/srs.dart';
 import 'study_content.dart';
+import 'anchor_graph.dart';
 
 /// The object shape this build reads and writes
 /// (`pluginfabric.CanvasSchemaVersion`).
@@ -509,11 +510,17 @@ class StudyPluginBatch {
           (item['label'] != null && item['label'] is! String)) {
         throw const FormatException('连线格式无效');
       }
+      final link=AnchorLink.read(item['anchor_link']);
+      if(item.containsKey('anchor_link')&&(link==null||link.id!=item['id']||
+        link.source.card!=item['from']||link.target.card!=item['to']||
+        link.source.canvasId.isNotEmpty||link.target.canvasId.isNotEmpty)){
+        throw const FormatException('Invalid connection anchors');
+      }
       final e = StudyConnection(
         item['id'],
         item['from'],
         item['to'],
-        item['label'] ?? '',
+        item['label'] ?? '',anchorLink:link,
       );
       if (!_idRE.hasMatch(e.id) ||
           taken(e.id) ||

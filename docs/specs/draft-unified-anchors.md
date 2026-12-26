@@ -17,9 +17,7 @@ A learner can follow a quoted passage to a definition, source or exercise and re
 
 ## Approval boundary
 
-[Spec 0052](0052-tool-registry.md) remains authoritative. The public registry exposes four scoped tools and 34 app tools. Its snapshot, digest, generated policy and parity tests are unchanged. The portable plugin uses the same public contract.
-
-The proposed revision would add `read_material_pages_batch`, `bind_canvas_course` and `request_lecture_transcribe`, extend `propose` with `link_anchor` and `upsert_term_card` and add short answers and flashcards to `create_quiz`. The [candidate schema](../../agent/scripts/fixtures/anchor-contract.mjs) and [server fixtures](../../daemon/internal/server/desk_anchor_actions_test.go) exercise the revision separately. There is no runtime switch to publish it. A maintainer must approve the change before updating the public snapshot and policy. The app's own drawer can still stage cited term and link edits.
+[Spec 0052](0052-tool-registry.md) governs the public registry. This branch proposes an additive change to the existing `propose` tool, keeping the four scoped and 34 app tool names. The app, portable plugin and MCP share [one schema](../../agent/src/tool-registry/propose.json) for `link_anchor` and `upsert_term_card`. The branch updates the snapshot, digest and [review tests](../../daemon/internal/server/desk_anchor_actions_test.go) together. Maintainer approval is pending. Adding tools for batch materials, binding and transcription or changing quiz types stays outside this revision.
 
 Anchor links and scoped terms require document version 9. The app upgrades older draft payloads on export. The daemon rejects new writes with those fields below v9. Some v9 clients predate anchors, so ordinary saves retain omitted metadata on surviving cards of the same type. A reviewed undo can still remove the link.
 

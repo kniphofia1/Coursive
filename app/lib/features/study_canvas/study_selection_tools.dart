@@ -1,3 +1,4 @@
+import 'anchor_graph.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import '../../core/api.dart';
@@ -236,11 +237,10 @@ mixin StudySelectionTools on EditingBase {
     final d = document!, edit = d.edit, bounds = regionSelection;
     if (bounds == null) throw FormatException(l10n.studySelectionEmpty);
     final sources = await selectionSources(canvasScope.drawer.selectedQuery());
-    checkSelectionEdit(d, edit, added: 2);
+    checkSelectionEdit(d, edit, added: 0);
     if (sources.isEmpty) throw FormatException(l10n.studySelectionEmpty);
     if (linkStart == null) {
       linkStart = sources;
-      linkStartBounds = bounds;
       toast(l10n.studyLinkPending);
       return;
     }
@@ -250,22 +250,28 @@ mixin StudySelectionTools on EditingBase {
     if (!linkStart!.every(exists)) {
       throw FormatException(l10n.studySelectionChanged);
     }
-    StudyCard endpoint(Rect at, List<StudyAnchor> targets) => StudyCard(
-      id: studyId(),
-      type: 'knowledge',
-      layer: d.activeLayer,
-      rect: Rect.fromLTWH(at.right + 24, at.top, 280, 180),
-      title: l10n.studyLinkTitle,
-      blocks: [StudyBlock(type: 'paragraph', text: l10n.studyLinkDescription)],
-      sources: targets,
-    );
-    final a = endpoint(linkStartBounds!, sources), b = endpoint(bounds, linkStart!);
+    final links=<StudyConnection>[];
+    for(final left in linkStart!){
+      for(final right in sources){
+        Locator local(StudyAnchor a){
+          final point=Locator.legacy(a);
+          final s=d.strokeById(point.card);
+          final layer=d.cardById(point.card)?.layer??s?.layer;
+          if(layer==null||!d.editable(layer)||point.strokeIds.any((id)=>!d.editable(d.strokeById(id)?.layer??'')))throw FormatException(l10n.studyLocked);
+          return Locator.read({...point.json(),'canvas_id':''})!;
+        }
+        final from=local(left),to=local(right);
+        if(from.card==to.card)continue;
+        final id=studyId();
+        links.add(StudyConnection(id,from.card,to.card,l10n.studyLinkTitle,
+          anchorLink:AnchorLink(id,from,to,AnchorRelation.compare,l10n.studyLinkTitle)));
+      }
+    }
+    if(links.isEmpty||links.length+d.connections.length>4000)throw FormatException(l10n.studySelectionEmpty);
     d.checkpoint();
-    d.cards.addAll([a, b]);
-    d.connections.add(StudyConnection(studyId(), a.id, b.id, l10n.studyLinkTitle));
+    d.connections.addAll(links);
     d.changed();
-    linkStart = null;
-    linkStartBounds = null;
+    linkStart=null;
     await canvasScope.mount.flush();
   }
 
@@ -309,7 +315,7 @@ mixin StudySelectionTools on EditingBase {
   @override
   Future<void> copyInk() async {
     final d = document!;
-    final ink = detail.strokeIds.map(d.strokeById).whereType<StudyStroke>().where(d.strokeVisible).toList();
+    final ink = detail.strokeIds.map(d.strokeById).whereType<StudyStroke>().where(d.strokeVisible).map(d.worldStroke).toList();
     if (ink.isEmpty) throw FormatException(l10n.studySelectionEmpty);
     final bounds = ink.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)).inflate(8);
     final panel = canvasScope.drawer.panelKey.currentState;
@@ -320,7 +326,7 @@ mixin StudySelectionTools on EditingBase {
   @override
   Future<void> editSelectedShape() async {
     final d = document!, edit = d.edit;
-    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id)).toList();
+    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id)).map(d.worldStroke).toList();
     if (ink.isEmpty ||
         ink.map((s) => s.gesture).toSet().length != 1 ||
         ink.any((s) => !d.editable(s.layer))) {
@@ -361,7 +367,7 @@ mixin StudySelectionTools on EditingBase {
     );
     d.checkpoint();
     d.strokes.removeWhere((s) => s.gesture == original.gesture);
-    final chunks = StudyDocument.chunks(replacement);
+    final chunks = StudyDocument.chunks(d.storeStroke(replacement));
     d.strokes.addAll(chunks);
     d.changed();
     update(() {
@@ -378,7 +384,7 @@ mixin StudySelectionTools on EditingBase {
   @override
   Future<void> recognizeSelectedInk() async {
     final d = document!, edit = d.edit;
-    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id) && d.strokeVisible(s)).toList();
+    final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id) && d.strokeVisible(s)).map(d.worldStroke).toList();
     if (ink.isEmpty) throw FormatException(l10n.studySelectionEmpty);
     final query = <String, dynamic>{
       'objects': <String>[],

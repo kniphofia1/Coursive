@@ -87,10 +87,13 @@ void main() {
       final stroke = (data['strokes'] as List).single as Map;
       expect(stroke['id'], 'pen-1');
       expect(stroke['gesture'], 'gesture-1');
-      expect(stroke['points'], [
-        [20, 30, .2],
-        [22.1, 31, .9],
-      ]);
+      expect(stroke['space'],'pdf_page_norm');
+      expect(stroke['margin_domain'],isTrue);
+      final world=document.worldStroke(document.strokes.single);
+      for(final (i,p) in world.points.indexed){
+        expect((p.p-[const Offset(20,30),const Offset(22.1,31)][i]).distance,lessThan(1e-8));
+        expect(p.pressure,[.2,.9][i]);
+      }
     },
   );
 

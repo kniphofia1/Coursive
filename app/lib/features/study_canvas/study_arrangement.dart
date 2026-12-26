@@ -118,31 +118,26 @@ bool _place(
       );
     }
   }
+  // World annotations on ordinary shapes travel with the shape's origin.
+  // Paper samples are immutable and never enter this world-space operation.
+  for(final e in changes.entries){
+    final c=e.key;
+    if(c.markdownReader||c.type=='pdf'||c.type=='pdfdoc')continue;
+    final next=c.copy()..rect=e.value;
+    final delta=StudyCardTransform(next).toWorld(Offset.zero)-StudyCardTransform(c).toWorld(Offset.zero);
+    for(final s in d.inkOnCard(c.id).where((s)=>s.space==InkSpace.world)){
+      free[s]=s.withPoints(s.mappedPoints((p)=>p+delta));
+    }
+  }
   if (changes.isEmpty && free.isEmpty) return false;
-  final attached = d.selectedInk({
-    for (final c in changes.keys) c.id,
-  }, const {});
-  d.checkpointTransform(
-    [for (final c in changes.keys) captureTransform(c)],
-    [...attached, ...free.keys],
-  );
-  final translation = <String, Offset>{};
+  d.checkpointTransform([for(final c in changes.keys)captureTransform(c)],free.keys.toList());
   for (final entry in changes.entries) {
     final card = entry.key;
     final transform = StudyCardTransform(card);
-    final origin = transform.toWorld(Offset.zero);
+
     if (card.derivedAsideCard) card.settledPlacement = true;
     card.expandedH = transform.expandedHeightForFrame(entry.value);
     card.rect = entry.value;
-    translation[card.id] = transform.toWorld(Offset.zero) - origin;
-  }
-  for (final stroke in attached) {
-    final delta = translation[stroke.anchor]!;
-    if (delta.distanceSquared > 1e-14) {
-      d.strokes[d.strokeSlot(stroke.id)] = stroke.withPoints(
-        stroke.mappedPoints((p) => p + delta),
-      );
-    }
   }
   for (final entry in free.entries) {
     d.strokes[d.strokeSlot(entry.key.id)] = entry.value;

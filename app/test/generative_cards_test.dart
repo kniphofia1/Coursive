@@ -82,6 +82,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(plus);
       await t.pumpAndSettle();
+      await t.tap(find.text(l10n.drawerManageShortcuts));
+      await t.pumpAndSettle();
       await t.tap(find.text(l10n.drawerNewShortcut));
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextFormField).first, 'Recap');
@@ -95,7 +97,7 @@ void main() {
       expect(find.text('Recap'), findsOneWidget);
       await t.tap(find.text(l10n.commonSave).last);
       await t.pumpAndSettle();
-      final shortcut = (await readShortcuts(drawer.canvas)).single;
+      final shortcut = (await readShortcuts(drawer.canvas)).singleWhere((s)=>s['label']=='Recap');
       expect(shortcut['label'], 'Recap');
       await t.ensureVisible(find.text('Recap'));
       await t.pumpAndSettle();
@@ -305,6 +307,8 @@ void main() {
       expect(validShortcut(row), isTrue);
       expect(validShortcut({...row, 'promptTemplate': '界' * 2001}), isFalse);
       expect(await writeShortcuts('A', [row]), isTrue);
+      expect(await readShortcuts('B'), defaultShortcuts());
+      await writeShortcuts('B',[]);
       expect(await readShortcuts('B'), isEmpty);
       expect(await readShortcuts('A'), [row]);
       final doc = board(), target = board().cards.first;
@@ -367,7 +371,7 @@ void main() {
         },
       ], null);
       await t.pumpAndSettle();
-      expect(find.text(l10n.drawerDemo), findsOneWidget);
+      expect(find.text(l10n.drawerDemo), findsNothing);
       await t.ensureVisible(find.text('Collect'));
       await t.pumpAndSettle();
       await t.tap(find.text('Collect'));

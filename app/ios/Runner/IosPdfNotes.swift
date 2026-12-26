@@ -47,6 +47,33 @@ private struct PageLayout {
     }
 }
 
+// Keep the editable /InkList. PDFKit asks the annotation for its
+// appearance when serializing a newly created annotation.
+private final class PressureInk: PDFAnnotation {
+    var samples: [CGPoint] = []
+    var pressure: [CGFloat] = []
+    var square = false
+
+    override func draw(with box: PDFDisplayBox, in context: CGContext) {
+        guard samples.count > 1, pressure.count == samples.count, let border = border else {
+            super.draw(with: box, in: context)
+            return
+        }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.setStrokeColor(color.cgColor)
+        context.setLineCap(square ? .square : .round)
+        context.setLineJoin(.round)
+        for i in 1..<samples.count {
+            let p = pressure[i-1] + pressure[i]
+            context.setLineWidth(border.lineWidth * (0.35 + 0.325 * p))
+            context.move(to: samples[i-1])
+            context.addLine(to: samples[i])
+            context.strokePath()
+        }
+    }
+}
+
 final class IosPdfNotes {
     private let queue = OperationQueue()
     private var requests = [Int: BlockOperation]()
@@ -140,7 +167,10 @@ final class IosPdfNotes {
                             guard [.moveToPoint, .addLineToPoint].contains(e.type) else { return }
                             points.append(layout.normalized(CGPoint(x: e.points[0].x + mark.bounds.minX, y: e.points[0].y + mark.bounds.minY)))
                         }
-                        strokes.append(["page": i+1, "index": j, "points": points, "argb": attribute(mark,"CoursiveARGB") ?? 0xff1f3b91,
+                        let id=(mark.value(forAnnotationKey:PDFAnnotationKey(rawValue:"/NM")) as? String)?.replacingOccurrences(of:"coursive:",with:"") ?? "pdf-\(i)-\(j)"
+                        strokes.append(["page": i+1, "index": j, "points": points,
+                                        "id":id,"gesture":mark.value(forAnnotationKey:PDFAnnotationKey(rawValue:"/CoursiveGesture")) as? String ?? id,
+                                        "pressure":mark.value(forAnnotationKey:PDFAnnotationKey(rawValue:"/CoursivePressure")) as? [NSNumber] ?? [], "argb": attribute(mark,"CoursiveARGB") ?? 0xff1f3b91,
                                         "width": attribute(mark,"CoursiveWidth") ?? 0.003, "square": attribute(mark,"CoursiveSquare")?.boolValue ?? false,
                                         "marker": attribute(mark,"CoursiveMarker")?.boolValue ?? false])
                     }
@@ -159,7 +189,11 @@ final class IosPdfNotes {
                 page.setBounds(layout.expanded(newMargin), for: .mediaBox)
                 page.setBounds(layout.expanded(newMargin), for: .cropBox)
             }
-            if edit["replaceInk"] as? Bool == true { page.annotations.filter(managed).forEach(page.removeAnnotation) }
+            let ids=Set((edit["strokes"] as? [[String:Any]] ?? []).compactMap { $0["id"] as? String }.map { "coursive:"+$0 })
+            for mark in page.annotations where managed(mark) {
+                let name=mark.value(forAnnotationKey:PDFAnnotationKey(rawValue:"/NM")) as? String ?? ""
+                if edit["replaceInk"] as? Bool == true || ids.contains(name) { page.removeAnnotation(mark) }
+            }
         }
         for stroke in strokes {
             guard let n = stroke["page"] as? Int, (1...doc.pageCount).contains(n), let page = working.page(at: n-1) else { throw NativeFailure.limit }
@@ -193,7 +227,19 @@ final class IosPdfNotes {
             return layout.point(pair[0],pair[1])
         }
         let bounds = layout.expanded(margin)
-        let mark = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        let mark = PressureInk(bounds: bounds, forType: .ink, withProperties: nil)
+        if let id=stroke["id"] as? String {
+            mark.setValue("coursive:"+id, forAnnotationKey:PDFAnnotationKey(rawValue:"/NM"))
+            mark.setValue(stroke["gesture"] as? String ?? id, forAnnotationKey:PDFAnnotationKey(rawValue:"/CoursiveGesture"))
+        }
+        if let pressure=stroke["pressure"] as? [NSNumber], pressure.count==pairs.count {
+            if stroke["marker"] as? Bool != true {
+                mark.samples = points
+                mark.square = stroke["square"] as? Bool ?? false
+                mark.pressure = pressure.map { CGFloat(min(1, max(0, $0.doubleValue))) }
+            }
+            mark.setValue(pressure, forAnnotationKey:PDFAnnotationKey(rawValue:"/CoursivePressure"))
+        }
         let path = UIBezierPath()
         for (i,p) in points.enumerated() {
             let relative = CGPoint(x: p.x - bounds.minX, y: p.y - bounds.minY)

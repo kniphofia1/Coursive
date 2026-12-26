@@ -30,7 +30,7 @@ enum RecoveryBaseRead { reopenedDraft, rejectedSave }
 
 enum CanvasEdgePanel { label, color, direction }
 
-typedef CanvasMarkdownMark = ({StudyAnchor anchor, bool highlight, String? term});
+typedef CanvasMarkdownMark = ({StudyAnchor anchor, bool highlight, String? term,String? style});
 
 const double cardHeaderHeight = 36;
 

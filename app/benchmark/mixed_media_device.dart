@@ -190,7 +190,7 @@ class _ProbeState extends State<_DeviceProbe> {
         prev = pos;
       }
       final originalCount = pdf.strokes.length;
-      pdf.strokes.add(DockStroke(1, ink));
+      pdf.strokes.add(StudyStroke.pdf(1, ink));
       await pdf.save();
       await pdf.close();
       pdf = null;
@@ -202,7 +202,7 @@ class _ProbeState extends State<_DeviceProbe> {
       if (restored.length != ink.length ||
           List.generate(
             ink.length,
-            (i) => (restored[i] - ink[i]).distance,
+            (i) => (restored[i].p - ink[i]).distance,
           ).any((d) => d > .0001)) {
         throw StateError('PDF coordinates changed');
       }

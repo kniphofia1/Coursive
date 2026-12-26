@@ -1,4 +1,5 @@
 import 'canvas_config.dart';
+import 'drawer_topics.dart';
 import 'canvas_ports.dart';
 import 'study_drawer_view.dart';
 import 'study_drawer_workspace.dart';
@@ -17,7 +18,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:path/path.dart' as file_path;
-import 'package:provider/provider.dart';
 
 import 'study_attachment.dart';
 import 'study_document.dart';
@@ -29,7 +29,7 @@ class CanvasDrawer extends StatefulWidget {
   @override State<CanvasDrawer> createState() => CanvasDrawerState();
 }
 
-class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProviderStateMixin, CanvasDrawerView<CanvasDrawer>, CanvasDrawerWorkspace<CanvasDrawer> {
+class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProviderStateMixin, CanvasDrawerView<CanvasDrawer>, CanvasDrawerWorkspace<CanvasDrawer>, DrawerTopics<CanvasDrawer> {
   @override CanvasScope get owner => widget.owner;
   @override late final Api api;
   @override late final String canvas, workspace;
@@ -50,19 +50,6 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
   @override void selectStudyMode(String mode) => setState(() => studyMode = mode);
   @override bool localVisuals = true, localAutoApply = false;
   @override final activityExpanded = <String>{};
-  @override bool get visuals => context.read<UiPrefs?>()?.drawerVisuals ?? localVisuals;
-  @override bool get autoApply => context.read<UiPrefs?>()?.drawerAutoApply ?? localAutoApply;
-  @override void setVisuals(bool on) {
-    context.read<UiPrefs?>()?.update((p) => p.drawerVisuals = on);
-    setState(() => localVisuals = on);
-  }
-
-  @override void toggleDelivery() {
-    final on = !autoApply;
-    context.read<UiPrefs?>()?.update((p) => p.drawerAutoApply = on);
-    setState(() => localAutoApply = on);
-  }
-
   @override Future<void> undoQuiz(Map turn, Map quiz) async {
     try {
       final result = await api.post('${api.canvasPath(canvas)}/workspace-quiz/undo', {
@@ -644,7 +631,9 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       owner.toast(l10n.attUpload);
       return;
     }
-    final files = List.of(retryTurn == null ? core.files : (retryTurn['files'] as List? ?? []));
+    final digest = intent == 'digest' || retryTurn?['digest'] == true && retryTurn?['question'] == preset;
+    if (digest) intent = 'digest';
+    final files = digest ? const [] : List.of(retryTurn == null ? core.files : (retryTurn['files'] as List? ?? []));
     final question = (preset ?? input.text).trim();
     if (question.isEmpty || busy || binding > 0) return;
     try {
@@ -663,18 +652,18 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       shortcut ??= retry?.shortcut;
     }
     final draft = input.text;
-    final focus = retryTurn == null
+    final focus = digest ? <Map<String, dynamic>>[] : retryTurn == null
         ? List.of(chips)
         : [
             for (final c in (retryTurn['chips'] as List? ?? []).whereType<Map>())
               Map<String, dynamic>.from(c),
           ];
-    final ambient = retryTurn == null ? ambientFocus : retryTurn['ambient_focus'];
-    final useVisuals = visuals;
-    final mode = intent == 'hint' ? 'socratic' : intent == 'quiz' ? 'quiz' : intent != null || retryTurn != null ? 'chat' : studyMode;
+    final ambient = digest ? null : retryTurn == null ? ambientFocus : retryTurn['ambient_focus'];
+    final useVisuals = !digest && visuals;
+    final mode = studyMode=='handout' && (intent=='widget'||shortcut?['outputMode']=='widget') ? 'handout' : intent == 'hint' ? 'socratic' : intent == 'quiz' ? 'quiz' : intent != null || retryTurn != null ? 'chat' : studyMode;
     final apply = autoApply && mode == 'propose';
     if ((studyMode=='chat'||studyMode=='socratic') && (intent=='widget'||shortcut?['outputMode']=='widget')) return;
-    final inheriting = retryTurn == null ? List.of(copied) : <Map<String, dynamic>>[];
+    final inheriting = retryTurn == null && !digest ? List.of(copied) : <Map<String, dynamic>>[];
     final receiptTurn = retryTurn ?? turns.lastOrNull;
     final receipts = {
       for (final a in (receiptTurn?['attachments'] as List? ?? []).whereType<Map>())
@@ -733,6 +722,8 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       final id = reuse ? retryTurn['id'] as String : studyId();
       final next = <String, dynamic>{
         'id': id,
+        'topicId':retryTurn?['topicId']??(intent=='digest'?turns.last['topicId']:topicFor(turns,archived,ambient,question,id)),
+        if(intent=='digest')'digest':true,
         'question': question,
         'answer': '',
         'state': interrupted ? 'cancelled' : 'preparing',
@@ -787,7 +778,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
         rethrow;
       }
       if (!mounted) return;
-      if (retryTurn == null) core.sentFiles(api, session);
+      if (retryTurn == null && !digest) core.sentFiles(api, session);
       pending = next;
       turns = updated;
       rememberShortcut(id, intent, shortcut);

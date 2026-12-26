@@ -212,7 +212,7 @@ void main() {
     final papers = StudyCanvasPapers(), pdf = _RetryPaper();
     final lease = papers.acquire('source', 'notes', () async => pdf);
     await lease.document;
-    pdf.strokes.add(DockStroke(1, [Offset.zero, const Offset(.5, .5)]));
+    pdf.strokes.add(StudyStroke.pdf(1, [Offset.zero, const Offset(.5, .5)]));
     await lease.release();
     expect(await papers.flushIdle(), isFalse);
     expect(pdf.cache.existsSync(), isTrue);
@@ -240,7 +240,7 @@ void main() {
     final first = acquire(), second = acquire();
     final pdf = await first.document;
     expect(await second.document, same(pdf));
-    pdf.strokes.add(DockStroke(1, [Offset.zero, const Offset(.3, .6)]));
+    pdf.strokes.add(StudyStroke.pdf(1, [Offset.zero, const Offset(.3, .6)]));
     await first.release();
     expect(pdf.cache.existsSync(), isTrue);
     await second.release();
@@ -598,7 +598,7 @@ void main() {
     final mark = pdf.strokes.single;
     expect(mark.marker && mark.square, isTrue);
     expect(
-      mark.argb,
+      mark.color,
       const Color(0xffffd34f).withValues(alpha: .35).toARGB32(),
     );
     expect(mark.width, greaterThan(.003));
@@ -683,8 +683,8 @@ void main() {
     expect(activeScroll.pixels, closeTo(savedOffset, 1));
     expect(pdf.strokes, hasLength(3));
     expect(pdf.strokes.last.page, reference.page);
-    expect(pdf.strokes.last.points.first, reference.points.first);
-    expect(pdf.strokes.last.points.last, reference.points.last);
+    expect(pdf.strokes.last.points.first.p, reference.points.first.p);
+    expect(pdf.strokes.last.points.last.p, reference.points.last.p);
     await t.pump(const Duration(milliseconds: 160));
     final a = await t.startGesture(center - const Offset(60, 0), pointer: 51);
     final b = await t.startGesture(center + const Offset(60, 0), pointer: 52);

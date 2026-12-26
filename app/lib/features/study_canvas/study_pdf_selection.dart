@@ -23,14 +23,14 @@ Widget passageSelectionToolbar(
   BuildContext source,
   SelectionContext? selection,
   TextSelectionToolbarAnchors anchors,
-  List<ContextMenuButtonItem> actions,
+  List<ContextMenuButtonItem> actions,{List<Widget> leading=const []}
 ) {
   final scope = PluginViewPatchScope.maybeOf(source);
   final registry = source.read<UiSlotRegistry?>();
-  Widget builtins() => AdaptiveTextSelectionToolbar.buttonItems(
+  Widget builtins() => AdaptiveTextSelectionToolbar(
     key: selection == null ? null : ValueKey('selection-actions/${selection.cardId}'),
     anchors: anchors,
-    buttonItems: actions,
+    children:[...leading,...AdaptiveTextSelectionToolbar.getAdaptiveButtons(source,actions)],
   );
   if (selection == null || registry == null || scope == null) return builtins();
   return ListenableBuilder(
@@ -44,6 +44,7 @@ Widget passageSelectionToolbar(
           key: ValueKey('selection-actions/${selection.cardId}'),
           anchors: anchors,
           children: [
+            ...leading,
             ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(context, actions),
             for (final slot in slots)
               ConstrainedBox(

@@ -205,7 +205,7 @@ void main() {
         } else {
           expect(actual.strokes.length, 2);
           expect(
-            actual.strokes
+            actual.strokes.map(actual.worldStroke)
                 .expand((s) => s.points)
                 .any((p) => (p.p.dx - 400).abs() < 15),
             false,
@@ -219,7 +219,7 @@ void main() {
           kind: ui.PointerDeviceKind.stylus,
         );
         await t.pumpAndSettle();
-        expect(actual.strokes.any((s) => s.points.first.p.dx >= 600), true);
+        expect(actual.strokes.map(actual.worldStroke).any((s) => s.points.first.p.dx >= 600-1e-7), true);
         await key.currentState!.flush();
         expect(
           StudyDocument.fromJson(api.doc).strokes.length,

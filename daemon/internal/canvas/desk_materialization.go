@@ -6,6 +6,9 @@ import (
 	"unicode/utf8"
 )
 
+// Quiz layout runs before the practice blocks are materialized.
+const QuizCardWidth, QuizCardHeight = 540, 480
+
 func NormalizeDeskOperations(d *DeskDraft, version int) error {
 	d.Materialization = version
 	d.Operations = slices.Clone(d.Operations)
@@ -63,6 +66,9 @@ func NormalizeDeskOperations(d *DeskDraft, version int) error {
 				return ErrStudyInvalid
 			}
 		case "add_quiz_card":
+			if op.Layout != nil {
+				op.Width, op.Height = QuizCardWidth, QuizCardHeight
+			}
 			if op.QuizID == "" || op.Path != "" || op.LectureID != "" || len(op.Verified) > 0 {
 				return ErrStudyInvalid
 			}

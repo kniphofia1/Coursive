@@ -233,8 +233,10 @@ void main() {
       };
     await fixture.open(t, api);
     await show(t);
+    await t.tap(byKey('study-skills'));
+    await t.pumpAndSettle();
     await t.tap(byKey('drawer-visuals'));
-    await t.pump();
+    await t.pumpAndSettle();
     await query(t, '扫描页里写了什么？');
     await t.pumpAndSettle();
     final id = api.request!['turn_id'];
@@ -413,7 +415,9 @@ void main() {
       await t.pumpAndSettle();
       expect(byKey('canvas-drawer'), findsNothing);
       await show(t);
-      await t.tap(find.byTooltip('钉住抽屉'));
+      await t.tap(byKey('drawer-more'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('钉住抽屉'));
       await t.pumpAndSettle();
       await t.tapAt(const Offset(760, 540));
       await t.pumpAndSettle();
@@ -804,7 +808,9 @@ void main() {
         await t.pumpAndSettle();
         await show(t);
         if (pin) {
-          await t.tap(find.byTooltip('钉住抽屉'));
+          await t.tap(byKey('drawer-more'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('钉住抽屉'));
           await t.pumpAndSettle();
         }
         await query(t, 'source');

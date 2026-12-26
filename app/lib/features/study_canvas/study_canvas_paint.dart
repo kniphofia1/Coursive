@@ -117,7 +117,7 @@ class CanvasInkScene extends CustomPainter {
   ) {
     final visible = <(StudyStroke, bool)>[];
     for (final stroke in strokes) {
-      if (!d.strokeVisible(stroke)) continue;
+      if (!d.strokeVisible(stroke) || d.strokeById(stroke.id)?.space==InkSpace.markdown) continue;
       final card = d.cardById(stroke.anchor);
       if (inlinePDF &&
           card != null &&

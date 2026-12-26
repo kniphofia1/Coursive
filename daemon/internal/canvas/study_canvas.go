@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -47,10 +48,12 @@ type StudySection struct {
 }
 
 type StudyObject struct {
-	Section   *StudySection `json:"section,omitempty"`
-	SectionID string        `json:"section_id,omitempty"`
-	Portal    string        `json:"portal,omitempty"`
-	MediaRef  *MediaRef     `json:"media_ref,omitempty"`
+	PaperWidth   float64           `json:"paper_width,omitempty"`
+	ReadingMarks []json.RawMessage `json:"reading_marks,omitempty"`
+	Section      *StudySection     `json:"section,omitempty"`
+	SectionID    string            `json:"section_id,omitempty"`
+	Portal       string            `json:"portal,omitempty"`
+	MediaRef     *MediaRef         `json:"media_ref,omitempty"`
 	// Store extension records verbatim, including fields from newer peers.
 	AnchorLinks     []json.RawMessage        `json:"anchor_links,omitempty"`
 	TermScope       string                   `json:"term_scope,omitempty"`
@@ -96,16 +99,18 @@ type StudyObject struct {
 }
 
 type StudyStroke struct {
-	ID      string       `json:"id"`
-	Layer   string       `json:"layer"`
-	Anchor  string       `json:"anchor,omitempty"`
-	Tool    string       `json:"tool"`
-	Color   uint32       `json:"color"`
-	Width   float64      `json:"width"`
-	Points  [][3]float64 `json:"points"`
-	Gesture string       `json:"gesture,omitempty"`
-	Page    int          `json:"page,omitempty"`
-	Brush   *StudyBrush  `json:"brush,omitempty"`
+	Space        string       `json:"space,omitempty"`
+	MarginDomain bool         `json:"margin_domain,omitempty"`
+	ID           string       `json:"id"`
+	Layer        string       `json:"layer"`
+	Anchor       string       `json:"anchor,omitempty"`
+	Tool         string       `json:"tool"`
+	Color        uint32       `json:"color"`
+	Width        float64      `json:"width"`
+	Points       [][3]float64 `json:"points"`
+	Gesture      string       `json:"gesture,omitempty"`
+	Page         int          `json:"page,omitempty"`
+	Brush        *StudyBrush  `json:"brush,omitempty"`
 }
 
 // StudyDocument is a lecture-local vector document, not a Markdown note. See spec 0019.
@@ -198,6 +203,7 @@ const MaxStudyStrokes = 30000
 
 const StudyPositionLockFormat = 8
 
+const StudyInkFormat = 10
 const DeskDecisionFormat = 9
 const StudyAnchorFormat = 9
 
@@ -215,7 +221,7 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 			return ErrStudyInvalid
 		}
 	}
-	if (d.Version < 1 || d.Version > DeskDecisionFormat) || d.Revision < 0 {
+	if (d.Version < 1 || d.Version > StudyInkFormat) || d.Revision < 0 {
 		return invalid("版本")
 	}
 	if len(d.Layers) < 1 || len(d.Layers) > 32 || len(d.Objects) > MaxStudyObjects || len(d.Strokes) > MaxStudyStrokes {
@@ -264,6 +270,23 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 		}
 		if a.Type != "widget" && a.Format != "" && (a.Type != "text" || (a.Format != "text" && a.Format != "markdown")) {
 			return invalid("卡片文字格式")
+		}
+		if a.PaperWidth != 0 && (!finite(a.PaperWidth) || a.PaperWidth < 240 || a.PaperWidth > 2400) || len(a.ReadingMarks) > 4096 {
+			return invalid("排版或标记")
+		}
+		for _, raw := range a.ReadingMarks {
+			var mark struct {
+				Style  string      `json:"style"`
+				Anchor StudyAnchor `json:"anchor"`
+			}
+			if d.Version < 10 || len(raw) > 32000 || json.Unmarshal(raw, &mark) != nil || mark.Anchor.ObjectID != a.ID || mark.Anchor.Quote == "" {
+				return invalid("阅读标记")
+			}
+			switch mark.Style {
+			case "yellow", "green", "blue", "purple", "underline", "strike":
+			default:
+				return invalid("阅读标记样式")
+			}
 		}
 		if a.PositionLocked && d.Version < StudyPositionLockFormat {
 			return invalid("卡片位置锁定需要画布格式 8")
@@ -343,7 +366,16 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 	}
 	n := 0
 	for _, a := range d.Strokes {
-		if !ValidStudyID(a.ID) || ids[a.ID] || !layers[a.Layer] || a.Width < 0.1 || a.Width > 200 || !finite(a.Width) || (a.Tool != "pen" && a.Tool != "highlighter") || len(a.Points) < 1 {
+		switch a.Space {
+		case "", "world":
+		case "pdf_page_norm", "md_doc_local":
+			if d.Version < StudyInkFormat || a.Anchor == "" || (a.Space == "pdf_page_norm" && (a.Page < 1 || a.Page > 5000)) || (a.Space == "md_doc_local" && a.Page != 0) {
+				return invalid("批注空间")
+			}
+		default:
+			return invalid("笔迹空间")
+		}
+		if !ValidStudyID(a.ID) || ids[a.ID] || !layers[a.Layer] || (a.Width < 0.1 && a.Space != "pdf_page_norm" && a.Space != "md_doc_local") || a.Width <= 0 || a.Width > 200 || !finite(a.Width) || (a.Tool != "pen" && a.Tool != "highlighter") || len(a.Points) < 1 {
 			return invalid("笔迹")
 		}
 		if a.Anchor != "" && !objects[a.Anchor] {
@@ -405,8 +437,14 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 		return false
 	}
 	for _, c := range d.Connections {
-		if !ValidStudyID(c.ID) || ids[c.ID] || !objects[c.From] || !objects[c.To] || c.From == c.To || len(c.Label) > 960 {
+		// A deleted stroke remains an explicitly stale locator until undo or rebind.
+		sourceInk := c.AnchorLink != nil && c.AnchorLink.Source.Kind == "ink" && slices.Contains(c.AnchorLink.Source.StrokeIDs, c.From)
+		targetInk := c.AnchorLink != nil && c.AnchorLink.Target.Kind == "ink" && slices.Contains(c.AnchorLink.Target.StrokeIDs, c.To)
+		if !ValidStudyID(c.ID) || ids[c.ID] || (!objects[c.From] && !sourceInk) || (!objects[c.To] && !targetInk) || c.From == c.To || len(c.Label) > 960 {
 			return invalid("知识关联")
+		}
+		if a := c.AnchorLink; a != nil && (d.Version < StudyInkFormat || !a.Valid() || a.ID != c.ID || a.Source.Card != c.From || a.Target.Card != c.To || a.Source.CanvasID != "" || a.Target.CanvasID != "") {
+			return invalid("连线定位")
 		}
 		if !validEdge(c.FromEdge) || !validEdge(c.ToEdge) || (c.FromEdge == "") != (c.ToEdge == "") {
 			return invalid("连线端点")

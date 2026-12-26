@@ -21,109 +21,20 @@ Rect studyOriginalPaper(StudyCard card, double aspect) {
   );
 }
 
-StudyStroke _reanchor(
-  StudyStroke s,
-  String anchor,
-  int page,
-  Rect from,
-  Rect to,
-) {
-  final sx = to.width / from.width, sy = to.height / from.height;
-  return StudyStroke(
-    id: s.id,
-    layer: s.layer,
-    anchor: anchor,
-    page: page,
-    gesture: s.gesture,
-    points: [
-      for (final p in s.points)
-        InkPoint(
-          Offset(
-            to.left + (p.p.dx - from.left) * sx,
-            to.top + (p.p.dy - from.top) * sy,
-          ),
-          p.pressure,
-        ),
-    ],
-    color: s.color,
-    width: s.width * math.sqrt(sx * sy),
-    tool: s.tool,
-    brush: s.brush,
-  );
-}
-
 extension StudyPDFColumn on StudyDocument {
-  void erasePDFInk(
-    StudyCard card,
-    int page,
-    double aspect,
-    List<Offset> trail,
-    Size size,
-    double radius,
-    String mode,
-  ) {
-    final paper = studyOriginalPaper(card, aspect);
-    final eraser = InkEraser(trail, size, radius, mode);
-    final next = <StudyStroke>[];
-    var touched = false;
-    for (final s in strokes) {
-      if (s.anchor != card.id ||
-          !editable(s.layer) ||
-          !(s.page == page || (s.page == 0 && card.page == page))) {
-        next.add(s);
-        continue;
-      }
-      final box = s.bounds;
-      final bounds =
-          [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight]
-              .map(card.contentPoint)
-              .map((p) => Rect.fromPoints(p, p))
-              .reduce((a, b) => a.expandToInclude(b));
-      final normalizedBounds = Rect.fromLTRB(
-        (bounds.left - paper.left) / paper.width,
-        (bounds.top - paper.top) / paper.height,
-        (bounds.right - paper.left) / paper.width,
-        (bounds.bottom - paper.top) / paper.height,
-      );
-      final fragments = eraser.clipSamples(
-        s.points,
-        position: (sample) {
-          final p = card.contentPoint(sample.p);
-          return Offset(
-            (p.dx - paper.left) / paper.width,
-            (p.dy - paper.top) / paper.height,
-          );
-        },
-        interpolate: InkPoint.lerp,
-        bounds: normalizedBounds,
-      );
-      if (fragments.length == 1 && identical(fragments.first, s.points)) {
-        next.add(s);
-        continue;
-      }
-      touched = true;
-      for (final f in fragments) {
-        next.add(
-          StudyStroke(
-            id: studyId(),
-            layer: s.layer,
-            anchor: s.anchor,
-            page: s.page,
-            color: s.color,
-            width: s.width,
-            gesture: s.gesture,
-            brush: s.brush,
-            tool: s.tool,
-            points: f,
-          ),
-        );
-      }
+  void erasePDFInk(StudyCard card,int page,double aspect,List<Offset> trail,Size size,double radius,String mode){
+    final eraser=InkEraser(trail,size,radius,mode);
+    final cut=<String,List<StudyStroke>>{};
+    for(final s in inkOnCard(card.pdfColumn.isEmpty?card.id:card.pdfColumn)){
+      if(!editable(s.layer)||s.space!=InkSpace.pdf||s.page!=page)continue;
+      final parts=eraser.clipSamples(s.points,position:(p)=>p.p,interpolate:InkPoint.lerp,bounds:s.bounds);
+      if(parts.length==1&&identical(parts.first,s.points))continue;
+      cut[s.id]=[for(final part in parts)s.withPoints(part,id:studyId())];
     }
-    if (touched) {
-      checkpoint();
-      strokes = next;
-      changed();
-    }
+    if(cut.isEmpty)return;
+    checkpoint();
+    strokes=[for(final s in strokes)if(cut.containsKey(s.id))...cut[s.id]! else s];
+    changed();
   }
 
   List<StudyCard> pdfPages(String root) =>
@@ -200,16 +111,6 @@ extension StudyPDFColumn on StudyDocument {
       );
       nextTop = after.rect.bottom + 24;
     }
-    final from = studyOriginalPaper(root, aspect),
-        to = studyOriginalPaper(card, aspect);
-    strokes = [
-      for (final s in strokes)
-        if (s.anchor == root.id &&
-            (s.page == page || (s.page == 0 && root.page == page)))
-          _reanchor(s, card.id, page, from, to)
-        else
-          s,
-    ];
     cards.add(card);
     changed();
   }
@@ -225,19 +126,6 @@ extension StudyPDFColumn on StudyDocument {
     }
     checkpoint();
     final byId = {for (final p in pages) p.id: p};
-    strokes = [
-      for (final s in strokes)
-        if (byId[s.anchor] case final StudyCard page)
-          _reanchor(
-            s,
-            root.id,
-            page.page,
-            studyOriginalPaper(page, page.pageAspect),
-            studyOriginalPaper(root, page.pageAspect),
-          )
-        else
-          s,
-    ];
     connections = [
       for (final c in connections)
         c.copy(

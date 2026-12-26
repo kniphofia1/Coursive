@@ -1,0 +1,248 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../l10n/l10n.dart';
+import '../core/study_reference.dart';
+
+class MarkdownLink {
+  const MarkdownLink(this.label, this.url);
+  final String label, url;
+  String get source =>
+      '[${label.replaceAll(RegExp(r'[\[\]\r\n\\]'), ' ')}](${url.replaceAll('(', '%28').replaceAll(')', '%29')})';
+  static MarkdownLink? clipboard(String? text) {
+    final raw = text?.trim() ?? '';
+    final match = RegExp(r'^\[([^\]\n]+)\]\(([^)\s]+)\)$').firstMatch(raw);
+    final url = match?[2] ?? raw;
+    final ref = CoursiveRef.parse(url);
+    if (ref == null) return null;
+    return MarkdownLink(match?[1] ?? (ref is CanvasRef ? ref.cardId : l10n.mdReference), url);
+  }
+}
+
+enum MarkdownOp { bold, italic, code, highlight, strike, link, h1, h2, h3, indent, outdent, newline, paste, undo, redo }
+
+TextEditingValue? markdownEdit(TextEditingValue v, MarkdownOp op, {MarkdownLink? link}) {
+  if (!v.composing.isCollapsed || !v.selection.isValid) return null;
+  final s = v.selection, raw = v.text;
+  final selected = s.textInside(raw);
+  TextEditingValue replace(int start, int end, String str, int skip, int len) => TextEditingValue(
+    text: raw.replaceRange(start, end, str),
+    selection: TextSelection(baseOffset: start + skip, extentOffset: start + skip + len),
+  );
+  if (link != null) {
+    final code = MarkdownLink(selected.isEmpty ? link.label : selected, link.url).source;
+    return replace(s.start, s.end, code, code.length, 0);
+  }
+  const tags = {
+    MarkdownOp.bold: '**',
+    MarkdownOp.italic: '*',
+    MarkdownOp.code: '`',
+    MarkdownOp.highlight: '==',
+    MarkdownOp.strike: '~~',
+  };
+  final tag = tags[op];
+  if (tag != null) {
+    if (s.textBefore(raw).endsWith(tag) && s.textAfter(raw).startsWith(tag)) {
+      return replace(s.start - tag.length, s.end + tag.length, selected, 0, selected.length);
+    }
+    return replace(s.start, s.end, '$tag$selected$tag', tag.length, selected.length);
+  }
+  final start = s.textBefore(raw).lastIndexOf('\n') + 1;
+  if (op == MarkdownOp.newline) {
+    if (!s.isCollapsed) return null;
+    final m = RegExp(r'^(\s*)(?:([-+*])|(\d{1,8})([.)]))[ \t]+(\[[ xX]\] )?(.*)$')
+        .firstMatch(raw.substring(start, s.start));
+    if (m == null) return null;
+    if (m[6]!.trim().isEmpty) return replace(start, s.start, '', 0, 0);
+    final bullet = m[2] ?? '${int.parse(m[3]!) + 1}${m[4]}';
+    final next = '\n${m[1]}$bullet ${m[5] == null ? '' : '[ ] '}';
+    return replace(s.start, s.end, next, next.length, 0);
+  }
+  if (![MarkdownOp.h1, MarkdownOp.h2, MarkdownOp.h3, MarkdownOp.indent, MarkdownOp.outdent].contains(op)) return null;
+  final lines = raw.substring(start, s.end).split('\n');
+  final result = lines.indexed
+      .map((entry) {
+        final (i, line) = entry;
+        if (i > 0 && i == lines.length - 1 && line.isEmpty) return '';
+        if (op == MarkdownOp.indent) return '  $line';
+        if (op == MarkdownOp.outdent) return line.replaceFirst(RegExp(r'^( {1,2}|\t)'), '');
+        return '${'#' * (op.index - MarkdownOp.h1.index + 1)} ${line.replaceFirst(RegExp(r'^#{1,6} '), '')}';
+      })
+      .join('\n');
+  return replace(start, s.end, result, s.isCollapsed ? result.length : 0, s.isCollapsed ? 0 : result.length);
+}
+
+class MarkdownEditing extends StatefulWidget {
+  const MarkdownEditing({
+    super.key,
+    required this.controller,
+    required this.pick,
+    required this.builder,
+    this.changed,
+    this.readOnly = false,
+  });
+  final TextEditingController controller;
+  final Future<MarkdownLink?> Function() pick;
+  final Widget Function(EditableTextContextMenuBuilder menu, ValueChanged<String> changed) builder;
+  final VoidCallback? changed;
+  final bool readOnly;
+  @override
+  State<MarkdownEditing> createState() => _MarkdownEditingState();
+}
+
+class _MarkdownEditingState extends State<MarkdownEditing> {
+  TextEditingController get c => widget.controller;
+  bool pending = false;
+  final undo = <({TextEditingValue before, TextEditingValue after})>[];
+  final redo = <({TextEditingValue before, TextEditingValue after})>[];
+  void apply(TextEditingValue value) {
+    if (value.text == c.text) return;
+    undo.add((before: c.value, after: value));
+    if (undo.length > 20) undo.removeAt(0);
+    redo.clear();
+    c.value = value;
+    widget.changed?.call();
+  }
+
+  Future<void> run(MarkdownOp op, {int trigger = 0, MarkdownLink? dropped}) async {
+    final value = c.value;
+    if (widget.readOnly || pending || !value.composing.isCollapsed || !value.selection.isValid) return;
+    if (op == MarkdownOp.redo || op == MarkdownOp.undo) {
+      final back = op == MarkdownOp.undo;
+      final item = (back ? undo : redo).removeLast();
+      (back ? redo : undo).add(item);
+      c.value = back ? item.before : item.after;
+      widget.changed?.call();
+      return;
+    }
+    if (op == MarkdownOp.link || op == MarkdownOp.paste) {
+      pending = true;
+      MarkdownLink? link;
+      String? pasted;
+      try {
+        link =
+            dropped ??
+            (op == MarkdownOp.paste
+                ? MarkdownLink.clipboard(pasted = (await Clipboard.getData(Clipboard.kTextPlain))?.text)
+                : await widget.pick());
+      } finally {
+        pending = false;
+      }
+      if (!mounted || widget.readOnly || c.text != value.text || !c.value.composing.isCollapsed) return;
+      if (link == null) {
+        if (pasted != null && pasted.isNotEmpty) {
+          apply(value.replaced(value.selection, pasted));
+        }
+        return;
+      }
+      final at = value.selection.start - trigger;
+      final v = trigger == 0
+          ? value
+          : TextEditingValue(
+              text: value.text.replaceRange(at, value.selection.start, ''),
+              selection: TextSelection.collapsed(offset: at),
+            );
+      apply(markdownEdit(v, op, link: link)!);
+    } else if (markdownEdit(value, op) case final next?) {
+      apply(next);
+    }
+  }
+
+  KeyEventResult key(FocusNode node, KeyEvent e) {
+    if (e is! KeyDownEvent || widget.readOnly || !c.value.composing.isCollapsed) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    final key = e.logicalKey;
+    MarkdownOp? op;
+    if (keys.isMetaPressed || keys.isControlPressed) {
+      op = keys.isAltPressed
+          ? {
+              LogicalKeyboardKey.digit1: MarkdownOp.h1,
+              LogicalKeyboardKey.digit2: MarkdownOp.h2,
+              LogicalKeyboardKey.digit3: MarkdownOp.h3,
+            }[key]
+          : keys.isShiftPressed
+          ? {
+              LogicalKeyboardKey.keyH: MarkdownOp.highlight,
+              LogicalKeyboardKey.keyS: MarkdownOp.strike,
+              LogicalKeyboardKey.keyZ: MarkdownOp.redo,
+            }[key]
+          : {
+              LogicalKeyboardKey.keyB: MarkdownOp.bold,
+              LogicalKeyboardKey.keyI: MarkdownOp.italic,
+              LogicalKeyboardKey.keyE: MarkdownOp.code,
+              LogicalKeyboardKey.keyK: MarkdownOp.link,
+              LogicalKeyboardKey.keyV: MarkdownOp.paste,
+              LogicalKeyboardKey.keyZ: MarkdownOp.undo,
+              LogicalKeyboardKey.keyY: MarkdownOp.redo,
+            }[key];
+      if (op == MarkdownOp.undo && (undo.isEmpty || undo.last.after.text != c.text)) return KeyEventResult.ignored;
+      if (op == MarkdownOp.redo && (redo.isEmpty || redo.last.before.text != c.text)) return KeyEventResult.ignored;
+    } else if (key == LogicalKeyboardKey.tab) {
+      op = keys.isShiftPressed ? MarkdownOp.outdent : MarkdownOp.indent;
+    } else if (key == LogicalKeyboardKey.enter &&
+        !keys.isShiftPressed &&
+        markdownEdit(c.value, MarkdownOp.newline) != null) {
+      op = MarkdownOp.newline;
+    }
+    if (op == null) return KeyEventResult.ignored;
+    run(op);
+    return KeyEventResult.handled;
+  }
+
+  void changed(String value) {
+    widget.changed?.call();
+    if (!c.value.composing.isCollapsed || !c.selection.isValid || !c.selection.isCollapsed) return;
+    final prefix = c.selection.textBefore(value);
+    if (prefix.endsWith('[[') || prefix.endsWith('@')) run(MarkdownOp.link, trigger: prefix.endsWith('@') ? 1 : 2);
+  }
+
+  Widget menu(BuildContext context, EditableTextState state) => AdaptiveTextSelectionToolbar(
+    anchors: state.contextMenuAnchors,
+    children: [
+      for (final (op, icon) in [
+        (MarkdownOp.bold, Icons.format_bold),
+        (MarkdownOp.italic, Icons.format_italic),
+        (MarkdownOp.code, Icons.code),
+        (MarkdownOp.highlight, Icons.highlight),
+        (MarkdownOp.strike, Icons.strikethrough_s),
+        (MarkdownOp.link, Icons.link),
+        (MarkdownOp.h1, Icons.looks_one_outlined),
+        (MarkdownOp.h2, Icons.looks_two_outlined),
+        (MarkdownOp.h3, Icons.looks_3_outlined),
+      ])
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon, size: 17),
+          onPressed: () {
+            state.hideToolbar();
+            run(op);
+          },
+        ),
+      ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(context, state.contextMenuButtonItems),
+    ],
+  );
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    onKeyEvent: key,
+    child: DragTarget<MarkdownLink>(
+      onWillAcceptWithDetails: (_) => !widget.readOnly && c.value.composing.isCollapsed,
+      onAcceptWithDetails: (d) {
+        final selected = c.selection;
+        final prefix = selected.isValid && selected.isCollapsed ? selected.textBefore(c.text) : '';
+        run(
+          MarkdownOp.link,
+          dropped: d.data,
+          trigger: prefix.endsWith('[[')
+              ? 2
+              : prefix.endsWith('@')
+              ? 1
+              : 0,
+        );
+      },
+      builder: (_, _, _) => widget.builder(menu, changed),
+    ),
+  );
+}

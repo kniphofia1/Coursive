@@ -720,7 +720,7 @@ func (l *Service) DecideVerifiedDeskDraft(ctx context.Context, id, task, action 
 			if op.Op == "upsert_term_card" && draft.Edits[op.ID].Card != nil {
 				patch.Fields[op.ID] = append(patch.Fields[op.ID], termUpdate(op).Fields...)
 			}
-			if op.Op == "link_anchor" && op.Source != nil {
+			if op.Op == "link_anchor" && op.Source != nil && op.Target != nil && (op.Target.CanvasID != "" || op.Source.Card == op.Target.Card) {
 				id := op.Source.Card
 				patch.Fields[id] = append(patch.Fields[id], "anchor_links")
 			}

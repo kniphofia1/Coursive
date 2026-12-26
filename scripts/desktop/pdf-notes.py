@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, RectangleObject
+from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, RectangleObject, TextStringObject
 
 
 def digest(file):
@@ -87,6 +87,16 @@ def add_stroke(writer, original, item, margin):
         NameObject("/BS"): DictionaryObject({NameObject("/W"):FloatObject(width),NameObject("/S"):NameObject("/S")}),
         NameObject("/InkList"): ArrayObject([array(v for p in points for v in p)]),
     })
+    identity = item.get("id")
+    if identity:
+        annot[NameObject("/NM")] = TextStringObject("coursive:" + identity)
+        annot[NameObject("/CoursiveGesture")] = TextStringObject(item.get("gesture") or identity)
+    pressure = item.get("pressure") or [1.0] * len(pts)
+    if len(pressure) != len(pts) or any(not 0 <= p <= 1 for p in pressure):
+        raise ValueError("笔迹压感无效")
+    if len(pressure) < len(points):
+        pressure = pressure + [pressure[-1]]
+    annot[NameObject("/CoursivePressure")] = array(pressure)
     # Explicit appearance for readers that don't synthesize ink appearances.
     from pypdf.generic import DecodedStreamObject
     appearance=DecodedStreamObject()
@@ -98,9 +108,11 @@ def add_stroke(writer, original, item, margin):
                             NameObject("/BM"): NameObject("/Darken" if marker else "/Normal")})
     appearance["/Resources"][NameObject("/ExtGState")] = DictionaryObject({NameObject("/Pen"): style})
     ops = [f"/Pen gs {rgb[0]:.6f} {rgb[1]:.6f} {rgb[2]:.6f} RG {width:.5f} w {2 if square else 1} J 1 j"]
-    for i,(x,y) in enumerate(points):
-        ops.append(f"{x-rect[0]:.5f} {y-rect[1]:.5f} {'l' if i else 'm'}")
-    appearance.set_data(("\n".join(ops)+"\nS\n").encode())
+    for i, ((x, y), (u, v)) in enumerate(zip(points, points[1:])):
+        scale = 1 if marker else .35 + .325 * (pressure[i] + pressure[i + 1])
+        ops.append(f"{width * scale:.5f} w {x-rect[0]:.5f} {y-rect[1]:.5f} m "
+                   f"{u-rect[0]:.5f} {v-rect[1]:.5f} l S")
+    appearance.set_data(("\n".join(ops)+"\n").encode())
     annot[NameObject("/AP")]=DictionaryObject({NameObject("/N"):writer._add_object(appearance)})
     writer.add_annotation(index,annot)
 
@@ -142,6 +154,9 @@ def handle(op, source, dest):
                 for index,mark in managed(page):
                     for coords in mark["/InkList"]:
                         ink.append(dict(page=n, index=index, points=read_points(ref,coords),
+                            id=str(mark.get("/NM", f"pdf-{n}-{index}")).removeprefix("coursive:"),
+                            gesture=mark.get("/CoursiveGesture"),
+                            pressure=[float(p) for p in mark.get("/CoursivePressure", [])],
                             argb=int(mark.get("/CoursiveARGB", 0xff1f3b91)),
                             width=float(mark.get("/CoursiveWidth", .003)),
                             square=bool(mark.get("/CoursiveSquare", 0)), marker=bool(mark.get("/CoursiveMarker", 0))))
@@ -159,11 +174,14 @@ def handle(op, source, dest):
                 raise ValueError("此文件含隐藏的裁剪区域，无法安全扩边；可在原页上书写")
             box=enlarged(ref.cropbox,ref.rotation,margin/100)
             page.mediabox=box;page.cropbox=RectangleObject(box)
-    if exists and edit.get("replaceInk"):
-        for page, ref in zip(writer.pages,original.pages):
-            for i,_ in reversed(list(managed(page))):
-                del page.annotations[i]
-    for stroke in edit["strokes"]:
+    strokes = edit["strokes"]
+    names = {"coursive:" + row["id"] for row in strokes if row.get("id")}
+    if exists:
+        for page in writer.pages:
+            for i, mark in reversed(list(managed(page))):
+                if edit.get("replaceInk") or mark.get("/NM") in names:
+                    del page.annotations[i]
+    for stroke in strokes:
         add_stroke(writer,original,stroke,margin)
     writer.add_metadata({"/CoursiveSourceSHA256":origin,"/CoursiveRightMargin":str(margin)})
     with tempfile.NamedTemporaryFile(dir=dest.parent,prefix=".coursive-pdf-",delete=False) as tmp:

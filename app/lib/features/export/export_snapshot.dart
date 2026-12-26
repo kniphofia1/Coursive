@@ -1,8 +1,10 @@
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui';
 
+import 'package:flutter/painting.dart';
+
+import 'markdown_paper.dart';
 import '../../widgets/ui_fabric/fabric_fallback.dart';
 import '../study_canvas/study_document.dart';
 
@@ -21,10 +23,20 @@ class ExportCard {
     this.boxes = const [],
     this.rotation = 0,
     this.contentBounds,
+    this.sourceMarkdown,
+    this.paperWidth = 0,
+    this.tiles = const [],
+    this.page = 0,
+    this.imageBounds,
   });
   final String id, title, markdown, pageText;
   final List<Map> boxes;
   final Rect bounds;
+  final Rect? imageBounds;
+  final String? sourceMarkdown;
+  final double paperWidth;
+  final int page;
+  final List<PaperTile> tiles;
   final Rect? contentBounds;
   final double rotation;
   final List<StudyAnchor> sources;
@@ -40,12 +52,13 @@ class ExportSnapshot {
     this.revision,
     this.cards,
     this.strokes,
-    this.connections,
-  );
+    this.connections, [
+    this.originalInk = const [],
+  ]);
   final String canvasId, title;
   final int revision;
   final List<ExportCard> cards;
-  final List<StudyStroke> strokes;
+  final List<StudyStroke> strokes, originalInk;
   final List<StudyConnection> connections;
 
   static Future<ExportSnapshot> capture(
@@ -55,6 +68,7 @@ class ExportSnapshot {
     required AssetReader asset,
     required ConversationReader conversation,
     Set<String>? selection,
+    Future<PaperLayout> Function(StudyCard)? paper,
     Set<String> ink = const {},
   }) async {
     final revision = doc.revision;
@@ -63,26 +77,70 @@ class ExportSnapshot {
       for (final c in doc.cards)
         if (include(c.id) && doc.visible(c.layer)) c.copy(),
     ];
-    final pluginObjects = doc.pluginObjects
-        .where((o) => include(o.id))
-        .toList();
-    final strokes = [
+    final pluginObjects = doc.pluginObjects.where((o) => include(o.id)).toList();
+    final owners = {
+      for (final c in cards)
+        if (c.pdfColumn.isNotEmpty) c.pdfColumn,
+    };
+    final original = [
       for (final stroke in doc.strokes)
         if (stroke.points.isNotEmpty &&
             doc.visible(stroke.layer) &&
             (selection == null ||
                 ink.contains(stroke.id) ||
-                selection.contains(stroke.anchor)))
+                selection.contains(stroke.anchor) ||
+                owners.contains(stroke.anchor)))
           stroke.withPoints(List.unmodifiable(stroke.points)),
     ];
     final edges = [
       for (final e in doc.connections)
         if (include(e.from) && include(e.to)) e.copy(),
     ];
+    final strokes = <StudyStroke>[
+      for (final s in original)
+        if (s.space == InkSpace.world) s,
+    ];
+    for (final s in original) {
+      if (s.space != InkSpace.world &&
+          ink.contains(s.id) &&
+          !cards.any((c) => c.id == s.anchor || c.pdfColumn == s.anchor) &&
+          doc.strokeVisible(s)) {
+        strokes.add(doc.worldStroke(s));
+      }
+    }
     final resources = <String, Future<Uint8List>>{};
     final result = <ExportCard>[];
     for (final c in cards) {
       final sources = List.of(c.sources);
+      final attached = original.where((s) => s.anchor == (c.pdfColumn.isNotEmpty ? c.pdfColumn : c.id));
+      PaperLayout? layout;
+      Rect? imageBounds;
+      if (c.markdownReader) {
+        if (paper != null) layout = await paper(c);
+        double height = layout?.height ?? 0;
+        if (layout == null) {
+          final painter = TextPainter(
+            text: TextSpan(text: c.text, style: const TextStyle(fontSize: 16, height: 1.55)),
+            textDirection: TextDirection.ltr,
+          )..layout(maxWidth: c.paperWidth - 36);
+          height = painter.height + 36;
+          painter.dispose();
+        }
+        final marks = attached.where((s) => s.space == InkSpace.markdown);
+        for (final s in marks) {
+          height = math.max(height, s.bounds.bottom + 18);
+        }
+        final w = c.contentRect.width;
+        final h = 36 * c.contentScale + height * w / c.paperWidth;
+        c.rect = c.rect.topLeft & (c.quarterTurns.isEven ? Size(w, h) : Size(h, w));
+        final surface = InkSurface.markdown(c, 0);
+        strokes.addAll(marks.map(surface.project));
+      } else if ((c.type == 'pdf' || c.type == 'pdfdoc') && c.pageAspect > 0) {
+        final surface = InkSurface.pdf(c, c.pageAspect);
+        final f = surface.frame;
+        imageBounds = (c.contentRect.topLeft + f.topLeft * c.contentScale) & (f.size * c.contentScale);
+        strokes.addAll(attached.where((s) => s.space == InkSpace.pdf && s.page == c.page).map(surface.project));
+      }
       final lines = [
         if (c.type == 'widget') c.contentText else if (c.text.isNotEmpty) portableFabricMarkdown(c.text),
         for (final b in c.blocks) portableFabricMarkdown(blockMarkdown(b)),
@@ -91,37 +149,27 @@ class ExportSnapshot {
       ];
       if (c.conversationId.isNotEmpty) {
         final tree = await conversation(c.conversationId);
-        for (final turn
-            in (tree['turns'] as List? ?? const []).whereType<Map>()) {
+        for (final turn in (tree['turns'] as List? ?? const []).whereType<Map>()) {
           final question = portableFabricMarkdown('${turn["question"] ?? ""}');
           if (question.isNotEmpty) {
             lines.add('> ${question.replaceAll("\n", "\n> ")}');
           }
           final answer = portableAnswerMarkdown('${turn["answer"] ?? ""}');
           if (answer.isNotEmpty) lines.add(answer);
-          for (final row
-              in ((turn['result'] as Map?)?['evidence'] as List? ?? const [])
-                  .whereType<Map>()) {
+          for (final row in ((turn['result'] as Map?)?['evidence'] as List? ?? const []).whereType<Map>()) {
             if (row['anchor'] is Map) {
               sources.add(StudyAnchor.fromJson(row['anchor'] as Map));
             }
           }
         }
       }
-      final heading = [
-        c.headerTitle,
-        c.title,
-        c.type,
-      ].firstWhere((v) => v.trim().isNotEmpty, orElse: () => 'Card');
+      final heading = [c.headerTitle, c.title, c.type].firstWhere((v) => v.trim().isNotEmpty, orElse: () => 'Card');
       final path = c.path;
       final image =
           path.isNotEmpty &&
               (c.type == 'image' ||
-                  (c.type == 'pdf' &&
-                      RegExp(
-                        r'\.(png|webp|jpe?g)$',
-                        caseSensitive: false,
-                      ).hasMatch(path)))
+                  ((c.type == 'pdf' || c.type == 'pdfdoc') &&
+                      RegExp(r'\.(png|webp|jpe?g)$', caseSensitive: false).hasMatch(path)))
           ? await resources.putIfAbsent(path, () => asset(path))
           : null;
       result.add(
@@ -132,6 +180,11 @@ class ExportSnapshot {
           lines.where((s) => s.trim().isNotEmpty).join('\n\n'),
           List.unmodifiable(sources),
           image: image,
+          imageBounds: imageBounds,
+          page: c.page,
+          sourceMarkdown: c.markdownReader ? c.text : null,
+          paperWidth: c.markdownReader ? c.paperWidth : 0,
+          tiles: layout?.tiles ?? const [],
           pageText: c.type == 'pdf' ? c.text : '',
           boxes: List.unmodifiable(c.textBoxes),
           rotation: c.rotation + c.quarterTurns * math.pi / 2,
@@ -149,25 +202,21 @@ class ExportSnapshot {
       List.unmodifiable(readingOrder(result, edges)),
       List.unmodifiable(strokes),
       List.unmodifiable(edges),
+      List.unmodifiable(original),
     );
   }
 }
 
 String blockMarkdown(StudyBlock b) {
-  String cell(String text) =>
-      text.replaceAll('|', r'\|').replaceAll('\n', '<br>');
+  String cell(String text) => text.replaceAll('|', r'\|').replaceAll('\n', '<br>');
   String row(List<String> items) => '| ${items.map(cell).join(" | ")} |';
   return [
     if (b.type == 'code')
       '```${b.language}\n${b.text}\n```'
     else if (b.text.isNotEmpty)
       '${b.type == "heading" ? "### " : ""}${b.text}',
-    for (final (i, value) in b.items.indexed)
-      '${b.type == "steps" ? "${i + 1}." : "-"} $value',
-    if (b.columns.isNotEmpty) ...[
-      row(b.columns),
-      row(List.filled(b.columns.length, '---')),
-    ],
+    for (final (i, value) in b.items.indexed) '${b.type == "steps" ? "${i + 1}." : "-"} $value',
+    if (b.columns.isNotEmpty) ...[row(b.columns), row(List.filled(b.columns.length, '---'))],
     for (final r in b.rows) row(r),
     if (b.hint.isNotEmpty) '> ${b.hint}',
     if (b.answer.isNotEmpty) b.answer,
@@ -175,10 +224,7 @@ String blockMarkdown(StudyBlock b) {
 }
 
 /// Kahn order, breaking cycles deterministically by page position then ID.
-Iterable<ExportCard> readingOrder(
-  List<ExportCard> cards,
-  List<StudyConnection> edges,
-) sync* {
+Iterable<ExportCard> readingOrder(List<ExportCard> cards, List<StudyConnection> edges) sync* {
   int compare(ExportCard a, ExportCard b) {
     final y = a.bounds.top.compareTo(b.bounds.top);
     if (y != 0) return y;
@@ -192,15 +238,10 @@ Iterable<ExportCard> readingOrder(
   final incoming = {for (final c in cards) c.id: 0};
   final children = <String, List<String>>{};
   for (final e in edges) {
-    if (!byId.containsKey(e.from) ||
-        !byId.containsKey(e.to) ||
-        e.direction == 'none' ||
-        e.direction == 'both') {
+    if (!byId.containsKey(e.from) || !byId.containsKey(e.to) || e.direction == 'none' || e.direction == 'both') {
       continue;
     }
-    final (from, to) = e.direction == 'reverse'
-        ? (e.to, e.from)
-        : (e.from, e.to);
+    final (from, to) = e.direction == 'reverse' ? (e.to, e.from) : (e.from, e.to);
     incoming[to] = incoming[to]! + 1;
     (children[from] ??= []).add(to);
   }

@@ -7,14 +7,11 @@ import '../player/lecture_player.dart';
 import '../player/pdf_dock.dart';
 
 import 'dart:async';
-import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'study_canvas_papers.dart';
 import 'study_document.dart';
-import 'study_pdf_column.dart';
 
 class CanvasPDFBody extends StatefulWidget {
   const CanvasPDFBody({super.key, required this.owner, required this.card});
@@ -204,6 +201,10 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
   void didUpdateWidget(CanvasPdf oldWidget) {
     super.didUpdateWidget(oldWidget);
     _bind();
+    final document = widget.owner.document;
+    if (document != null) {
+      _doc?.bindCanvas(document, (widget.root ?? widget.card).id);
+    }
   }
 
   @override
@@ -229,23 +230,13 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
     final lease = widget.owner.edits.acquirePaper(widget.root ?? widget.card);
     _lease = lease;
     try {
-      return await lease.document;
+      final pdf=await lease.document;
+      if(mounted && widget.owner.document!=null)pdf.bindCanvas(widget.owner.document!,(widget.root??widget.card).id);
+      return pdf;
     } catch (_) {
       await lease.release();
       rethrow;
     }
-  }
-
-  void _eraseLegacy(int page, List<Offset> trail, Size size, double radius, String mode) {
-    widget.owner.document!.erasePDFInk(
-      widget.card,
-      page,
-      _doc!.sizes[page - 1].aspectRatio,
-      trail,
-      size,
-      radius,
-      mode,
-    );
   }
 
   @override
@@ -293,53 +284,14 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
           eraseMode: widget.owner.tools.eraserMode,
           eraseRadius: widget.owner.tools.eraserSize / zoom,
           onTool: (eraser) => widget.owner.tools.chooseTool(eraser ? StudyTool.eraser : StudyTool.pen),
-          onEraseLegacy: _eraseLegacy,
           onPage: (page) {
             if (widget.root != null || widget.card.page == page) return;
             widget.card.page = page;
+            widget.card.pageAspect = s.data!.sizes[page - 1].aspectRatio;
             widget.owner.document!.changed();
-          },
-          legacyInk: (page, size) {
-            final card = widget.card, doc = widget.owner.document!;
-            final strokes = doc
-                .inkOnCard(card.id)
-                .where((s) => doc.visible(s.layer) && (s.page == page || (s.page == 0 && card.page == page)))
-                .toList();
-            if (strokes.isEmpty) return null;
-            return _LegacyPageInk(
-              studyOriginalPaper(card, size.aspectRatio),
-              strokes,
-              card.rect.center,
-              card.rotation + card.quarterTurns * math.pi / 2,
-            );
           },
         ),
       );
     },
   );
-}
-
-class _LegacyPageInk extends CustomPainter {
-  const _LegacyPageInk(this.paper, this.strokes, this.center, this.angle);
-  final Offset center;
-  final double angle;
-  final Rect paper;
-  final List<StudyStroke> strokes;
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-    canvas.scale(size.width / paper.width, size.height / paper.height);
-    canvas.translate(center.dx - paper.left, center.dy - paper.top);
-    canvas.rotate(-angle);
-    canvas.translate(-center.dx, -center.dy);
-    for (final stroke in strokes) {
-      stroke.paint(canvas);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_LegacyPageInk old) =>
-      paper != old.paper || center != old.center || angle != old.angle || !listEquals(strokes, old.strokes);
 }

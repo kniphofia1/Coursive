@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:coursive/core/models.dart';
-import 'package:coursive/features/player/pdf_dock.dart';
 import 'package:coursive/features/study_canvas/study_canvas.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/widgets/coursive_markdown.dart';
@@ -12,11 +11,11 @@ import 'support/study_ink.dart' show sheet;
 void main() {
   test('append to the existing ink path and rebuild at a different zoom', () {
     final points = [Offset.zero];
-    final stroke = DockStroke(1, points);
+    final stroke = StudyStroke.pdf(1, points);
     const size = Size(800, 600);
     final path = stroke.pathFor(size, live: true);
     for (int i = 1; i <= 4000; i++) {
-      points.add(Offset(i / 4000, i / 8000));
+      stroke.points.add(InkPoint(Offset(i / 4000,i / 8000),1));
       expect(identical(stroke.pathFor(size, live: true), path), isTrue);
     }
     expect(path.getBounds().bottomRight, const Offset(800, 300));

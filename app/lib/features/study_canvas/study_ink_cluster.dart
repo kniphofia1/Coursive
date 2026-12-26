@@ -29,7 +29,7 @@ class InkJournal {
           (s.anchor != trail.first.anchor || s.page != trail.first.page)) {
         break;
       }
-      trail.add(s);
+      trail.add(d.worldStroke(s));
       previous = time;
     }
     if (trail.isEmpty) return null;
@@ -65,7 +65,7 @@ class InkJournal {
 bool isLiveInk(StudyDocument d, StudyStroke s) {
   if (!d.strokeVisible(s)) return false;
   if (s.anchor.isEmpty) return true;
-  final card = d.cardById(s.anchor);
+  final card = d.inkCard(s);
   return card != null && card.onCanvas && d.visible(card.layer);
 }
 
@@ -92,7 +92,7 @@ class InkCluster {
   List<StudyStroke> live(StudyDocument d) => [
     for (final id in ids)
       if (d.strokeById(id) case final s?)
-        if (isLiveInk(d, s) && s.bounds.overlaps(bounds)) s,
+        if (isLiveInk(d, s) && d.worldStroke(s).bounds.overlaps(bounds)) d.worldStroke(s),
   ]..sort((a, b) => d.strokeSlot(a.id).compareTo(d.strokeSlot(b.id)));
 }
 

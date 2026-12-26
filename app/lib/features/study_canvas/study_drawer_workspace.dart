@@ -1,9 +1,12 @@
 import 'canvas_config.dart';
+import '../../theme/prefs.dart';
+import 'package:provider/provider.dart';
 import 'canvas_ports.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,6 +18,19 @@ import 'study_ink_cluster.dart';
 import 'study_snapshot_capture.dart' show captureInk;
 
 mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
+  @override bool get visuals => context.read<UiPrefs?>()?.drawerVisuals ?? localVisuals;
+  @override bool get autoApply => context.read<UiPrefs?>()?.drawerAutoApply ?? localAutoApply;
+  @override void setVisuals(bool on) {
+    context.read<UiPrefs?>()?.update((p) => p.drawerVisuals = on);
+    setState(() => localVisuals = on);
+  }
+
+  @override void toggleDelivery() {
+    final on = !autoApply;
+    context.read<UiPrefs?>()?.update((p) => p.drawerAutoApply = on);
+    setState(() => localAutoApply = on);
+  }
+
   @override
   InkCluster? previewInk;
   @override
@@ -189,16 +205,46 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
   // Keep retries in this drawer only. Never put templates in saved turns.
   final shortcutRetries = <String, ({String intent, DrawerShortcut? shortcut})>{};
   void rememberShortcut(String id, String? intent, DrawerShortcut? shortcut) {
-    if (intent != 'widget' && intent != 'custom') return;
+    if (intent == null || intent == 'digest') return;
     shortcutRetries.removeWhere((key, _) => !turns.any((t) => t['id'] == key));
-    shortcutRetries[id] = (intent: intent!, shortcut: shortcut);
+    shortcutRetries[id] = (intent: intent, shortcut: shortcut);
   }
 
+  @override
+  bool shortcutsHidden=false;
   List<DrawerShortcut> _shortcuts = [];
+  @override
+  Future<void> shortcutAction(String key) async {
+    final d=owner.document;
+    if(d==null)return;
+    if(key=='manage')return _manageShortcuts(d);
+    if(key=='reset'){
+      final defaults=defaultShortcuts();
+      final custom=_shortcuts.where((s)=>!defaults.any((v)=>v['label']==s['label'] && v['promptTemplate']==s['promptTemplate']));
+      await writeShortcuts(canvas,[...defaults,...custom]);
+    }
+    final prefs=await SharedPreferences.getInstance();
+    await prefs.setBool('canvas.shortcuts.hidden.$canvas',key=='hide');
+    if(mounted)await loadShortcuts();
+  }
+  Future<void> _shortcutMenu(DrawerShortcut row,Offset where)async{
+    final overlay=Overlay.of(context).context.findRenderObject() as RenderBox;
+    final op=await showMenu<String>(context:context,position:RelativeRect.fromRect(
+      overlay.globalToLocal(where)&Size.zero,Offset.zero&overlay.size),
+      items:[PopupMenuItem(value:'delete',child:Text(l10n.commonDelete)),PopupMenuItem(value:'hide',child:Text(l10n.commonHide))]);
+    if(!mounted||op==null)return;
+    if(op=='hide')return shortcutAction(op);
+    final next=List.of(_shortcuts)..remove(row);
+    if(await writeShortcuts(canvas,next) && mounted)setState(()=>_shortcuts=next);
+  }
   Future<void> loadShortcuts() async {
     try {
       final rows = await readShortcuts(canvas);
-      if (mounted && rows.isNotEmpty) setState(() => _shortcuts = rows);
+      final prefs=await SharedPreferences.getInstance();
+      if(mounted){setState((){
+        shortcutsHidden=prefs.getBool('canvas.shortcuts.hidden.$canvas')??false;
+        _shortcuts=rows;
+      });}
     } catch (_) {
       // The drawer remains usable if preference storage is unavailable.
     }
@@ -238,82 +284,39 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
         final video = type == 'lecture' || type == 'video' || chip?['kind'] == 'lesson';
         final quote = chip?['kind'] == 'passage' || const {'text', 'pdf', 'pdfdoc'}.contains(type);
         final scope = ink ? 'ink' : video ? 'video' : quote ? 'quote' : '';
-        final actions = ink
-            ? {
-                'hint': l10n.drawerHintIntent,
-                'check': l10n.drawerCheckIntent,
-                'solve': l10n.drawerSolveIntent,
-                if (snapshots.length == 1) 'transcribe': l10n.inkFairCopy,
-              }
-            : video
-            ? {
-                'explain': l10n.drawerExplainIntent,
-                'example': l10n.drawerExampleIntent,
-                'quiz': l10n.drawerQuizIntent,
-              }
-            : chip != null
-            ? {
-
-                'translate': l10n.drawerTranslateIntent,
-                'parse': l10n.drawerParseIntent,
-                'logic': l10n.drawerLogicIntent,
-              }
-            : <String, String>{};
-        Widget button(String label, VoidCallback tap) => ActionChip(
-          visualDensity: VisualDensity.compact,
-          label: Text(label),
-          onPressed: busy ? null : tap,
-        );
-        final preview = previewInk;
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            spacing: 6,
-            children: [
-              if (preview != null) ...[
-                button(l10n.drawerConfirmInk, () => _addInk(preview)),
-                button(l10n.drawerLasso, () {
-                  resizeInk(null);
-                  owner.edits.lassoRectangle = false;
-                  owner.tools.chooseTool(StudyTool.region);
-                  dismiss();
-                }),
-                button(l10n.commonCancel, () => resizeInk(null)),
-              ] else ...[
-                if (_copiedInk != null && d.cardById(_copiedInk!.$1.id) == _copiedInk!.$1)
-                  button(l10n.inkReplace, _replaceOriginal),
-                if (recent != null && !ink) button('+ ${l10n.drawerRecentInk}', () => resizeInk(recent)),
-                if (candidates.length > 1)
-                  for (final card in candidates)
-                    button(_cardFocus(card)['label'] as String, () => attach([_cardFocus(card)], null)),
-                if (studyMode=='propose' && chip!=null && !ink)
-                  button(l10n.drawerDemo,()=>send(preset:l10n.drawerDemo,intent:'widget')),
-                for (final action in actions.entries)
-                  button(action.value, () {
-                    if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
-                      owner.toast(l10n.drawerApproveInk);
-                      return;
-                    }
-                    send(preset: action.value, intent: action.key);
-                  }),
-                for (final row in _shortcuts)
-                  if ((row['scope'] == 'all' || row['scope'] == scope) && (row['outputMode']!='widget'||studyMode=='propose'))
-                    button(row['label'], () {
-                      if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
-                        owner.toast(l10n.drawerApproveInk);
-                        return;
-                      }
-                      send(preset: row['label'], intent: 'custom', shortcut: row);
-                    }),
-                IconButton(
-                  tooltip: l10n.drawerManageShortcuts,
-                  icon: const Icon(Icons.add),
-                  onPressed: busy ? null : () => _manageShortcuts(d),
-                ),
-              ],
-            ],
-          ),
-        );
+        final preview=previewInk;
+        Widget button(String label,VoidCallback tap,[DrawerShortcut? row])=>GestureDetector(
+          onSecondaryTapUp:row==null?null:(e)=>_shortcutMenu(row,e.globalPosition),
+          onLongPressStart:row==null?null:(e)=>_shortcutMenu(row,e.globalPosition),
+          child:TextButton(style:TextButton.styleFrom(minimumSize:Size.zero,padding:const EdgeInsets.symmetric(horizontal:Space.sm),
+            tapTargetSize:MaterialTapTargetSize.shrinkWrap,foregroundColor:Theme.of(context).colorScheme.onSurfaceVariant),
+            onPressed:busy?null:tap,child:Text(label,style:Theme.of(context).textTheme.labelSmall)));
+        final items=<Widget>[
+          if(preview!=null)...[
+            button(l10n.drawerConfirmInk,()=>_addInk(preview)),
+            button(l10n.drawerLasso,(){resizeInk(null);owner.edits.lassoRectangle=false;owner.tools.chooseTool(StudyTool.region);dismiss();}),
+            button(l10n.commonCancel,()=>resizeInk(null)),
+          ]else if(!shortcutsHidden && _shortcuts.isNotEmpty)...[
+            if(_copiedInk!=null && d.cardById(_copiedInk!.$1.id)==_copiedInk!.$1)button(l10n.inkReplace,_replaceOriginal),
+            if(recent!=null&&!ink)button('+ ${l10n.drawerRecentInk}',()=>resizeInk(recent)),
+            if(candidates.length>1)for(final card in candidates)button(_cardFocus(card)['label'] as String,()=>attach([_cardFocus(card)],null)),
+            for(final row in _shortcuts)
+              if((row['scope']=='all'||row['scope']==scope) && (row['outputMode']!='widget'||studyMode=='propose'||studyMode=='handout'))
+              button(row['label'],(){
+                if(ink&&(!visuals||snapshots.keys.any((id)=>!approvedImages.contains(id)))){owner.toast(l10n.drawerApproveInk);return;}
+                final intent=row['intent'];
+                if(const {'translate','parse','logic','hint','check','solve','explain','example','quiz'}.contains(intent)){
+                  send(preset:row['label'],intent:intent as String);
+                }else if(row['outputMode']=='transcribe'){
+                  send(preset:row['label'],intent:'transcribe');
+                }else{
+                  send(preset:row['label'],intent:'custom',shortcut:row);
+                }
+              },row),
+          ],
+        ];
+        if(items.isEmpty)return const SizedBox.shrink();
+        return SizedBox(key:const ValueKey('drawer-shortcuts'),height:26,child:ListView(scrollDirection:Axis.horizontal,children:items));
       },
     );
   }

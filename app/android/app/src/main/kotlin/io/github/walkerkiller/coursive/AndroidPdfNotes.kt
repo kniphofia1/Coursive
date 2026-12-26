@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.system.Os
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSFloat
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -121,6 +123,18 @@ internal object AndroidPdfNotes {
         val mark = PDAnnotationMarkup()
         mark.cosObject.setName(COSName.SUBTYPE, "Ink")
         mark.cosObject.setInt(COSName.getPDFName("CoursiveInk"),1)
+        val pressures = (stroke["pressure"] as? List<*>)?.map { (it as Number).toFloat() }.orEmpty()
+        require(pressures.all { it in 0f..1f })
+        val identity=stroke["id"] as? String
+        if (identity!=null) {
+            mark.annotationName="coursive:$identity"
+            mark.cosObject.setString(COSName.getPDFName("CoursiveGesture"),stroke["gesture"] as? String ?: identity)
+        }
+        if (pressures.isNotEmpty()) {
+            val values = COSArray()
+            pressures.forEach { values.add(COSFloat(it)) }
+            mark.cosObject.setItem(COSName.getPDFName("CoursivePressure"), values)
+        }
         mark.rectangle = bounds
         mark.isPrinted = true
         mark.color = PDColor(rgb, PDDeviceRGB.INSTANCE)
@@ -146,9 +160,14 @@ internal object AndroidPdfNotes {
             pen.setLineWidth(line)
             pen.setLineCapStyle(if (square) 2 else 1)
             pen.setLineJoinStyle(1)
-            pen.moveTo(points.first().first-left,points.first().second-bottom)
-            for ((x,y) in points.drop(1)) pen.lineTo(x-left,y-bottom)
-            pen.stroke()
+            points.zipWithNext().forEachIndexed { i, (a,b) ->
+                val p=pressures.getOrNull(i) ?: 1f
+                val q=pressures.getOrNull(i+1) ?: p
+                pen.setLineWidth(if (marker) line else line*(.35f+.325f*(p+q)))
+                pen.moveTo(a.first-left,a.second-bottom)
+                pen.lineTo(b.first-left,b.second-bottom)
+                pen.stroke()
+            }
         }
         mark.appearance = PDAppearanceDictionary().apply { setNormalAppearance(appearance) }
         page.annotations.add(mark)
@@ -289,6 +308,9 @@ internal object AndroidPdfNotes {
                                 val points = (0 until line.size-1 step 2).map { j -> layouts[n].normalized(line[j],line[j+1]) }
                                 val attrs = mark.cosObject
                                 ink.add(mapOf("page" to n+1,"index" to i,"points" to points,
+                                    "id" to (mark.annotationName?.removePrefix("coursive:") ?: "pdf-$n-$i"),
+                                    "pressure" to ((attrs.getDictionaryObject(COSName.getPDFName("CoursivePressure")) as? COSArray)?.toFloatArray()?.map { it.toDouble() } ?: emptyList<Double>()),
+                                    "gesture" to (attrs.getString(COSName.getPDFName("CoursiveGesture")) ?: mark.annotationName?.removePrefix("coursive:") ?: "pdf-$n-$i"),
                                     "argb" to attrs.getLong(COSName.getPDFName("CoursiveARGB"), 0xff1f3b91L),
                                     "width" to attrs.getFloat(COSName.getPDFName("CoursiveWidth"), .003f).toDouble(),
                                     "square" to (attrs.getInt(COSName.getPDFName("CoursiveSquare"), 0) == 1),
@@ -313,8 +335,11 @@ internal object AndroidPdfNotes {
                         page.cropBox = box
                     }
                 }
-                if (exists && edit["replaceInk"] == true) doc.pages.forEachIndexed { n, page ->
-                    for (i in managed(page).asReversed()) page.annotations.removeAt(i)
+                val ids=(edit["strokes"] as List<*>).mapNotNull { (it as? Map<*,*>)?.get("id")?.let { id -> "coursive:$id" } }.toSet()
+                if (exists) doc.pages.forEach { page ->
+                    for (i in managed(page).asReversed()) {
+                        if (edit["replaceInk"] == true || page.annotations[i].annotationName in ids) page.annotations.removeAt(i)
+                    }
                 }
                 for (raw in edit["strokes"] as List<*>) {
                     val stroke = raw as Map<*,*>

@@ -25,7 +25,7 @@ func newAnchorFixture(t *testing.T) *appFixture {
 	return f
 }
 
-func TestFrozenDeskRejectsDraftToolsAndOperations(t *testing.T) {
+func TestPublicDeskExposesLinksWithoutDraftTools(t *testing.T) {
 	f := newAppFixture(t)
 	_, key := f.createBound(f.grant()["key"].(string))
 	for _, name := range []string{"bind_canvas_course", "request_lecture_transcribe", "read_material_pages_batch"} {
@@ -36,14 +36,13 @@ func TestFrozenDeskRejectsDraftToolsAndOperations(t *testing.T) {
 	}
 	term := add("term")
 	term["op"], term["scope"], term["slug"] = "upsert_term_card", "course", "sample"
-	boundDraft(f, key, []map[string]any{term}, 400)
 	link := map[string]any{"op": "link_anchor", "id": "link", "source": map[string]any{"kind": "card", "card": "a"},
 		"target": map[string]any{"kind": "card", "card": "b"}, "relation": "define", "preview": "See definition"}
-	boundDraft(f, key, []map[string]any{add("a"), add("b"), link}, 400)
+	boundDraft(f, key, []map[string]any{term, add("a"), add("b"), link}, 200)
 }
 
 func TestDeskAnchorProposalAndUndo(t *testing.T) {
-	f := newAnchorFixture(t)
+	f := newAppFixture(t)
 	canvas, key := f.createBound(f.grant()["key"].(string))
 	accept := func(ops ...map[string]any) string {
 		task := boundDraft(f, key, ops, 200)["task"].(string)
@@ -179,12 +178,12 @@ func TestDeskLinkExistingCardsPartialPatch(t *testing.T) {
 	task = boundDraft(f, key, []map[string]any{link}, 200)["task"].(string)
 	f.call("POST", base+task+"/accepted", f.server.Token, nil, 200)
 	d, e := f.server.documentFor(t.Context(), id)
-	if e != nil || len(d.Objects[0].Links()) != 1 || d.Objects[0].Links()[0].Source.Start != 7 {
+	if e != nil || len(d.Connections) != 1 || d.Connections[0].AnchorLink == nil || d.Connections[0].AnchorLink.Source.Start != 7 {
 		t.Fatal("existing card link", e)
 	}
 	f.call("POST", base+task+"/undone", f.server.Token, nil, 200)
 	d, e = f.server.documentFor(t.Context(), id)
-	if e != nil || len(d.Objects[0].AnchorLinks) != 0 || d.Objects[0].Text != "before data" {
+	if e != nil || len(d.Connections) != 0 || len(d.Objects[0].AnchorLinks) != 0 || d.Objects[0].Text != "before data" {
 		t.Fatal("partial patch", e)
 	}
 }

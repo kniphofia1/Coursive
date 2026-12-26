@@ -15,7 +15,7 @@ import '../assistant/bot_avatar.dart' show BotAvatar, BotMood, kBotMoodLabels, k
 import '../assistant/bot_page.dart' show BotPage;
 import '../chat/chat_session_adapter.dart';
 import '../chat/shared_chat_surface.dart';
-import '../settings/models_page.dart' show AssistantModelButton;
+import '../settings/model_picker.dart' show showModelPicker;
 
 import 'dart:async';
 import 'dart:io';
@@ -139,80 +139,16 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
 
   Widget _header(BuildContext context, AssistantController? assistant) {
     final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final name = assistant?.botName ?? l10n.drawerTitle;
-    final mood = _botMood(assistant);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.sm, Space.sm, Space.sm, Space.xs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const SizedBox(width: Space.xs),
-              Tooltip(
-                message: '$name · ${kBotMoodLabels[mood]}',
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: assistant == null ? null : () => _openBotPage(context, assistant),
-                  child: Padding(
-                    padding: const EdgeInsets.all(Space.xs),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        _botAvatar(context, assistant, size: 36),
-                        // The badge of a conversation scoped to this canvas.
-                        Positioned(
-                          right: -3,
-                          bottom: -3,
-                          child: Container(
-                            padding: const EdgeInsets.all(2.5),
-                            decoration: ShapeDecoration(
-                              color: cs.secondaryContainer,
-                              shape: CircleBorder(side: BorderSide(color: cs.surfaceContainerLow, width: 2)),
-                            ),
-                            child: Icon(Icons.dashboard_rounded, size: 11, color: cs.onSecondaryContainer),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: Space.xs),
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(Corners.sm),
-                  onTap: assistant == null ? null : () => _openBotPage(context, assistant),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: 2),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          name,
-                          style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        AnimatedSwitcher(
-                          duration: Motion.durationOf(context, Motion.medium2),
-                          layoutBuilder: (current, previous) =>
-                              Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
-                          child: Text(
-                            busy ? kBotMoodLabels[mood]! : l10n.drawerCanvas,
-                            key: ValueKey(busy ? mood : null),
-                            style: tt.labelMedium?.copyWith(color: busy ? cs.primary : cs.onSurfaceVariant),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+    final name=assistant?.botName??l10n.drawerCompactName;
+    return SizedBox(height:46,child:Padding(padding:const EdgeInsets.symmetric(horizontal:Space.sm),child:Row(children:[
+      InkWell(onTap:assistant==null?null:()=>_openBotPage(context,assistant), child:_botAvatar(context,assistant,size:24)),
+      const SizedBox(width:Space.xs),
+      Flexible(child:Text(name,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall)),
+      Expanded(flex:3,child:assistant==null?const SizedBox.shrink():InkWell(
+        key:const ValueKey('assistant-model-picker'),
+        onTap:busy?null:()async{await assistant.loadModels();if(context.mounted)await showModelPicker(context);},
+        child:Row(children:[const SizedBox(width:Space.sm),Flexible(child:Text(assistant.modelLabel,maxLines:1,overflow:TextOverflow.ellipsis,
+          style:Theme.of(context).textTheme.labelSmall?.copyWith(color:cs.onSurfaceVariant))),const Icon(Icons.expand_more,size:14)]))),
               IconButton(
                 key: const ValueKey('drawer-new-chat'),
                 tooltip: l10n.drawerNewChat,
@@ -228,36 +164,22 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                       : cs.onSurface.withValues(alpha: 0.28),
                 ),
               ),
-              IconButton(
-                tooltip: pinned ? l10n.drawerUnpin : l10n.drawerPin,
-                isSelected: pinned,
-                visualDensity: VisualDensity.compact,
-                onPressed: togglePin,
-                icon: Icon(
-                  pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                  color: pinned ? cs.primary : cs.onSurfaceVariant,
-                ),
-              ),
+      PopupMenuButton<String>(key:const ValueKey('drawer-more'),tooltip:l10n.drawerManageShortcuts,
+        icon:const Icon(Icons.more_horiz,size:19),padding:EdgeInsets.zero,
+        onSelected:(v){if(v=='pin'){togglePin();}else{shortcutAction(v);}},
+        itemBuilder:(_)=>[
+          PopupMenuItem(value:'pin',child:Text(pinned?l10n.drawerUnpin:l10n.drawerPin)),
+          PopupMenuItem(value:'manage',child:Text(l10n.drawerManageShortcuts)),
+          PopupMenuItem(value:'reset',child:Text(l10n.drawerDefaults)),
+          CheckedPopupMenuItem(value:shortcutsHidden?'show':'hide',checked:!shortcutsHidden,child:Text(l10n.drawerShowShortcuts)),
+        ]),
               IconButton(
                 tooltip: l10n.drawerClose,
                 visualDensity: VisualDensity.compact,
                 onPressed: dismiss,
                 icon: Icon(Icons.last_page_rounded, color: cs.onSurfaceVariant),
               ),
-            ],
-          ),
-          if (assistant != null) ...[
-            const SizedBox(height: Space.xs),
-            Padding(
-              padding: const EdgeInsets.only(left: Space.sm, right: Space.xs),
-              child: Row(
-                children: [Flexible(child: AssistantModelButton(enabled: !busy))],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+    ])));
   }
 
   Widget _welcome(BuildContext context, AssistantController? assistant) {
@@ -351,6 +273,8 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
+            topicActions(),
+            suggestions(),
             if (problem != null)
               Container(
                 margin: const EdgeInsets.only(bottom: Space.sm),
@@ -385,75 +309,6 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      // Centre the 14px icon over the attachment button below.
-                      SizedBox(width: (composerLine(context) - 14) / 2),
-                      Icon(Icons.my_location_rounded, size: 14, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          l10n.drawerScope(chips.length),
-                          style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (owner.edits.regionSelection != null && snapshots.isEmpty)
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          icon: const Icon(Icons.crop_free, size: 15),
-                          label: Text(l10n.drawerCapture, style: tt.labelSmall),
-                          onPressed: () => owner.drawer.startConversation(allowImages: true),
-                        ),
-                    ],
-                  ),
-                  SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(spacing:4,children:[
-                      PopupMenuButton<String>(
-                        key: const ValueKey('study-skills'),
-                        enabled: !busy,
-                        tooltip: l10n.builtinSkills,
-                        initialValue: studyMode,
-                        onSelected: selectStudyMode,
-                        itemBuilder: (_) => [
-                          for (final option in {
-                            'chat': l10n.skillChat,
-                            'handout': l10n.skillHandout,
-                            'socratic': l10n.skillSocratic,
-                            'propose': l10n.skillPropose,
-                            'quiz': l10n.skillQuiz,
-                          }.entries)
-                            CheckedPopupMenuItem(
-                              value: option.key,
-                              checked: studyMode == option.key,
-                              child: Text(option.value),
-                            ),
-                        ],
-                        child: Chip(
-                          label:Text(switch(studyMode){
-                            'chat'=>l10n.skillChat,'handout'=>l10n.skillHandout,
-                            'socratic'=>l10n.skillSocratic,'quiz'=>l10n.skillQuiz,_=>l10n.skillPropose,
-                          }),
-                          avatar:const Icon(Icons.expand_more,size:16),
-                          visualDensity:VisualDensity.compact,
-                        ),
-                      ),
-                      FilterChip(
-                        key:const ValueKey('drawer-visuals'),visualDensity:VisualDensity.compact,
-                        label:Text(l10n.drawerSee),selected:visuals,
-                        onSelected:busy?null:setVisuals,
-                      ),
-                      if (studyMode=='propose') ActionChip(
-                        visualDensity:VisualDensity.compact,
-                        label:Text(autoApply?l10n.drawerApply:l10n.drawerReview),
-                        onPressed:busy?null:toggleDelivery,
-                      ),
-                  ])),
                   if (snapshots.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(Space.sm, Space.xs, Space.sm, 0),
@@ -481,7 +336,7 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                         ],
                       ),
                     ),
-                  suggestions(),
+
                   ListenableBuilder(
                     listenable:Listenable.merge([owner.document,owner.viewport.cameraRevision]),
                     builder:(context,_) {
@@ -492,7 +347,8 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                       child: InputChip(
                         key: const ValueKey('drawer-ambient-focus'),
                         visualDensity: VisualDensity.compact,
-                        avatar: const Icon(Icons.center_focus_weak, size: 16),
+                        side: BorderSide.none,backgroundColor:Colors.transparent,shape:const RoundedRectangleBorder(),
+                        avatar:Container(width:2,height:16,color:cs.primary),
                         label: Text(
                           '${l10n.workspaceCurrentView} · ${focus['label']}',
                           maxLines: 1,
@@ -517,14 +373,8 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                                 final fullQuote = chipQuoteSnippet(c, maxChars: 240);
                                 return InputChip(
                                   visualDensity: VisualDensity.compact,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(Corners.full),
-                                  ),
-                                  side: BorderSide.none,
-                                  backgroundColor: cs.surfaceContainerLow,
-                                  avatar: quote.isEmpty
-                                      ? null
-                                      : Icon(Icons.format_quote_rounded, size: 15, color: cs.primary),
+                                  shape: const RoundedRectangleBorder(),side:BorderSide.none,backgroundColor:Colors.transparent,
+                                  avatar:Container(width:2,height:16,color:cs.primary),
                                   label: Text(
                                     quote.isEmpty ? labelText : '“$quote” · $labelText',
                                     maxLines: 1,
@@ -546,6 +396,25 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      PopupMenuButton<String>(
+                        key:const ValueKey('study-skills'),enabled:!busy,tooltip:l10n.builtinSkills,
+                        onSelected:(v){
+                          if(v=='visual'){setVisuals(!visuals);}
+                          else if(v=='delivery'){toggleDelivery();}
+                          else if(v=='capture'){owner.drawer.startConversation(allowImages:true);}
+                          else{selectStudyMode(v);}
+                        },
+                        itemBuilder:(_)=>[
+                          for(final e in {'chat':l10n.skillChat,'handout':l10n.skillHandout,'socratic':l10n.skillSocratic,'propose':l10n.skillPropose,'quiz':l10n.skillQuiz}.entries)
+                            CheckedPopupMenuItem(value:e.key,checked:studyMode==e.key,child:Text(e.value)),
+                          const PopupMenuDivider(),
+                          CheckedPopupMenuItem(key:const ValueKey('drawer-visuals'),value:'visual',checked:visuals,child:Text(l10n.drawerSee)),
+                          if(studyMode=='propose')CheckedPopupMenuItem(value:'delivery',checked:autoApply,child:Text(l10n.drawerApply)),
+                          if(owner.edits.regionSelection!=null&&snapshots.isEmpty)PopupMenuItem(value:'capture',child:Text(l10n.drawerCapture)),
+                        ],
+                        child:SizedBox(height:composerLine(context),child:Row(mainAxisSize:MainAxisSize.min,children:[
+                          Text(switch(studyMode){'handout'=>l10n.skillHandout,'socratic'=>l10n.skillSocratic,'chat'=>l10n.skillChat,'quiz'=>l10n.skillQuiz,_=>l10n.drawerCompactDraft},style:tt.labelSmall),
+                          const Icon(Icons.arrow_drop_down,size:15)]))),
                       const AttachmentButton(),
                       DrawerVoice(api:api,enabled:!busy && owner.media.microphone==null,
                         append:(words){
@@ -573,13 +442,7 @@ mixin CanvasDrawerView<W extends StatefulWidget> on CanvasDrawerBase<W> {
                             textInputAction: TextInputAction.newline,
                             onChanged: search,
                             decoration: InputDecoration(
-                              hintText: switch (studyMode) {
-                                'handout' => l10n.skillHandout,
-                                'socratic' => l10n.skillSocratic,
-                                'propose' => l10n.skillPropose,
-                                'quiz' => l10n.skillQuiz,
-                                _ => l10n.drawerHint,
-                              },
+                              hintText:l10n.drawerCompactAsk,
                               counterText: '',
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,

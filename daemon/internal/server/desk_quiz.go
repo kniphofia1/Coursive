@@ -253,7 +253,7 @@ func (s *Server) applyDeskQuiz(ctx context.Context, a *appAction) error {
 	return nil
 }
 func deskPracticeCard(q store.Quiz) board.StudyObject {
-	c := board.StudyObject{Type: "practice", Title: q.Title, DocumentID: q.ID, Generation: "desk-quiz", W: 540, H: 480}
+	c := board.StudyObject{Type: "practice", Title: q.Title, DocumentID: q.ID, Generation: "desk-quiz", W: board.QuizCardWidth, H: board.QuizCardHeight}
 	for _, v := range q.Questions {
 		var options []string
 		for i, o := range v.Options {

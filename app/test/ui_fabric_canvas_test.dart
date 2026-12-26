@@ -44,7 +44,7 @@ void main() {
       );
       saved.text = 'edited';
       expect(saved.json()['responses'], isEmpty);
-      expect(StudyDocument.currentFormatVersion, 9);
+      expect(StudyDocument.currentFormatVersion, 10);
     },
   );
   test(

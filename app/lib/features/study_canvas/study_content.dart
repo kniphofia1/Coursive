@@ -1,109 +1,6 @@
 import 'dart:ui';
-
-/// UTF-16 ranges match Dart/JavaScript selection offsets; regions are object-normalized.
-class StudyAnchor {
-  StudyAnchor({
-    required this.id,
-    required this.objectId,
-    required this.kind,
-    this.workspaceId = '',
-    this.spaceId = '',
-    this.materialId = '',
-    this.snapshotMaterialId = '',
-    this.snapshotPage = false,
-    this.documentId = '',
-    this.sourceLectureId = '',
-    this.originalPath = '',
-    this.page = 0,
-    this.start = 0,
-    this.end = 0,
-    this.timeStartMs = 0,
-    this.timeEndMs = 0,
-    this.fingerprint = '',
-    this.quote = '',
-    this.region,
-    this.inkRegion,
-    List<String> strokeIds = const [],
-  }) : strokeIds = List.unmodifiable(strokeIds);
-  final String id,
-      objectId,
-      kind,
-      documentId,
-      fingerprint,
-      quote,
-      workspaceId,
-      spaceId,
-      materialId,
-      snapshotMaterialId,
-      sourceLectureId,
-      originalPath;
-  final int page, start, end, timeStartMs, timeEndMs;
-  final bool snapshotPage;
-  final Rect? region;
-
-  /// Selected part of the linked strokes, normalized to their combined bounds.
-  final Rect? inkRegion;
-  final List<String> strokeIds;
-  Map<String, dynamic> json() => {
-    'id': id,
-    'objectId': objectId,
-    'kind': kind,
-    'canvasId': workspaceId,
-    if (spaceId.isNotEmpty) 'spaceId': spaceId,
-    if (materialId.isNotEmpty) 'materialId': materialId,
-    if (snapshotPage) 'snapshotPage': true,
-    if (snapshotMaterialId.isNotEmpty) 'snapshotMaterialId': snapshotMaterialId,
-    'document_id': documentId,
-    'source_lecture_id': sourceLectureId,
-    'original_path': originalPath,
-    'page': page,
-    'start': start,
-    'end': end,
-    'time_start_ms': timeStartMs,
-    'time_end_ms': timeEndMs,
-    'fingerprint': fingerprint,
-    'quote': quote,
-    if (region != null)
-      'region': [region!.left, region!.top, region!.width, region!.height],
-    if (inkRegion case final r?)
-      'ink_region': [r.left, r.top, r.width, r.height],
-    'stroke_ids': strokeIds,
-  };
-  factory StudyAnchor.fromJson(Map m, {Rect? inkRegion}) {
-    Rect? readRect(dynamic value) => switch (value) {
-      [num x, num y, num w, num h] => Rect.fromLTWH(
-        x.toDouble(),
-        y.toDouble(),
-        w.toDouble(),
-        h.toDouble(),
-      ),
-      _ => null,
-    };
-    return StudyAnchor(
-      id: '${m['id']}',
-      objectId: '${m['objectId']}',
-      kind: m['kind'] == 'pdfdoc' ? 'pdf' : '${m['kind']}',
-      workspaceId: '${m['canvasId'] ?? ''}',
-      spaceId: m['spaceId'] ?? '',
-      materialId: m['materialId'] ?? '',
-      snapshotPage: m['snapshotPage'] == true,
-      snapshotMaterialId: m['snapshotMaterialId'] ?? '',
-      documentId: '${m['document_id'] ?? ''}',
-      sourceLectureId: '${m['source_lecture_id'] ?? ''}',
-      originalPath: '${m['original_path'] ?? ''}',
-      page: (m['page'] as num? ?? 0).toInt(),
-      start: (m['start'] as num? ?? 0).toInt(),
-      end: (m['end'] as num? ?? 0).toInt(),
-      timeStartMs: (m['time_start_ms'] as num? ?? 0).toInt(),
-      timeEndMs: (m['time_end_ms'] as num? ?? 0).toInt(),
-      fingerprint: '${m['fingerprint'] ?? ''}',
-      quote: '${m['quote'] ?? ''}',
-      region: readRect(m['region']),
-      inkRegion: inkRegion ?? readRect(m['ink_region']),
-      strokeIds: (m['stroke_ids'] as List? ?? []).cast<String>(),
-    );
-  }
-}
+import '../../core/locator.dart';
+export '../../core/locator.dart' show StudyAnchor;
 
 class StudyBlock {
   StudyBlock({
@@ -174,8 +71,10 @@ class StudyConnection {
     this.toEdge,
     this.color = 0,
     this.direction = "forward",
+    this.anchorLink,
     this.showLabel = false,
   });
+  final AnchorLink? anchorLink;
   final String id, from, to;
   String label, direction;
   int color;
@@ -186,12 +85,14 @@ class StudyConnection {
     String? from,
     String? to,
     StudyCardEdge? fromEdge,
+    AnchorLink? anchorLink,
     StudyCardEdge? toEdge,
   }) => StudyConnection(
     id,
     from ?? this.from,
     to ?? this.to,
     label,
+    anchorLink:anchorLink??this.anchorLink?.retarget(from??this.from,to??this.to),
     fromEdge: fromEdge ?? this.fromEdge,
     toEdge: toEdge ?? this.toEdge,
     color: color,
@@ -201,6 +102,7 @@ class StudyConnection {
 
   Map<String, dynamic> json() => {
     'id': id,
+    if(anchorLink!=null)'anchor_link':anchorLink!.json(),
     'from': from,
     'to': to,
     'label': label,
@@ -215,6 +117,7 @@ class StudyConnection {
     '${m['from']}',
     '${m['to']}',
     '${m['label']}',
+    anchorLink: AnchorLink.read(m['anchor_link']),
     color: (m['color'] as num?)?.toInt() ?? 0,
     direction: const {'both', 'none'}.contains(m['direction'])
         ? m['direction'] as String

@@ -1,4 +1,5 @@
 import 'canvas_ports.dart';
+import 'anchor_graph.dart';
 import 'canvas_link_geometry.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
@@ -355,7 +356,7 @@ class CanvasConnectionPainter extends CustomPainter {
     this.draggingId, {
     this.excluded,
     this.moving,
-  }) : super(repaint: repaint);
+  }) : super(repaint: Listenable.merge([repaint,document.passageRevision]));
   final StudyTransformSession? excluded;
   final StudyTransformSession? moving;
   final StudyDocument document;
@@ -417,6 +418,15 @@ class CanvasConnectionPainter extends CustomPainter {
       visibleRoutes[curve.link.id] = curve;
       final selected = curve.link.id == editingId;
       final color = curve.link.color == 0 ? chrome.accent : Color(curve.link.color);
+      if(curve.link.anchorLink case final a?){
+        for(final (p,end) in [(a.source,curve.geometry.start),(a.target,curve.geometry.end)]){
+          if(p.kind!='text')continue;
+          final line=d.passageViews[p.card]?.passageRect(p);
+          if(line==null||(line.center.dy-end.dy).abs()<1)continue;
+          final delta=Offset(0,line.center.dy<end.dy?-6/d.zoom:6/d.zoom);
+          canvas.drawPath(Path()..moveTo(end.dx-5/d.zoom,end.dy)..lineTo(end.dx,end.dy+delta.dy)..lineTo(end.dx+5/d.zoom,end.dy),Paint()..style=PaintingStyle.stroke..strokeWidth=2/d.zoom..color=color);
+        }
+      }
       final paint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round;
@@ -508,18 +518,34 @@ Iterable<ConnectionRoute> connectionPaths(
   final nodes = <String, (StudyCard?, Rect?)>{};
   (StudyCard?, Rect?) node(String id) => nodes.putIfAbsent(id, () {
     final card = endpoints.card(id);
-    return (card, card?.visualBounds ?? d.pluginById(id)?.rect);
+    return (card, card?.visualBounds ?? (d.strokeById(id)!=null?d.endpointBounds(id):d.pluginById(id)?.rect));
   });
   for (final link in links ?? d.connectionsIn(viewport)) {
     final (from, a) = node(link.from);
     final (to, b) = node(link.to);
     if (a == null || b == null) continue;
-    final start = from != null && link.fromEdge != null
+    var start = from != null && link.fromEdge != null
         ? StudyCardTransform(from).edgeCenter(link.fromEdge!)
         : _edgeTowards(a, b.center);
-    final end = to != null && link.toEdge != null
+    var end = to != null && link.toEdge != null
         ? StudyCardTransform(to).edgeCenter(link.toEdge!)
         : _edgeTowards(b, a.center);
+    Offset attach(Locator p,StudyCard card,Offset other,Offset fallback){
+      final body=sourceBounds(card);
+      final r=p.region;
+      if(r!=null)return body.topLeft+Offset(body.width*r.center.dx,body.height*r.center.dy);
+      if(p.kind!='text')return fallback;
+      final line=d.passageViews[card.id]?.passageRect(p);
+      if(line==null)return fallback;
+      return Offset(other.dx<body.center.dx?body.left:body.right,line.center.dy.clamp(body.top+math.min(36,body.height),body.bottom));
+    }
+    final anchor=link.anchorLink;
+    if(anchor!=null){
+      if(from!=null)start=attach(anchor.source,from,b.center,start);
+      if(to!=null)end=attach(anchor.target,to,a.center,end);
+      if(anchor.source.kind=='ink')start=d.linkedInkBounds(anchor.source.strokeIds)?.center??start;
+      if(anchor.target.kind=='ink')end=d.linkedInkBounds(anchor.target.strokeIds)?.center??end;
+    }
     final fixed = link.fromEdge != null && link.toEdge != null;
     final x = fixed ? from?.rect.center : null, y = fixed ? to?.rect.center : null;
     final geometry = endpoints.moving != null

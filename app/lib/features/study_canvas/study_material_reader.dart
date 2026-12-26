@@ -744,16 +744,46 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
       child: canvas && !card.collapsed && card.fitsAsideHeight
           ? CanvasAnnotationMeasure(onHeight: (h) => canvasScope.scene.fitAsideHeight(card, h), child: body)
           : body,
-      builder: (_, pinching, child) => SingleChildScrollView(
+      builder: (_, pinching, child) => NotificationListener<ScrollNotification>(
+        onNotification:(event){
+          final d=document;
+          if(canvas && d!=null && event.depth==0 && card.markdownReader){
+            d.paperScroll[card.id]=event.metrics.pixels;
+            d.passageRevision.value++;
+          }
+          return false;
+        },
+        child:SingleChildScrollView(
         key: PageStorageKey('study-reader/${card.id}'),
         controller: canvas && (card.markdownReader || card.anchorLinks.isNotEmpty)
             ? markdownScroll.putIfAbsent(card.id, MarkdownScroll.new)
             : null,
         primary: false,
         physics: pinching ? const NeverScrollableScrollPhysics() : null,
-        child: child,
-      ),
+        child: !card.markdownReader || document==null ? child : LayoutBuilder(builder:(context,bounds){
+          final marks=document!.inkOnCard(card.id).where((s)=>s.space==InkSpace.markdown);
+          final bottom=marks.fold<double>(0,(value,s)=>math.max(value,s.bounds.bottom+18));
+          return FittedBox(fit:BoxFit.fitWidth,alignment:Alignment.topLeft,
+            child:SizedBox(width:card.paperWidth,child:Stack(children:[
+              ConstrainedBox(constraints:BoxConstraints(minHeight:bottom),child:child),
+              Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_PaperInk(document!,card.id)))),
+            ])));
+        }),
+      )),
     );
   }
 
+}
+
+class _PaperInk extends CustomPainter{
+  _PaperInk(this.doc,this.id):super(repaint:doc);
+  final StudyDocument doc;
+  final String id;
+  @override
+  void paint(Canvas canvas,Size size){
+    for(final mark in doc.inkOnCard(id)){
+      if(mark.space==InkSpace.markdown&&doc.visible(mark.layer))mark.paint(canvas);
+    }
+  }
+  @override bool shouldRepaint(_PaperInk old)=>old.doc!=doc||old.id!=id;
 }

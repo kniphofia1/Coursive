@@ -12,7 +12,7 @@ import 'study_ink.dart';
 
 class IndexedStrokes extends SpatialList<StudyStroke> {
   IndexedStrokes(Iterable<StudyStroke> values)
-    : super((s) => s.id, (s) => s.points.isEmpty ? null : s.bounds, cellSize: 128) {
+    : super((s) => s.id, (s) => s.points.isEmpty || s.space!=InkSpace.world ? null : s.bounds, cellSize: 128) {
     addAll(values);
   }
   final anchors = <String, Set<String>>{};

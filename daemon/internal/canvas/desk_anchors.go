@@ -8,7 +8,7 @@ import (
 )
 
 func (op DeskOperation) anchor() (AnchorLink, bool) {
-	if op.Source == nil || op.Target == nil || op.Source.CanvasID != "" || op.Target.CanvasID != "" {
+	if op.Source == nil || op.Target == nil || op.Source.CanvasID != "" {
 		return AnchorLink{}, false
 	}
 	a := AnchorLink{ID: op.ID, Source: *op.Source, Target: *op.Target, Relation: op.Relation, Preview: op.Preview}
@@ -16,6 +16,23 @@ func (op DeskOperation) anchor() (AnchorLink, bool) {
 }
 
 func verifyEndpoint(d *StudyDocument, l *Locator, capture bool) bool {
+	// An out-of-scope destination is an opaque address. Never open it
+	// with the source grant or present it as verified material.
+	if l.CanvasID != "" {
+		return l.Valid() && !strings.ContainsAny(l.CanvasID, "/\\") && l.CanvasID != "." && l.CanvasID != ".."
+	}
+	if l.Kind == "ink" {
+		wanted := map[string]bool{}
+		for _, id := range l.StrokeIDs {
+			wanted[id] = true
+		}
+		for _, s := range d.Strokes {
+			if wanted[s.ID] && deskEditable(d, s.Layer) {
+				delete(wanted, s.ID)
+			}
+		}
+		return len(wanted) == 0 && slices.Contains(l.StrokeIDs, l.Card)
+	}
 	c := deskCard(d, l.Card)
 	if c == nil || !deskEditable(d, c.Layer) {
 		return false
@@ -35,6 +52,8 @@ func verifyEndpoint(d *StudyDocument, l *Locator, capture bool) bool {
 		return c.Generation == "desk-quiz" && (*l.Item < len(c.Blocks) || capture && len(c.Blocks) == 0 && *l.Item < 30)
 	case "media":
 		return c.Type == "video" || c.Type == "lecture" || c.Type == "audio"
+	case "image":
+		return c.Type == "image"
 	case "pdf":
 		return (c.Type == "pdf" || c.Type == "pdfdoc") && (c.PageCount <= 0 || l.Page <= c.PageCount)
 	}
@@ -43,7 +62,7 @@ func verifyEndpoint(d *StudyDocument, l *Locator, capture bool) bool {
 
 func planAnchor(d *StudyDocument, op DeskOperation, capture bool) error {
 	a, ok := op.anchor()
-	if !ok || len(d.Objects) == 0 || deskCard(d, a.ID) != nil || a.Source.Card == a.Target.Card || !verifyEndpoint(d, &a.Source, capture) || !verifyEndpoint(d, &a.Target, capture) {
+	if !ok || deskCard(d, a.ID) != nil || a.Target.CanvasID == "" && reflect.DeepEqual(a.Source, a.Target) || !verifyEndpoint(d, &a.Source, capture) || !verifyEndpoint(d, &a.Target, capture) {
 		return DeskError("锚点或引文已改变，请重新定位")
 	}
 	for _, other := range d.Objects {
@@ -56,8 +75,26 @@ func planAnchor(d *StudyDocument, op DeskOperation, capture bool) error {
 			}
 		}
 	}
+	if slices.ContainsFunc(d.Connections, func(edge StudyConnection) bool { return edge.ID == a.ID }) {
+		return ErrStudyInvalid
+	}
+	if a.Target.CanvasID == "" && a.Source.Card != a.Target.Card {
+		if c := deskCard(d, a.Source.Card); c != nil && c.PositionLocked {
+			return ErrStudyInvalid
+		}
+		if len(d.Connections) >= 4000 {
+			return ErrStudyLimit
+		}
+		if capture {
+			*op.Source = a.Source
+			*op.Target = a.Target
+		}
+		d.Version = max(d.Version, StudyInkFormat)
+		d.Connections = append(d.Connections, StudyConnection{ID: a.ID, From: a.Source.Card, To: a.Target.Card, Label: a.Preview, AnchorLink: &a})
+		return nil
+	}
 	c := deskCard(d, a.Source.Card)
-	if c.PositionLocked || len(c.AnchorLinks) >= 256 {
+	if c == nil || c.PositionLocked || len(c.AnchorLinks) >= 256 {
 		return ErrStudyInvalid
 	}
 	raw, err := json.Marshal(a)
@@ -76,6 +113,26 @@ func undoAnchor(d *StudyDocument, op DeskOperation) bool {
 	a, ok := op.anchor()
 	if !ok {
 		return false
+	}
+	for i, edge := range d.Connections {
+		if edge.ID != a.ID {
+			continue
+		}
+		expected := StudyConnection{ID: a.ID, From: a.Source.Card, To: a.Target.Card, Label: a.Preview, AnchorLink: &a}
+		// Undo owns the unchanged edge, not the current text at either end.
+		// A later learner edit may have made the original quote stale.
+		editable := func(l Locator) bool {
+			if l.Kind == "ink" {
+				return verifyEndpoint(d, &l, false)
+			}
+			c := deskCard(d, l.Card)
+			return c != nil && !c.PositionLocked && deskEditable(d, c.Layer)
+		}
+		if !reflect.DeepEqual(edge, expected) || !editable(a.Source) || !editable(a.Target) {
+			return false
+		}
+		d.Connections = slices.Delete(slices.Clone(d.Connections), i, i+1)
+		return true
 	}
 	c := deskCard(d, a.Source.Card)
 	if c == nil || c.PositionLocked || !deskEditable(d, c.Layer) {

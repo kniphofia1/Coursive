@@ -174,6 +174,22 @@ func selectTransfer(d StudyDocument, q TransferRequest) (transferSelection, erro
 	return s, nil
 }
 
+// Transfer only owned identities. Unrecognized fields on historical links survive.
+func remapReadingMarks(card *StudyObject, workspace string) {
+	card.ReadingMarks = slices.Clone(card.ReadingMarks)
+	for i, row := range card.ReadingMarks {
+		var mark map[string]json.RawMessage
+		var anchor map[string]json.RawMessage
+		if json.Unmarshal(row, &mark) != nil || json.Unmarshal(mark["anchor"], &anchor) != nil || anchor == nil {
+			continue
+		}
+		anchor["objectId"], _ = json.Marshal(card.ID)
+		anchor["canvasId"], _ = json.Marshal(workspace)
+		mark["anchor"], _ = json.Marshal(anchor)
+		card.ReadingMarks[i], _ = json.Marshal(mark)
+	}
+}
+
 func (l *Service) placeTransfer(ctx context.Context, r *os.Root, src transferBoard, dst *transferBoard, q TransferRequest, s transferSelection) ([]string, error) {
 	if q.Layer == "" {
 		for _, layer := range dst.Layers {
@@ -220,6 +236,7 @@ func (l *Service) placeTransfer(ctx context.Context, r *os.Root, src transferBoa
 		}
 		card.ID, card.Layer = s.cards[c.ID], q.Layer
 		card.X, card.Y = c.X+dx, c.Y+dy
+		remapReadingMarks(&card, dst.id)
 		card.SectionID = s.cards[c.SectionID]
 		card.PDFColumn = s.cards[c.PDFColumn]
 		// Retain internal citations without claiming ownership of external files.
@@ -248,6 +265,10 @@ func (l *Service) placeTransfer(ctx context.Context, r *os.Root, src transferBoa
 			}
 			v.Gesture = gestures[v.Gesture]
 		}
+		if v.Space == "pdf_page_norm" || v.Space == "md_doc_local" {
+			dst.Strokes = append(dst.Strokes, v)
+			continue
+		}
 		v.Points = slices.Clone(v.Points)
 		for i := range v.Points {
 			v.Points[i][0] += dx
@@ -258,6 +279,19 @@ func (l *Service) placeTransfer(ctx context.Context, r *os.Root, src transferBoa
 	for _, edge := range src.Connections {
 		if s.cards[edge.From] != "" && s.cards[edge.To] != "" {
 			edge.ID, edge.From, edge.To = StudyID(), s.cards[edge.From], s.cards[edge.To]
+			if edge.AnchorLink != nil {
+				a := *edge.AnchorLink
+				a.ID, a.Source.Card, a.Target.Card = edge.ID, edge.From, edge.To
+				for _, p := range []*Locator{&a.Source, &a.Target} {
+					p.StrokeIDs = slices.Clone(p.StrokeIDs)
+					for i, id := range p.StrokeIDs {
+						if v := s.ink[id]; v != "" {
+							p.StrokeIDs[i] = v
+						}
+					}
+				}
+				edge.AnchorLink = &a
+			}
 			dst.Connections = append(dst.Connections, edge)
 		}
 	}

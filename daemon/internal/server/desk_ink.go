@@ -55,7 +55,7 @@ func deskInkBounds(d board.StudyDocument) []inkBox {
 	v := visibleDesk(d)
 	out := []inkBox{}
 	for _, s := range d.Strokes {
-		if !v.stroke(s) {
+		if !v.stroke(s) || s.Space == "pdf_page_norm" || s.Space == "md_doc_local" {
 			continue
 		}
 		left, right := s.Points[0][0], s.Points[0][0]
@@ -188,18 +188,32 @@ func (s *Server) deskCanvasMap(d board.StudyDocument, g deskGrant, offset int, q
 			continue
 		}
 		for _, a := range c.Links() {
-			if _, ok := v.cards[a.Target.Card]; ok && a.Target.CanvasID == "" && a.Source.CanvasID == "" && (page[c.ID] || page[a.Target.Card]) && len(links) < 256 {
+			if _, ok := v.cards[a.Target.Card]; (ok || a.Target.CanvasID != "") && a.Source.CanvasID == "" && (page[c.ID] || page[a.Target.Card]) && len(links) < 256 {
 				// Discovery returns coordinates, not excerpts or evidence.
 				a.Source.Quote, a.Target.Quote = "", ""
 				links = append(links, a)
 			}
 		}
 	}
+	visibleInk := map[string]bool{}
+	for _, stroke := range d.Strokes {
+		if v.stroke(stroke) {
+			visibleInk[stroke.ID] = true
+		}
+	}
 	edges := []board.StudyConnection{}
 	for _, edge := range d.Connections {
 		_, fromVisible := v.cards[edge.From]
 		_, toVisible := v.cards[edge.To]
-		if fromVisible && toVisible && (page[edge.From] || page[edge.To]) {
+		if (fromVisible || visibleInk[edge.From]) && (toVisible || visibleInk[edge.To]) && (page[edge.From] || page[edge.To] || visibleInk[edge.From] && visibleInk[edge.To]) {
+			if edge.AnchorLink != nil {
+				a := *edge.AnchorLink
+				a.Source.Quote, a.Target.Quote = "", ""
+				edge.AnchorLink = &a
+				if len(links) < 256 {
+					links = append(links, a)
+				}
+			}
 			edges = append(edges, edge)
 		}
 	}

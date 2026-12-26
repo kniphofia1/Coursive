@@ -1,3 +1,5 @@
+import '../study_canvas/study_document.dart' show StudyStroke, InkPoint;
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -19,6 +21,7 @@ class PDFSheet extends StatefulWidget {
     required this.pdf,
     required this.number,
     required this.sheets,
+    required this.crossings,
     this.textLayer,
     required this.shapeAssist,
     required this.pressureThreshold,
@@ -29,8 +32,6 @@ class PDFSheet extends StatefulWidget {
     required this.penWidth,
     required this.squareTip,
     required this.marker,
-    this.legacyInk,
-    this.onEraseLegacy,
     required this.erasing,
     required this.eraseMode,
     required this.eraseRadius,
@@ -45,13 +46,12 @@ class PDFSheet extends StatefulWidget {
   final bool penButtons;
   final double zoom;
   final Set<PDFSheetState> sheets;
+  final List<StudyStroke> crossings;
   final bool erasing, squareTip, marker;
   final Color inkColor;
   final double? penWidth;
   final double eraseRadius;
   final String eraseMode;
-  final PDFEraseGesture? onEraseLegacy;
-  final CustomPainter? legacyInk;
   final void Function({bool erased}) onChanged;
   @override
   State<PDFSheet> createState() => PDFSheetState();
@@ -75,7 +75,7 @@ class PDFSheetState extends State<PDFSheet> {
     );
   }
 
-  void startPointer(PointerDownEvent e, Size size, Matrix4 toSheet) {
+  void startPointer(PointerDownEvent e, Size size, Matrix4 toSheet, {String? gesture}) {
     pointer = e.pointer;
     _toPaper = toSheet;
     _paper = Size(size.width / (1 + widget.pdf.margin / 100), size.height);
@@ -86,15 +86,16 @@ class PDFSheetState extends State<PDFSheet> {
     _mode = widget.eraseMode;
     if (erase) {
       _processed = 0;
-      _preview = DockPageErase(widget.pdf.strokes.onPage(widget.number));
+      _preview = DockPageErase(widget.pdf.visiblePage(widget.number), widget.pdf.canEraseStroke);
     } else {
-      active = DockStroke(
+      active = StudyStroke.pdf(
         widget.number,
         live,
+        gesture: gesture,
+        brush: widget.brush,
+        pressures: [isPen(e) ? penPressure(e, pencil: widget.brush?.family == 'pencil') : 1],
         argb: widget.inkColor.toARGB32(),
-        width: widget.penWidth == null
-            ? .003
-            : widget.penWidth! * _sampleWidth(e) / _paper.width,
+        width: widget.penWidth == null ? .003 : widget.penWidth! / _paper.width,
         square: widget.squareTip,
         marker: widget.marker,
       );
@@ -105,29 +106,35 @@ class PDFSheetState extends State<PDFSheet> {
 
   void movePointer(PointerMoveEvent e) {
     if (e.pointer != pointer) return;
-    _append(_point(e));
+    _append(_point(e), e);
     _updateIntent(e);
     _queueFrame();
   }
 
+  void crossPage(PointerMoveEvent e) {
+    _append(_point(e), e);
+    widget.crossings.add(active!);
+    finishPointer();
+  }
+
   void commitPointer(PointerUpEvent e) {
     if (e.pointer != pointer) return;
-    _append(_point(e));
+    _append(_point(e), e);
     var changed = true;
     if (erase) {
       _applyTrail(end: true);
       changed = _preview!.replacements.isNotEmpty;
-      _preview!.commit(widget.pdf.strokes);
-      widget.onEraseLegacy?.call(widget.number, live, _paper, _radius, _mode);
+      widget.pdf.replace(_preview!);
     } else {
-      widget.pdf.strokes.add(active!);
+      widget.pdf.record([...widget.crossings, active!]);
     }
+    widget.crossings.clear();
     finishPointer();
     if (changed) widget.onChanged(erased: erase);
   }
 
   bool erase = false;
-  DockStroke? active;
+  StudyStroke? active;
   List<Offset> live = [];
   DockPageErase? _preview;
   int _processed = 0;
@@ -145,16 +152,8 @@ class PDFSheetState extends State<PDFSheet> {
   Offset? _shapeTip;
   Offset _local(Offset p) => Offset(p.dx * _paper.width, p.dy * _paper.height);
   Offset _normal(Offset p) => Offset(p.dx / _paper.width, p.dy / _paper.height);
-  // DockStroke stores one width per mark. Sample the same brush response
-  // at touchdown without changing that format or fragmenting gesture IDs.
-  double _sampleWidth(PointerDownEvent e) {
-    final brush = widget.brush;
-    if (brush == null || !isPen(e)) return 1;
-    return brush.radiusScale(penPressure(e, pencil: brush.family == 'pencil'));
-  }
-
   void _updateIntent(PointerEvent e) {
-    if (erase || active == null) return;
+    if (erase || active == null || widget.crossings.isNotEmpty) return;
     final screen = e.position;
     _press.observe(e, widget.pressureThreshold, () {
       if (active == null) return;
@@ -163,7 +162,7 @@ class PDFSheetState extends State<PDFSheet> {
       active = null;
       live = [at];
       _processed = 0;
-      _preview = DockPageErase(widget.pdf.strokes.onPage(widget.number));
+      _preview = DockPageErase(widget.pdf.visiblePage(widget.number), widget.pdf.canEraseStroke);
       _queueFrame();
     });
     if (_press.pending) {
@@ -176,10 +175,7 @@ class PDFSheetState extends State<PDFSheet> {
     _holdAt = screen;
     _shapeHold?.cancel();
     _shapeHold = Timer(const Duration(milliseconds: 700), () {
-      final fitted = recognizeStudyShape(
-        live.map(_local).toList(),
-        zoom: widget.zoom,
-      );
+      final fitted = recognizeStudyShape(live.map(_local).toList(), zoom: widget.zoom);
       if (fitted == null || active == null) return;
       _shape = fitted;
       _shapeTip = _local(live.last);
@@ -189,13 +185,13 @@ class PDFSheetState extends State<PDFSheet> {
 
   void _fit(List<Offset> points) {
     live = points.map(_normal).toList();
-    active = active!.withPoints(live);
+    active = active!.withPoints([for (final p in live) InkPoint(p, 1)]);
     _queueFrame();
   }
 
   final _inkCurve = InkCurve();
 
-  void _append(Offset p) {
+  void _append(Offset p, PointerEvent event) {
     if (_shape case final fitted?) {
       final pos = _local(p);
       _fit(
@@ -207,19 +203,16 @@ class PDFSheetState extends State<PDFSheet> {
       if (erase) {
         live.add(p);
       } else {
-        _inkCurve.append(_local(live.last), _local(p), widget.zoom, (
-          position,
-          t,
-        ) {
+        _inkCurve.append(_local(live.last), _local(p), widget.zoom, (position, t) {
           final q = _normal(position);
           live.add(
-            t == 1
-                ? p
-                : Offset(
-                    q.dx.clamp(0, 1 + widget.pdf.margin / 100),
-                    q.dy.clamp(0, 1),
-                  ),
+            t == 1 ? p : Offset(q.dx.clamp(0, 1 + widget.pdf.margin / 100), q.dy.clamp(0, 1)),
           );
+          final previous = active!.points.last.pressure;
+          final pressure = isPen(event) && event is! PointerUpEvent
+              ? penPressure(event, pencil: widget.brush?.family == 'pencil')
+              : previous;
+          active!.points.add(InkPoint(live.last, previous + (pressure - previous) * t));
         });
       }
     }
@@ -227,9 +220,7 @@ class PDFSheetState extends State<PDFSheet> {
 
   void _applyTrail({bool end = false}) {
     final preview = _preview;
-    if (preview == null ||
-        _processed == live.length ||
-        (_mode == 'lasso' && !end)) {
+    if (preview == null || _processed == live.length || (_mode == 'lasso' && !end)) {
       return;
     }
     final section = _processed == 0 ? live : live.sublist(_processed - 1);
@@ -306,47 +297,32 @@ class PDFSheetState extends State<PDFSheet> {
                       builder: (ctx, s) {
                         if (s.hasError) {
                           return TextButton(
-                            onPressed: () => setState(
-                              () => image = pdf.render(widget.number),
-                            ),
+                            onPressed: () => setState(() => image = pdf.render(widget.number)),
                             child: Text(l10n.commonRetry),
                           );
                         }
                         if (!s.hasData) {
-                          return const Center(
-                            child: CircularProgressIndicator.adaptive(),
-                          );
+                          return const Center(child: CircularProgressIndicator.adaptive());
                         }
-                        return Image.memory(
-                          s.data!,
-                          fit: BoxFit.fill,
-                          gaplessPlayback: true,
-                        );
+                        return Image.memory(s.data!, fit: BoxFit.fill, gaplessPlayback: true);
                       },
                     ),
                   ),
                 ),
-                if (widget.legacyInk case final painter?)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      width: w,
-                      height: h,
-                      child: IgnorePointer(
-                        child: CustomPaint(painter: painter),
-                      ),
-                    ),
-                  ),
                 Stack(
                   fit: StackFit.expand,
                   children: [
                     RepaintBoundary(
-                      child: ValueListenableBuilder<int>(
-                        valueListenable: _marks,
-                        builder: (_, tick, child) {
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([_marks, pdf.canvasChanges]),
+                        builder: (_, child) {
                           final marks =
                               _preview?.visible ??
-                              pdf.strokes.onPage(widget.number);
+                              [
+                                ...pdf.visiblePage(widget.number),
+                                for (final s in widget.crossings)
+                                  if (s.page == widget.number) s,
+                              ];
                           // Keep complete blocks in a retained layer. Appending
                           // a short stroke normally invalidates just the tail.
                           final tail = marks.length ~/ 64 * 64;
@@ -396,13 +372,7 @@ class PDFSheetState extends State<PDFSheet> {
                   ],
                 ),
                 if (widget.textLayer case final layer?)
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    width: w,
-                    height: h,
-                    child: layer,
-                  ),
+                  Positioned(left: 0, top: 0, width: w, height: h, child: layer),
               ],
             ),
           );
@@ -416,8 +386,7 @@ class DockLivePageInk extends CustomPainter {
   DockLivePageInk(this.sheet, this.w, this.h) : super(repaint: sheet._motion);
   final PDFSheetState sheet;
   final double w, h;
-  Offset? get cursor =>
-      sheet.erase && sheet.pointer != null ? sheet.live.last : null;
+  Offset? get cursor => sheet.erase && sheet.pointer != null ? sheet.live.last : null;
   @override
   void paint(Canvas canvas, Size size) {
     DockInk(
@@ -432,6 +401,5 @@ class DockLivePageInk extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(DockLivePageInk old) =>
-      old.w != w || old.h != h || old.sheet != sheet;
+  bool shouldRepaint(DockLivePageInk old) => old.w != w || old.h != h || old.sheet != sheet;
 }

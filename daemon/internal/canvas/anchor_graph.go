@@ -10,17 +10,18 @@ import (
 // Locator uses desk locate's UTF-16 offsets, one-based pages, normalized
 // left/top/width/height and millisecond ranges. Quiz indexes are zero-based.
 type Locator struct {
-	Kind     string    `json:"kind"`
-	Card     string    `json:"card"`
-	CanvasID string    `json:"canvas_id,omitempty"`
-	Quote    string    `json:"quote,omitempty"`
-	Start    int       `json:"start"`
-	End      int       `json:"end,omitempty"`
-	Page     int       `json:"page,omitempty"`
-	Region   []float64 `json:"region,omitempty"`
-	From     int64     `json:"from_ms"`
-	To       int64     `json:"to_ms,omitempty"`
-	Item     *int      `json:"item_index,omitempty"`
+	StrokeIDs []string  `json:"stroke_ids,omitempty"`
+	Kind      string    `json:"kind"`
+	Card      string    `json:"card"`
+	CanvasID  string    `json:"canvas_id,omitempty"`
+	Quote     string    `json:"quote,omitempty"`
+	Start     int       `json:"start"`
+	End       int       `json:"end,omitempty"`
+	Page      int       `json:"page,omitempty"`
+	Region    []float64 `json:"region,omitempty"`
+	From      int64     `json:"from_ms"`
+	To        int64     `json:"to_ms,omitempty"`
+	Item      *int      `json:"item_index,omitempty"`
 }
 type AnchorLink struct {
 	ID       string  `json:"id"`
@@ -39,10 +40,22 @@ func (l Locator) Valid() bool {
 		return true
 	case "text":
 		return l.Start >= 0 && l.End > l.Start
+	case "image":
+		return ValidRegion(l.Region, true)
+	case "ink":
+		if len(l.StrokeIDs) == 0 || len(l.StrokeIDs) > 512 || !ValidRegion(l.Region, true) {
+			return false
+		}
+		for _, id := range l.StrokeIDs {
+			if !ValidStudyID(id) {
+				return false
+			}
+		}
+		return true
 	case "pdf":
 		return l.Page > 0 && ValidRegion(l.Region, true)
 	case "media":
-		return l.From >= 0 && l.To > l.From
+		return l.From >= 0 && (l.To == 0 || l.To > l.From) && l.From <= 604800000 && l.To <= 604800000
 	case "quiz_item":
 		return l.Item != nil && *l.Item >= 0
 	}

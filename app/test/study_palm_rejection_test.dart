@@ -189,8 +189,8 @@ void main() {
       expect(d.zoom, 1);
       expect(d.cards.single.rect, rect);
       expect(d.strokes, hasLength(1));
-      expect(d.strokes.single.points.first.p, const Offset(300, 350));
-      expect(d.strokes.single.points.last.p.dx, greaterThan(350));
+      expect((d.worldStroke(d.strokes.single).points.first.p-const Offset(300,350)).distance,lessThan(1e-7));
+      expect(d.worldStroke(d.strokes.single).points.last.p.dx, greaterThan(350));
       await fixture.close(t);
     },
   );

@@ -77,12 +77,12 @@ mixin StudyCardFork on EditingBase {
           return;
         }
         final s = StudyStroke.fromJson({...row, 'layer': d.activeLayer});
-        if (s.anchor != card.id || s.width < StudyStroke.minWidth ||
+        if (s.anchor != card.id || s.width<=0 || s.space==InkSpace.world&&s.width < StudyStroke.minWidth ||
             s.width > StudyStroke.maxWidth || !s.width.isFinite ||
             s.tool != 'pen' && s.tool != 'highlighter') {
           throw const FormatException();
         }
-        attached.add(s.withPoints([for (final p in s.points) InkPoint(p.p + delta, p.pressure)]));
+        attached.add(s.space!=InkSpace.world?s:s.withPoints([for (final p in s.points) InkPoint(p.p + delta, p.pressure)]));
       }
       card.rect = card.rect.shift(delta);
       d.checkpoint();

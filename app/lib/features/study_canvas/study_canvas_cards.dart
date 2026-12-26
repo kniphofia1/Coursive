@@ -1,3 +1,4 @@
+import 'reference_picker.dart';
 import 'anchor_hotspot.dart';
 import 'canvas_action_menu.dart';
 import 'canvas_actions.dart';
@@ -405,6 +406,10 @@ mixin CanvasCards on SceneBase {
                             key: cardHeaderActions.putIfAbsent(c.id, () => GlobalKey()),
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if(!c.derivedAsideCard&&(canvasScope.edits.selection.contains(c.id)||canvasScope.edits.textCard!=null))
+                                ReferenceHandle(cardLink(widget.canvasId,c,
+                                  region:canvasScope.edits.selection.contains(c.id)?canvasScope.edits.regionSelection:null,
+                                  ms:canvasScope.media.localVideoTimes[c.id]??(c.type=='lecture'?widget.playheadMs:0))),
                               if (c.derivedAsideCard)
                                 for (final item in _asideActions(c))
                                   switch (item) {

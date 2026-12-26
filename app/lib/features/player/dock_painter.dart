@@ -1,6 +1,7 @@
+import '../study_canvas/study_document.dart' show StudyStroke, InkPoint;
 import 'package:flutter/material.dart';
 
-import 'dock_document.dart';
+
 
 class DockInk extends CustomPainter {
   DockInk(
@@ -20,7 +21,7 @@ class DockInk extends CustomPainter {
   final List<Offset>? lasso;
   final Offset? cursor;
   final double radius;
-  final List<DockStroke> lines;
+  final List<StudyStroke> lines;
   final double w, h;
   @override
   void paint(Canvas canvas, Size size) {
@@ -35,9 +36,18 @@ class DockInk extends CustomPainter {
         ..strokeWidth = w * mark.width
         ..strokeCap = mark.square ? StrokeCap.square : StrokeCap.round
         ..blendMode = mark.marker ? BlendMode.darken : BlendMode.srcOver
-        ..color = Color(mark.argb);
+        ..color = Color(mark.color);
       if (line.isEmpty) continue;
-      canvas.drawPath(mark.pathFor(Size(w, h), live: live), paint);
+      if(mark.marker||line.length<2||line.every((p)=>p.pressure==1)){
+        paint.strokeWidth=w*mark.sampleWidth(0);
+        canvas.drawPath(mark.pathFor(Size(w,h),live:live),paint);
+      }else{
+        Offset pos(InkPoint p)=>Offset(p.p.dx*w,p.p.dy*h);
+        for(int j=1;j<line.length;j++){
+          paint.strokeWidth=w*(mark.sampleWidth(j-1)+mark.sampleWidth(j))/2;
+          canvas.drawLine(pos(line[j-1]),pos(line[j]),paint);
+        }
+      }
     }
     if (lasso case final trail? when trail.length > 1) {
       final path = Path()

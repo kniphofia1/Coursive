@@ -123,7 +123,7 @@ func (s *Server) Handler() http.Handler {
 				writeErr(w, err)
 				return
 			}
-			if s.Data != nil && r.Method != "GET" && pattern != "POST /api/desk/{kind}/{id}/focus/{view}/{action}" && pattern != "POST /api/courses/{id}/material-files/batches" && !strings.HasPrefix(r.URL.Path, "/api/sync") && !strings.HasPrefix(r.URL.Path, "/api/data") {
+			if s.Data != nil && r.Method != "GET" && pattern != "POST /api/canvases/{id}/layout" && pattern != "POST /api/desk/{kind}/{id}/focus/{view}/{action}" && pattern != "POST /api/courses/{id}/material-files/batches" && !strings.HasPrefix(r.URL.Path, "/api/sync") && !strings.HasPrefix(r.URL.Path, "/api/data") {
 				var dir string
 				if pattern == "PUT /api/canvases/{id}/document" && s.Lib != nil && s.Lib.Native != nil {
 					graph := s.Lib.Native.Snapshot()
@@ -271,6 +271,9 @@ func (s *Server) Handler() http.Handler {
 		return v, studyError(e)
 	})
 	h("POST /api/canvases/{id}/layout", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if _, _, e := s.Lib.Boards.ResolveCanvas(r.PathValue("id")); e != nil {
+			return nil, studyError(e)
+		}
 		var req canvaspkg.LayoutRequest
 		if e := decode(r, &req); e != nil {
 			return nil, e
@@ -296,6 +299,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/canvases/{id}/bundle", s.canvasBundle)
 	h("POST /api/canvases/import-bundle", s.importCanvasBundle)
 	h("GET /api/canvases/{id}/reference", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		if _, _, e := s.Lib.Boards.ResolveCanvas(r.PathValue("id")); e != nil {
+			return nil, studyError(e)
+		}
 		p, e := s.Lib.Boards.PreviewPortal(r.Context(), r.URL.Query().Get("link"))
 		return p, studyError(e)
 	})

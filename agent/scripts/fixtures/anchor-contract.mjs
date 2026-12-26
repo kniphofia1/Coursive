@@ -2,7 +2,7 @@
 // plugin never import this module. Keep the approved definitions immutable.
 import {appTools} from "../../src/tool-registry/app.mjs";
 import {deskTools} from "../../src/tool-registry/scoped.mjs";
-import {coordinates,locator} from "../../src/tool-registry/locator.mjs";
+import {coordinates} from "../../src/tool-registry/locator.mjs";
 
 const str={type:"string"}, num={type:"integer",minimum:0};
 function tool(name,description,properties,required=[]){
@@ -23,9 +23,5 @@ export function proposedTools() {
  props("create_quiz").questions.items = question;
  toolByName("create_quiz").description = "Create a sourced single choice, short answer or flashcard question.";
  for (const name of ["source_slice","locate"]) Object.assign(props(name),coordinates);
- const operation = props("propose").operations.items.properties;
- operation.op.enum.push("link_anchor","upsert_term_card");
- Object.assign(operation,{source:locator,target:locator,
-  relation:{enum:["define","evidence","drill","expand","compare"]},preview:str,scope:str,slug:str});
  return tools;
 }

@@ -156,6 +156,7 @@ func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, 
 	if err != nil {
 		return fail(err)
 	}
+	remapReadingMarks(&card, dst.id)
 	var strokes []StudyStroke
 	gestures := map[string]string{}
 	for _, s := range d.Strokes {

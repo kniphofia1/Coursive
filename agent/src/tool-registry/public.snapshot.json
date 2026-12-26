@@ -127,7 +127,7 @@
     },
     {
       "name": "propose",
-      "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats. For add_widget_card supply teaching_plan with one bottleneck, an interaction that explains it, a visual_mapping occupying 70% of the view and an initial_example already filled from the material. Link related elements with data-focus. Never start with a blank form. For notes, widgets or quiz cards replace x,y with layout to place by measured size. Use the same mode, anchor, side and section for a group. Workbench roles are main, notes, sandbox, quiz.",
+      "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats. For add_widget_card supply teaching_plan with one bottleneck, an interaction that explains it, a visual_mapping occupying 70% of the view and an initial_example already filled from the material. Link related elements with data-focus. Never start with a blank form. For notes, widgets or quiz cards replace x,y with layout to place by measured size. Use the same mode, anchor, side and section for a group. Workbench roles are main, notes, sandbox, quiz. Use link_anchor with id, local source, target, relation and a one-line preview. Text uses UTF-16 start/end and an exact quote. Image or PDF region is normalized left,top,width,height. Pages start at 1. Media uses from_ms and optional to_ms. An ink target includes stroke_ids. A target canvas_id grants no access. Use upsert_term_card with scope and slug to maintain a definition.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -166,7 +166,9 @@
                     "remove",
                     "disconnect",
                     "add_quiz_card",
-                    "add_widget_card"
+                    "add_widget_card",
+                    "link_anchor",
+                    "upsert_term_card"
                   ]
                 },
                 "id": {
@@ -321,6 +323,171 @@
                       "maxLength": 100
                     }
                   }
+                },
+                "source": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "card"
+                  ],
+                  "properties": {
+                    "card": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "from_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "to_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "region": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "kind": {
+                      "enum": [
+                        "card",
+                        "image",
+                        "text",
+                        "pdf",
+                        "media",
+                        "ink",
+                        "quiz_item"
+                      ]
+                    },
+                    "canvas_id": {
+                      "type": "string",
+                      "maxLength": 1024
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "stroke_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "maxItems": 512
+                    },
+                    "item_index": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "target": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "card"
+                  ],
+                  "properties": {
+                    "card": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "from_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "to_ms": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "region": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "kind": {
+                      "enum": [
+                        "card",
+                        "image",
+                        "text",
+                        "pdf",
+                        "media",
+                        "ink",
+                        "quiz_item"
+                      ]
+                    },
+                    "canvas_id": {
+                      "type": "string",
+                      "maxLength": 1024
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "stroke_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "maxItems": 512
+                    },
+                    "item_index": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                },
+                "relation": {
+                  "enum": [
+                    "define",
+                    "evidence",
+                    "drill",
+                    "expand",
+                    "compare"
+                  ]
+                },
+                "preview": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
                 }
               },
               "required": [

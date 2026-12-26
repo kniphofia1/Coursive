@@ -59,7 +59,7 @@ void main() {
         width: 3,
         points: [InkPoint(world(.1), .1), InkPoint(world(.9), .9)],
       );
-      doc.strokes.add(source);
+      doc.addStroke(source);
       doc.erasePDFInk(
         card,
         2,
@@ -75,12 +75,12 @@ void main() {
         expect(fragment.anchor, card.id);
         expect(fragment.page, 2);
         for (final sample in fragment.points) {
-          final x = (card.contentPoint(sample.p).dx - paper.left) / paper.width;
+          final x = sample.p.dx;
           expect(sample.pressure, closeTo(x, .000001));
         }
       }
       doc.undo();
-      expect(doc.strokes.single.json(), source.json());
+      expect(doc.strokes.single.json(), doc.storeStroke(source).json());
     },
   );
   test('page ink survives column expansion, new writing, movement, collapse and reopening', () {
@@ -88,7 +88,8 @@ void main() {
     final root = pdf();
     d.cards.add(root);
     final original = ink(root.id, 2, const Offset(140, 316));
-    d.strokes.add(original);
+    d.addStroke(original);
+    final encoded=d.strokes.single.json();
     d.beginPDFColumn(root);
     for (var n = 1; n <= 3; n++) {
       d.appendPDFPage(root, n, page(n));
@@ -97,7 +98,8 @@ void main() {
     expect(pages.map((c) => c.page), [1, 2, 3]);
     expect(pages.every((c) => c.rect.left == root.rect.left), true);
     expect(pages[1].rect.top, greaterThan(pages[0].rect.bottom));
-    expect(d.strokes.single.anchor, pages[1].id);
+    expect(d.strokes.single.anchor, root.id);
+    expect(d.strokes.single.json(),encoded);
     expect(d.strokes.single.id, original.id);
     final added = ink(
       pages[2].id,
@@ -116,7 +118,7 @@ void main() {
     expect(reopened.strokes.map((s) => s.page), [2, 3]);
     expect(reopened.strokes.every((s) => s.anchor == root.id), true);
     expect(
-      (reopened.strokes.first.points.first.p - original.points.first.p)
+      (reopened.worldStroke(reopened.strokes.first).points.first.p - original.points.first.p)
           .distance,
       lessThan(.001),
     );
@@ -195,7 +197,7 @@ void main() {
       await t.pumpAndSettle();
       await state.flush();
       final saved = StudyDocument.fromJson(api.doc);
-      expect(saved.strokes.where((s) => s.anchor == target.id), isNotEmpty);
+      expect(saved.strokes.where((s) => s.anchor == target.pdfColumn && s.page==target.page), isNotEmpty);
       expect(saved.pdfPages('pdf').length, 3);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());

@@ -228,7 +228,6 @@ abstract class EditingBase extends CanvasComponent {
   Set<StudySelectionKind> get selectionKinds;
   bool get selectionBusy; set selectionBusy(bool value);
   List<StudyAnchor>? get linkStart; set linkStart(List<StudyAnchor>? value);
-  Rect? get linkStartBounds; set linkStartBounds(Rect? value);
   ConnectionGesture get links;
   String? get editingConnectionId; set editingConnectionId(String? value);
   CanvasEdgePanel? get edgePanel; set edgePanel(CanvasEdgePanel? value);
@@ -698,6 +697,9 @@ abstract class CanvasDrawerBase<W extends StatefulWidget> extends State<W> {
   InkCluster? get previewInk;
   void resizeInk(InkCluster? value);
   Widget suggestions();
+  bool get shortcutsHidden;
+  Future<void> shortcutAction(String key);
+  Widget topicActions();
   Future<void> fairCopySelection(InkCluster ink);
 }
 

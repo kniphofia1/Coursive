@@ -1,3 +1,4 @@
+import '../study_canvas/study_document.dart' show StudyStroke, StudyDocument, InkSpace, InkPoint, studyId;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -6,7 +7,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:path/path.dart' as path;
 
 import '../../l10n/l10n.dart';
@@ -36,11 +36,115 @@ class DockPDF {
   late bool canExpand;
   late int baseMargin, margin;
   String get snapshot => path.join(cache.path, 'opening.pdf');
-  final List<DockStroke> strokes = DockStrokeList();
+  final _standalone = PageStrokeIndex();
+  StudyDocument? _canvas;
+  Listenable? get canvasChanges => _canvas;
+  String _paper = '';
+  List<StudyStroke> get strokes {
+    final d = _canvas;
+    if (d == null) return _standalone;
+    return [
+      for (final s in d.inkOnCard(_paper))
+        if (s.space == InkSpace.pdf) s,
+      // While every layer is locked the existing PDF is read-only. Never
+      // treat its managed annotations as deletions on a later flush.
+      ..._standalone,
+    ];
+  }
+
+  void bindCanvas(StudyDocument doc, String paper) {
+    if (identical(doc, _canvas) && paper == _paper && _standalone.isEmpty) return;
+    if (doc.cardById(paper) == null) return;
+    _canvas = doc;
+    _paper = paper;
+    if (_standalone.isEmpty) return;
+    final present = {
+      for (final s in doc.inkOnCard(paper))
+        if (s.space == InkSpace.pdf) s.id,
+    };
+    final pending = _standalone.where((s) => !present.contains(s.id)).toList();
+    _standalone
+      ..clear()
+      ..addAll(pending);
+    if (pending.isEmpty || !doc.editable(doc.activeLayer)) return;
+
+    // Hydrate only previously unseen working-copy annotations. Imported
+    // IDs must not overwrite a stroke or card owned by another document.
+    final imported = <StudyStroke>[];
+    final ids = <String>{};
+    for (final s in pending) {
+      final conflict =
+          doc.strokeById(s.id) != null ||
+          doc.cardById(s.id) != null ||
+          doc.connectionById(s.id) != null ||
+          doc.pluginById(s.id) != null ||
+          !ids.add(s.id);
+      final id = conflict ? studyId() : s.id;
+      imported.add(
+        s.withPoints(
+          s.points,
+          id: id,
+          gesture: conflict ? id : s.gesture,
+          layer: doc.activeLayer,
+          anchor: paper,
+        ),
+      );
+    }
+    doc.strokes.addAll(imported);
+    if (present.isEmpty &&
+        listEquals(_saved.map((s) => s.id).toList(), imported.map((s) => s.id).toList())) {
+      _saved = List.of(imported);
+    }
+    _standalone.clear();
+    scheduleMicrotask(() {
+      if (doc.hasListenersForInk) doc.changed();
+    });
+  }
+
+  bool canEraseStroke(StudyStroke s) {
+    final d = _canvas;
+    return d == null || d.editable(s.layer) && d.strokeById(s.id) == s;
+  }
+
+  List<StudyStroke> visiblePage(int page) =>
+      strokes.onPage(page).where((s) => _canvas?.visible(s.layer) ?? true).toList();
+
+  // A pen crossing a page boundary remains one physical gesture. Commit
+  // all page-local fragments under a single reversible append checkpoint.
+  void record(List<StudyStroke> gesture) {
+    if (gesture.isEmpty) return;
+    final d = _canvas;
+    if (d == null) {
+      _standalone.addAll(gesture);
+      return;
+    }
+    if (!d.editable(d.activeLayer) || d.cardById(_paper) == null) return;
+    d.checkpointInkTail(d.strokes.length);
+    d.strokes.addAll([
+      for (final s in gesture) s.withPoints(s.points, anchor: _paper, layer: d.activeLayer),
+    ]);
+    d.changed();
+  }
+
+  void replace(DockPageErase cut) {
+    if (cut.replacements.isEmpty) return;
+    final d = _canvas;
+    if (d == null) {
+      cut.commit(_standalone);
+      return;
+    }
+    if (!cut.replacements.keys.every((s) => canEraseStroke(s) && d.strokeById(s.id) == s)) return;
+    d.checkpoint();
+    cut.commit(d.strokes);
+    d.changed();
+  }
+
   int savedCount = 0, savedMargin = 0;
-  List<DockStroke> _saved = [];
+  List<StudyStroke> _saved = [];
   final _hidden = <int, Set<int>>{};
-  bool get dirty => !listEquals(_saved, strokes) || margin != savedMargin;
+  bool get dirty =>
+      (_canvas == null || _canvas!.cardById(_paper) != null) &&
+      (!listEquals(_saved, strokes) || margin != savedMargin);
 
   static Future<DockPDF> open(
     String source,
@@ -86,10 +190,11 @@ class DockPDF {
         ];
         if (points.isNotEmpty) {
           pdf.strokes.add(
-            DockStroke(
+            StudyStroke.pdf(
               page,
               points,
-              argb: (mark['argb'] as num?)?.toInt() ?? DockStroke.defaultColor,
+              id:mark['id'] as String?,gesture:mark['gesture'] as String?,pressures:mark['pressure'] as List?,
+              argb: (mark['argb'] as num?)?.toInt() ?? StudyStroke.defaultColor,
               width: (mark['width'] as num?)?.toDouble() ?? .003,
               square: mark['square'] == true,
               marker: mark['marker'] == true,
@@ -275,7 +380,7 @@ class DockPDF {
       'margin': extension,
       'replaceInk': !appendOnly,
       'strokes': [
-        for (var i = start; i < snapshot.length; i++) snapshot[i].json(),
+        for (var i = start; i < snapshot.length; i++) snapshot[i].pdfAnnotation(),
       ],
     });
     revision = update['revision'] as String;
@@ -285,21 +390,21 @@ class DockPDF {
   }
 }
 
-extension MarksByPage on List<DockStroke> {
-  List<DockStroke> onPage(int page) {
+extension MarksByPage on List<StudyStroke> {
+  List<StudyStroke> onPage(int page) {
     final marks = this;
-    return marks is DockStrokeList
+    return marks is PageStrokeIndex
         ? marks.onPage(page)
         : where((mark) => mark.page == page).toList();
   }
 }
 
 /// Keep file order for native saves, and group marks once for page painting.
-class DockStrokeList extends ListBase<DockStroke> {
-  final _all = <DockStroke>[];
-  Map<int, List<DockStroke>>? _pages;
-  List<DockStroke> onPage(int page) {
-    final pages = _pages ??= <int, List<DockStroke>>{};
+class PageStrokeIndex extends ListBase<StudyStroke> {
+  final _all = <StudyStroke>[];
+  Map<int, List<StudyStroke>>? _pages;
+  List<StudyStroke> onPage(int page) {
+    final pages = _pages ??= <int, List<StudyStroke>>{};
     if (pages.isEmpty && _all.isNotEmpty) {
       for (final mark in _all) {
         (pages[mark.page] ??= []).add(mark);
@@ -317,124 +422,64 @@ class DockStrokeList extends ListBase<DockStroke> {
   }
 
   @override
-  DockStroke operator [](int index) => _all[index];
+  StudyStroke operator [](int index) => _all[index];
   @override
-  void operator []=(int index, DockStroke value) {
+  void operator []=(int index, StudyStroke value) {
     _all[index] = value;
     _pages = null;
   }
 
   @override
-  void add(DockStroke element) {
+  void add(StudyStroke element) {
     _all.add(element);
     final pages = _pages;
     if (pages != null) (pages[element.page] ??= []).add(element);
   }
 
   @override
-  void addAll(Iterable<DockStroke> iterable) {
+  void addAll(Iterable<StudyStroke> iterable) {
     for (final value in iterable) {
       add(value);
     }
   }
 
   @override
-  void insert(int index, DockStroke element) {
+  void insert(int index, StudyStroke element) {
     _all.insert(index, element);
     _pages = null;
   }
 
   @override
-  void insertAll(int index, Iterable<DockStroke> iterable) {
+  void insertAll(int index, Iterable<StudyStroke> iterable) {
     _all.insertAll(index, iterable);
     _pages = null;
   }
 
   @override
-  void replaceRange(int start, int end, Iterable<DockStroke> newContents) {
+  void replaceRange(int start, int end, Iterable<StudyStroke> newContents) {
     _all.replaceRange(start, end, newContents);
     _pages = null;
   }
 }
 
-class DockStroke {
-  DockStroke(
-    this.page,
-    this.points, {
-    this.argb = defaultColor,
-    this.width = .003,
-    this.square = false,
-    this.marker = false,
-  });
-  static const defaultColor = 0xff1f3b91;
-  final int argb;
-  // Fraction of the original paper width, independent of viewport and margin.
-  final double width;
-  final bool square, marker;
-  DockStroke withPoints(List<Offset> fragment) => DockStroke(
-    page,
-    fragment,
-    argb: argb,
-    width: width,
-    square: square,
-    marker: marker,
-  );
-  final int page;
-  final List<Offset> points;
-  late final Rect bounds = inkBounds(points);
-  Path? _path;
-  Size? _pathSize;
-  int _builtPoints = 0;
-  Path pathFor(Size size, {bool live = false}) {
-    // A stroke is append-only. Shape fitting and erasing create new strokes.
-    if (_path == null || size != _pathSize || points.length < _builtPoints) {
-      _pathSize = size;
-      _builtPoints = 0;
-      _path = Path();
-    }
-    final path = _path!;
-    if (_builtPoints == 0) {
-      final first = points.first;
-      path.moveTo(first.dx * size.width, first.dy * size.height);
-      path.relativeLineTo(.05, .05);
-      _builtPoints = 1;
-    }
-    for (; _builtPoints < points.length; _builtPoints++) {
-      final p = points[_builtPoints];
-      path.lineTo(p.dx * size.width, p.dy * size.height);
-    }
-    return path;
-  }
-
-  Map json() => {
-    'page': page,
-    'argb': argb,
-    'width': width,
-    'square': square,
-    'marker': marker,
-    'points': [
-      for (final p in points) [p.dx, p.dy],
-    ],
-  };
-}
-
 /// Preview changes locally until pointer-up. A cancelled gesture leaves the
 /// document and any concurrent save untouched.
 class DockPageErase {
-  DockPageErase(Iterable<DockStroke> page) : visible = page.toList();
-  List<DockStroke> visible;
-  final _original = <DockStroke, DockStroke>{};
-  final replacements = <DockStroke, List<DockStroke>>{};
+  DockPageErase(Iterable<StudyStroke> page,[this.canEraseStroke]) : visible = page.toList();
+  final bool Function(StudyStroke)? canEraseStroke;
+  List<StudyStroke> visible;
+  final _original = <StudyStroke, StudyStroke>{};
+  final replacements = <StudyStroke, List<StudyStroke>>{};
 
   bool apply(InkEraser eraser) {
-    final next = <DockStroke>[];
+    final next = <StudyStroke>[];
     var changed = false;
     for (final stroke in visible) {
-      if (!eraser.touchesBounds(stroke.bounds)) {
+      if (canEraseStroke?.call(stroke)==false || !eraser.touchesBounds(stroke.bounds)) {
         next.add(stroke);
         continue;
       }
-      final fragments = eraser.clip(stroke.points, bounds: stroke.bounds);
+      final fragments=eraser.clipSamples(stroke.points,position:(p)=>p.p,interpolate:InkPoint.lerp,bounds:stroke.bounds);
       if (fragments.length == 1 && identical(fragments.first, stroke.points)) {
         next.add(stroke);
         continue;
@@ -442,7 +487,7 @@ class DockPageErase {
       changed = true;
       final original = _original.remove(stroke) ?? stroke;
       final pieces = [
-        for (final points in fragments) stroke.withPoints(points),
+        for (final points in fragments) stroke.withPoints(points,id:studyId()),
       ];
       final group = replacements.putIfAbsent(original, () => [original]);
       final index = group.indexOf(stroke);
@@ -456,9 +501,9 @@ class DockPageErase {
     return changed;
   }
 
-  void commit(List<DockStroke> all) {
+  void commit(List<StudyStroke> all) {
     if (replacements.isEmpty) return;
-    final updated = <DockStroke>[
+    final updated = <StudyStroke>[
       for (final stroke in all)
         if (replacements.containsKey(stroke))
           ...replacements[stroke]!
@@ -470,11 +515,3 @@ class DockPageErase {
       ..addAll(updated);
   }
 }
-
-typedef PDFEraseGesture = void Function(
-  int page,
-  List<Offset> path,
-  Size paper,
-  double radius,
-  String mode,
-);

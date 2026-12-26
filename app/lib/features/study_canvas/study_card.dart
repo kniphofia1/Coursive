@@ -40,6 +40,8 @@ class StudyCard {
     this.page = 0,
     this.pageCount = 0,
     this.pageAspect = .75,
+    this.paperWidth=760,
+    this.readingMarks=const [],
     this.textBoxes = const [],
     this._generation = '',
     this.conversationId = '',
@@ -152,7 +154,8 @@ class StudyCard {
     _geometryChanged();
   }
 
-  double pageAspect;
+  double pageAspect,paperWidth;
+  List<Map> readingMarks;
   Offset mapWorld(Offset world, double angle) {
     final v = world - rect.center;
     return rect.center +
@@ -315,6 +318,8 @@ class StudyCard {
       page: (m['page'] as num? ?? 0).toInt(),
       pageCount: (m['page_count'] as num? ?? 0).toInt(),
       pageAspect: studyNumber(m['page_aspect'], .75),
+      paperWidth:studyNumber(m['paper_width'],760).clamp(240,2400),
+      readingMarks:List.unmodifiable((m['reading_marks'] as List? ?? []).whereType<Map>()),
       textBoxes: (m['text_boxes'] as List? ?? []).cast<Map>(),
       generation: '${m['generation'] ?? ''}',
       conversationId: '${m['conversation_id'] ?? ''}',
@@ -380,7 +385,7 @@ class StudyCard {
           documentId: documentId,
           page: page,
           pageCount: pageCount,
-          pageAspect: pageAspect,
+          pageAspect: pageAspect,paperWidth:paperWidth,readingMarks:readingMarks,
           textBoxes: [for (final box in textBoxes) Map.of(box)],
           generation: generation,
           conversationId: conversationId,
@@ -448,6 +453,8 @@ class StudyCard {
       'page': page,
       'page_count': pageCount,
       'page_aspect': pageAspect,
+      if(markdownReader&&paperWidth!=760)'paper_width':paperWidth,
+      if(readingMarks.isNotEmpty)'reading_marks':readingMarks,
       'text_boxes': textBoxes,
       'generation': generation,
       'conversation_id': conversationId,

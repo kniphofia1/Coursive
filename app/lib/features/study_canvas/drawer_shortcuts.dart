@@ -11,10 +11,7 @@ import 'study_citations.dart';
 typedef DrawerShortcut = Map<String, dynamic>;
 
 bool _target(StudyDocument doc, StudyCard card) =>
-    card.type == 'text' &&
-    card.generation.isEmpty &&
-    !card.importControl &&
-    doc.editable(card.layer);
+    card.type == 'text' && card.generation.isEmpty && !card.importControl && doc.editable(card.layer);
 
 Map<String, String> get _scopes => {
   'all': l10n.drawerShortcutAll,
@@ -24,13 +21,13 @@ Map<String, String> get _scopes => {
 };
 Map<String, String> get _modes => {
   'reply': l10n.drawerShortcutReply,
+  'transcribe': l10n.inkFairCopy,
   'widget': l10n.drawerDemo,
   'collect': l10n.drawerShortcutCollect,
 };
 
 bool validShortcut(DrawerShortcut row) {
-  bool short(Object? s, int max) =>
-      s is String && s.trim().isNotEmpty && s.runes.length <= max;
+  bool short(Object? s, int max) => s is String && s.trim().isNotEmpty && s.runes.length <= max;
   return short(row['label'], 24) &&
       short(row['promptTemplate'], 2000) &&
       _scopes.containsKey(row['scope']) &&
@@ -38,9 +35,31 @@ bool validShortcut(DrawerShortcut row) {
       (row['outputMode'] != 'collect' || short(row['target'], 100));
 }
 
+List<DrawerShortcut> defaultShortcuts() => [
+  for (final (label, scope, mode, intent) in [
+    (l10n.drawerDemo, 'all', 'widget', null),
+    (l10n.drawerTranslateIntent, 'quote', 'reply', 'translate'),
+    (l10n.drawerParseIntent, 'quote', 'reply', 'parse'),
+    (l10n.drawerLogicIntent, 'quote', 'reply', 'logic'),
+    (l10n.drawerHintIntent, 'ink', 'reply', 'hint'),
+    (l10n.drawerCheckIntent, 'ink', 'reply', 'check'),
+    (l10n.drawerSolveIntent, 'ink', 'reply', 'solve'),
+    (l10n.inkFairCopy, 'ink', 'transcribe', null),
+    (l10n.drawerExplainIntent, 'video', 'reply', 'explain'),
+    (l10n.drawerExampleIntent, 'video', 'reply', 'example'),
+    (l10n.drawerQuizIntent, 'video', 'reply', 'quiz'),
+  ])
+    {'label': label, 'scope': scope, 'promptTemplate': label, 'outputMode': mode, 'intent': ?intent},
+];
+
 Future<List<DrawerShortcut>> readShortcuts(String canvas) async {
   final p = await SharedPreferences.getInstance();
-  final list = p.getStringList('canvas.shortcuts.$canvas') ?? [];
+  final list = p.getStringList('canvas.shortcuts.$canvas');
+  if (list == null) {
+    final defaults = defaultShortcuts();
+    await writeShortcuts(canvas, defaults);
+    return defaults;
+  }
   final result = <DrawerShortcut>[];
   for (final entry in list) {
     try {
@@ -55,18 +74,11 @@ Future<List<DrawerShortcut>> readShortcuts(String canvas) async {
 
 Future<bool> writeShortcuts(String canvas, List<DrawerShortcut> rows) async {
   final p = await SharedPreferences.getInstance();
-  return p.setStringList(
-    'canvas.shortcuts.$canvas',
-    rows.map(jsonEncode).toList(),
-  );
+  return p.setStringList('canvas.shortcuts.$canvas', rows.map(jsonEncode).toList());
 }
 
 class DrawerShortcutManager extends StatefulWidget {
-  const DrawerShortcutManager({
-    super.key,
-    required this.rows,
-    required this.doc,
-  });
+  const DrawerShortcutManager({super.key, required this.rows, required this.doc});
   final List<DrawerShortcut> rows;
   final StudyDocument doc;
   @override
@@ -78,8 +90,7 @@ class _ManagerState extends State<DrawerShortcutManager> {
   Future<void> _edit([int? i]) async {
     final value = await showDialog<DrawerShortcut>(
       context: context,
-      builder: (_) =>
-          _EditShortcut(doc: widget.doc, initial: i == null ? null : rows[i]),
+      builder: (_) => _EditShortcut(doc: widget.doc, initial: i == null ? null : rows[i]),
     );
     if (!mounted || value == null) return;
     setState(() {
@@ -102,9 +113,7 @@ class _ManagerState extends State<DrawerShortcutManager> {
           for (final (i, row) in rows.indexed)
             ListTile(
               title: Text(row['label']),
-              subtitle: Text(
-                '${_scopes[row['scope']]} · ${_modes[row['outputMode']]}',
-              ),
+              subtitle: Text('${_scopes[row['scope']]} · ${_modes[row['outputMode']]}'),
               onTap: () => _edit(i),
               trailing: IconButton(
                 icon: const Icon(Icons.delete_outline),
@@ -112,23 +121,13 @@ class _ManagerState extends State<DrawerShortcutManager> {
                 onPressed: () => setState(() => rows.removeAt(i)),
               ),
             ),
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: Text(l10n.drawerNewShortcut),
-            onTap: _edit,
-          ),
+          ListTile(leading: const Icon(Icons.add), title: Text(l10n.drawerNewShortcut), onTap: _edit),
         ],
       ),
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(l10n.commonCancel),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, rows),
-        child: Text(l10n.commonSave),
-      ),
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
+      FilledButton(onPressed: () => Navigator.pop(context, rows), child: Text(l10n.commonSave)),
     ],
   );
 }
@@ -142,10 +141,8 @@ class _EditShortcut extends StatefulWidget {
 }
 
 class _EditShortcutState extends State<_EditShortcut> {
-  late String label = widget.initial?['label'] ?? '',
-      template = widget.initial?['promptTemplate'] ?? '';
-  late String scope = widget.initial?['scope'] ?? 'all',
-      mode = widget.initial?['outputMode'] ?? 'reply';
+  late String label = widget.initial?['label'] ?? '', template = widget.initial?['promptTemplate'] ?? '';
+  late String scope = widget.initial?['scope'] ?? 'all', mode = widget.initial?['outputMode'] ?? 'reply';
   late String? target = widget.initial?['target'];
   @override
   Widget build(BuildContext context) {
@@ -165,32 +162,24 @@ class _EditShortcutState extends State<_EditShortcut> {
       'outputMode': mode,
       if (mode == 'collect' && targets.containsKey(target)) 'target': target,
     };
-    Widget choice(
-      String title,
-      Map<String, String> options,
-      String? current,
-      ValueChanged<String> update,
-    ) => DropdownButtonFormField<String>(
-      decoration: InputDecoration(labelText: title),
-      isExpanded: true,
-      initialValue: options.containsKey(current) ? current : null,
-      items: [
-        for (final e in options.entries)
-          DropdownMenuItem(
-            value: e.key,
-            child: Text(e.value, overflow: TextOverflow.ellipsis),
-          ),
-      ],
-      onChanged: (v) {
-        if (v != null) setState(() => update(v));
-      },
-    );
+    Widget choice(String title, Map<String, String> options, String? current, ValueChanged<String> update) =>
+        DropdownButtonFormField<String>(
+          decoration: InputDecoration(labelText: title),
+          isExpanded: true,
+          initialValue: options.containsKey(current) ? current : null,
+          items: [
+            for (final e in options.entries)
+              DropdownMenuItem(
+                value: e.key,
+                child: Text(e.value, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => update(v));
+          },
+        );
     return AlertDialog(
-      title: Text(
-        widget.initial == null
-            ? l10n.drawerNewShortcut
-            : l10n.drawerShortcutEdit,
-      ),
+      title: Text(widget.initial == null ? l10n.drawerNewShortcut : l10n.drawerShortcutEdit),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -200,49 +189,29 @@ class _EditShortcutState extends State<_EditShortcut> {
             children: [
               TextFormField(
                 initialValue: label,
-                decoration: InputDecoration(
-                  labelText: l10n.drawerShortcutLabel,
-                ),
+                decoration: InputDecoration(labelText: l10n.drawerShortcutLabel),
                 maxLength: 24,
                 onChanged: (v) => setState(() => label = v),
               ),
-              choice(
-                l10n.drawerShortcutScope,
-                _scopes,
-                scope,
-                (v) => scope = v,
-              ),
+              choice(l10n.drawerShortcutScope, _scopes, scope, (v) => scope = v),
               TextFormField(
                 initialValue: template,
                 minLines: 3,
                 maxLines: 6,
                 maxLength: 2000,
-                decoration: InputDecoration(
-                  labelText: l10n.drawerShortcutTemplate,
-                ),
+                decoration: InputDecoration(labelText: l10n.drawerShortcutTemplate),
                 onChanged: (v) => setState(() => template = v),
               ),
               choice(l10n.drawerShortcutMode, _modes, mode, (v) => mode = v),
-              if (mode == 'collect')
-                choice(
-                  l10n.drawerShortcutTarget,
-                  targets,
-                  target,
-                  (v) => target = v,
-                ),
+              if (mode == 'collect') choice(l10n.drawerShortcutTarget, targets, target, (v) => target = v),
             ],
           ),
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.commonCancel),
-        ),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
         FilledButton(
-          onPressed: validShortcut(value)
-              ? () => Navigator.pop(context, value)
-              : null,
+          onPressed: validShortcut(value) ? () => Navigator.pop(context, value) : null,
           child: Text(l10n.commonSave),
         ),
       ],
@@ -275,12 +244,8 @@ bool collectDrawerAnswer(
       ...turn,
       'chips': [
         for (final row in focus)
-          if (row['object_id'] != null &&
-              row['kind'] != 'lesson' &&
-              row['kind'] != 'courseware')
-            row,
-        for (final snapshot in snapshots)
-          {'kind': 'region', 'anchor': snapshot},
+          if (row['object_id'] != null && row['kind'] != 'lesson' && row['kind'] != 'courseware') row,
+        for (final snapshot in snapshots) {'kind': 'region', 'anchor': snapshot},
       ],
     },
     doc.cards,
@@ -334,10 +299,7 @@ bool collectDrawerAnswer(
   final text = [
     if (target.text.isNotEmpty) target.text,
     answer.trim(),
-    [
-      for (final (index, uri) in links.indexed)
-        '[${l10n.drawerShortcutSource} ${index + 1}](<$uri>)',
-    ].join(' · '),
+    [for (final (index, uri) in links.indexed) '[${l10n.drawerShortcutSource} ${index + 1}](<$uri>)'].join(' · '),
   ].join('\n\n');
   if (utf8.encode(text).length > 800000) return false;
   doc.checkpoint();

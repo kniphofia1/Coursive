@@ -12,6 +12,7 @@ import '../export/export_destination.dart';
 import '../export/export_menu.dart';
 import '../export/export_snapshot.dart';
 import '../export/markdown_exporter.dart';
+import '../export/markdown_paper.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -34,7 +35,7 @@ mixin StudySelectionExport on ImportExportBase {
     if (id.startsWith('ink/')) {
       final stroke = d.strokes.where((s) => s.id == id.substring(4) && d.visible(s.layer)).firstOrNull;
       if (stroke == null || stroke.points.isEmpty) return false;
-      final bounds = stroke.bounds.inflate(32);
+      final bounds = d.worldStroke(stroke).bounds.inflate(32);
       final zoom = math
           .min(
             canvasScope.viewport.size.width / bounds.width,
@@ -110,6 +111,7 @@ mixin StudySelectionExport on ImportExportBase {
           selection: choice.selected ? cards : null,
           ink: ink,
           asset: api.studyImageBytes,
+          paper:choice.format==CanvasFormat.markdown?null:(card)=>renderPaper(context,card),
           conversation: (id) async => await api.studyConversation(canvasId, id) as Map,
         );
         if (!context.mounted || document != d) return;

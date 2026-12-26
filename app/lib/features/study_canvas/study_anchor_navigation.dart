@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n.dart';
 import '../../widgets/states.dart';
 import 'anchor_graph.dart';
+import '../../core/reference_navigation.dart';
+import '../../core/study_reference.dart' show CanvasRef;
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'study_document.dart';
@@ -28,7 +30,7 @@ mixin StudyAnchorNavigation on EvidenceBase {
     if (d != _indexed || d.edit != _edit) {
       _indexed = d;
       _edit = d.edit;
-      _graph = AnchorGraph(d.cards.where((c) => d.visible(c.layer)), canvasId: widget.canvasId);
+      _graph = AnchorGraph(d.cards.where((c) => d.visible(c.layer)), canvasId: widget.canvasId,connections:d.connections);
     }
     return _graph;
   }
@@ -42,6 +44,9 @@ mixin StudyAnchorNavigation on EvidenceBase {
 
   @override
   StudyAnchor? anchorAt(Locator point, String edgeId) {
+    if (point.kind=='ink' && point.strokeIds.every((id)=>document?.strokeById(id)!=null)){
+      return StudyAnchor(id:edgeId,objectId:'',kind:'ink',strokeIds:point.strokeIds,inkRegion:point.region);
+    }
     final c = _card(point);
     if (c == null) return null;
     final l = point.relocate(c.text);
@@ -138,7 +143,11 @@ mixin StudyAnchorNavigation on EvidenceBase {
       if (tap) _jump(edge);
       return;
     }
-    if (_card(edge.target) == null) {
+    if (edge.target.canvasId.isNotEmpty && edge.target.canvasId!=widget.canvasId){
+      if(tap)openRef(context,CanvasRef.at(widget.canvasId,edge.target));
+      return;
+    }
+    if (edge.target.kind!='ink' && _card(edge.target) == null) {
       if (tap) toast(l10n.studyEvidenceMissing, kind: ToastKind.warning);
       return;
     }

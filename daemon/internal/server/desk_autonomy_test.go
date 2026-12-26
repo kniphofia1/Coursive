@@ -85,7 +85,7 @@ func runHeadlessStudyTask(t *testing.T, f *appFixture, edited, anchors bool) {
 	f.tool(key, "create_quiz", in, 403)
 	question["source_token"] = read["source_token"]
 	quiz := create("create_quiz", in)["quiz_id"].(string)
-	ops := []map[string]any{{"op": "add", "id": "handout", "layer": "main", "x": 0, "y": 0, "title": "Notes", "text": "Motion", "sources": []any{read["source_token"]}}, {"op": "add_quiz_card", "id": "practice", "layer": "main", "x": 320, "y": 0, "quiz_id": quiz}, {"op": "connect", "id": "edge", "from": "handout", "to": "practice"}}
+	ops := []map[string]any{{"op": "add", "id": "handout", "layer": "main", "x": 0, "y": 0, "title": "Notes", "text": "Motion", "sources": []any{read["source_token"]}}, {"op": "add_quiz_card", "id": "practice", "layer": "main", "layout": map[string]any{"mode": "flow"}, "quiz_id": quiz}, {"op": "connect", "id": "edge", "from": "handout", "to": "practice"}}
 	if anchors {
 		ops = append(ops, map[string]any{"op": "link_anchor", "id": "drill-motion", "relation": "drill", "preview": "Check the conservation law",
 			"source": map[string]any{"kind": "text", "card": "handout", "start": 0, "end": 6, "quote": "Motion"},
@@ -119,8 +119,17 @@ func runHeadlessStudyTask(t *testing.T, f *appFixture, edited, anchors bool) {
 	if len(doc.Objects) != 2 || doc.Objects[0].Text != "updated" || doc.Objects[1].Type != "practice" || len(doc.Objects[1].Blocks) != 1 || doc.Objects[1].DocumentID != quiz {
 		t.Fatal(doc.Objects)
 	}
-	if links := doc.Objects[0].Links(); anchors && (len(links) != 1 || links[0].Target.Item == nil || *links[0].Target.Item != 0) {
-		t.Fatalf("missing quiz anchor after edit: %v", links)
+	if doc.Objects[1].W != canvasdoc.QuizCardWidth || doc.Objects[1].H != canvasdoc.QuizCardHeight {
+		t.Fatal("wrong quiz geometry")
+	}
+	if anchors {
+		if len(doc.Connections) != 2 {
+			t.Fatalf("expected layout and quiz edges: %v", doc.Connections)
+		}
+		link := doc.Connections[1].AnchorLink
+		if link == nil || link.Target.Item == nil || *link.Target.Item != 0 {
+			t.Fatalf("missing quiz anchor after edit: %v", link)
+		}
 	}
 	if f.server.focusCanvas(f.server.activeDesk()) != other.ID {
 		t.Fatal("background task changed focus")

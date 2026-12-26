@@ -69,6 +69,12 @@ mixin StudySourceNavigation on EvidenceBase {
   bool followCanvasReference(CoursiveRef ref, String lecture) {
     if (ref is CanvasRef && ref.canvasId == widget.canvasId) {
       final card = document?.cardById(ref.cardId);
+      if(ref.locator case final point?){
+        final anchor=anchorAt(point,studyId());
+        if(anchor!=null){unawaited(focusSource(anchor));return true;}
+        toast(l10n.studyEvidenceStale, kind:ToastKind.warning);
+        return true;
+      }
       if (!ref.ink && card != null && card.onCanvas && document!.visible(card.layer)) {
         final page = ref.page, seconds = ref.seconds;
         if (page != null && page > 0 && page <= card.pageCount && (card.type == 'pdfdoc' || card.type == 'pdf')) {

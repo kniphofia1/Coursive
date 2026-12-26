@@ -265,6 +265,41 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
         !c.importControl &&
         !c.isSection &&
         c.portal.isEmpty) {
+      if(c.markdownReader){
+        add('reflow',l10n.paperReflow,Icons.format_line_spacing,()async{
+          final width=await showDialog<double>(context:scope.context,builder:(ctx)=>SimpleDialog(
+            title:Text(l10n.paperReflow),children:[for(final w in [480.0,600.0,760.0,960.0,1200.0])
+              SimpleDialogOption(onPressed:()=>Navigator.pop(ctx,w),child:Text('${w.toInt()} dp'))]));
+          if(width==null||width==c.paperWidth||!scope.mounted||scope.document!=d||!d.editable(c.layer)||d.cardById(c.id)!=c)return;
+          final view=d.passageViews[c.id];
+          final surface=d.surfaceFor(c)!;
+          final origins=<String,(Locator,Offset)>{};
+          if(view!=null){
+            for(final s in d.inkOnCard(c.id)){
+              if(s.space!=InkSpace.markdown||!d.editable(s.layer))continue;
+              final point=view.passageAt(surface.world(s.bounds.center));
+              if(point==null)continue;
+              final box=view.passageRect(point);
+              if(box!=null)origins[s.id]=(point,surface.local(box.topLeft));
+            }
+          }
+          d.checkpoint();
+          c.paperWidth=width;
+          d.changed();
+          final revision=d.edit;
+          await WidgetsBinding.instance.endOfFrame;
+          if(!scope.mounted||scope.document!=d||d.edit!=revision||origins.isEmpty)return;
+          final next=d.surfaceFor(c)!;
+          for(final entry in origins.entries){
+            final box=d.passageViews[c.id]?.passageRect(entry.value.$1);
+            final s=d.strokeById(entry.key);
+            if(box==null||s==null)continue;
+            final delta=next.local(box.topLeft)-entry.value.$2;
+            d.strokes[d.strokeSlot(s.id)]=s.withPoints(s.mappedPoints((p)=>p+delta));
+          }
+          d.changed();
+        },reason:writable);
+      }
       add(
         'edit',
         c.markdownReader ? l10n.studyEditMarkdown : l10n.studyEditText,
@@ -526,7 +561,6 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
         Icons.link_off,
         () => scope.update(() {
           e.linkStart = null;
-          e.linkStartBounds = null;
         }),
         group: learn,
       );

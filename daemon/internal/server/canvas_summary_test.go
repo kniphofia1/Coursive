@@ -69,3 +69,15 @@ func TestCanvasIndexRecovery(t *testing.T) {
 	}
 	check()
 }
+
+func TestCanvasReadOnlyPreviewScope(t *testing.T) {
+	f := newAppFixture(t)
+	v, err := f.server.Lib.CreateCanvas(t.Context(), "Preview", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout := map[string]any{"mode": "flow", "items": []map[string]any{{"id": "one", "w": 540, "h": 480}}}
+	f.call("POST", "/api/canvases/not-present/layout", f.server.Token, layout, 404)
+	f.call("GET", "/api/canvases/not-present/reference", f.server.Token, nil, 404)
+	f.call("POST", "/api/canvases/"+v.ID+"/layout", f.server.Token, layout, 200)
+}

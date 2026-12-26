@@ -212,7 +212,21 @@ class CanvasSceneRenderer {
         canvas.drawRRect(shape, Paint()..color = const Color(0xfffbfcfe));
         canvas.save();
         canvas.clipRRect(shape);
-        if (c.image case final bytes?) {
+        if(c.tiles.isNotEmpty){
+          final ratio=rect.width/c.paperWidth;
+          for(final tile in c.tiles){
+            final region=tile.region;
+            final target=Rect.fromLTWH(rect.left,rect.top+36+region.top*ratio,rect.width,region.height*ratio);
+            if(c.rotation==0&&!target.overlaps(clip))continue;
+            final codec=await ui.instantiateImageCodec(tile.bytes);
+            try{
+              final image=(await codec.getNextFrame()).image;
+              decoded.add(image);
+              paintImage(canvas:canvas,rect:target,image:image,fit:BoxFit.fill,filterQuality:FilterQuality.high);
+            }finally{codec.dispose();}
+          }
+          PaperText.card(c).first.paint(canvas);
+        }else if (c.image case final bytes?) {
           final codec = await ui.instantiateImageCodec(
             bytes,
             targetWidth: math.min(3072, (scale * rect.width).ceil()),
@@ -223,7 +237,7 @@ class CanvasSceneRenderer {
             decoded.add(image);
             paintImage(
               canvas: canvas,
-              rect: rect,
+              rect: c.imageBounds??rect,
               image: image,
               fit: BoxFit.contain,
               filterQuality: FilterQuality.high,
