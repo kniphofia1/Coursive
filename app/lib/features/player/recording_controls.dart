@@ -168,12 +168,20 @@ class _VolumeControlState extends State<VolumeControl> {
             duration: Motion.durationOf(context, Motion.medium1),
             curve: Motion.emphasized,
             width: _hover ? 96 : 0,
-            child: ClipRect(
-              child: SliderTheme(
-                data: SliderTheme.of(context)
-                    .copyWith(trackHeight: 4, overlayShape: SliderComponentShape.noOverlay),
-                child: Slider(value: v.clamp(0, 100), max: 100, onChanged: widget.ctl.setVolume),
-              ),
+            height: kMinInteractiveDimension,
+            // Slider keeps a value-indicator overlay even at zero width. Its
+            // accessibility parent disappears when clipped on desktop.
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                if (bounds.maxWidth < kMinInteractiveDimension) {
+                  return const SizedBox.shrink();
+                }
+                return SliderTheme(
+                  data: SliderTheme.of(context)
+                      .copyWith(trackHeight: 4, overlayShape: SliderComponentShape.noOverlay),
+                  child: Slider(value: v.clamp(0, 100), max: 100, onChanged: widget.ctl.setVolume),
+                );
+              },
             ),
           ),
         ],

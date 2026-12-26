@@ -1,23 +1,23 @@
-# Closing the source recovery prompt on macOS
+# Closing a recording prompt on macOS
 
 Artifact-Version: 1
 
 ## Executive summary
 
-A desktop client closed while dismissing a video recovery failure after the screen unlocked. The native accessibility bridge crashed during a tree update. The widget test checked the message and result but never exercised the native bridge. Keep this interaction on the player or card and check the route as well as the outcome.
+A macOS player exited during a source recovery failure. The accessibility tree could lose a parent as the player became visible again. A collapsed volume slider still contributed an overlay outside its clipped bounds.
 
 ## Summary
 
-A source limited access to a transcript-only recording. The player kept the download indicator active behind a modal file prompt. Closing the prompt replaced both the route and the underlying controls. The transcript survived, and reopening the library restored the desktop sync host.
+After a source limited access, closing a file prompt crashed the desktop client. The transcript survived. Keeping recovery errors on the player reduced route changes, but the crash recurred with the new controls in an isolated library.
 
 ## Timeline
 
-A signed-in retry returned a cooldown after the Mac unlocked. During dismissal the client exited with a segmentation fault. Matching Flutter engine symbols placed the top frame in the accessibility bridge. Earlier file-picker tests and isolated Flutter tests had completed normally.
+The first crash followed screen unlock and dismissal. A second occurred on the next recovery click. Both symbolicated to the parent lookup in the Flutter accessibility bridge. We traced the node IDs and child IDs sent by a release build with synthetic media. Dismissing the source confirmation produced a disconnected node before any download took place. The native tree retained the dismissed dialog.
 
 ## Root cause
 
-The failing frame was the parent lookup in `AccessibilityBridge::CreateRemoveReparentedNodesUpdate`. During native semantics reconciliation a child node had no parent where the bridge expected one. The report cannot identify the affected node or establish that unlocking was necessary. The app exposed this transition by putting a second route over a changing player for an ordinary source failure.
+A Material slider keeps a value indicator in an overlay even when its control is clipped to zero width. In the failing transition the native bridge rejected an update containing a node outside the traversal tree. A subsequent parent lookup in `AccessibilityBridge::CreateRemoveReparentedNodesUpdate` can then fail. The same transition with the collapsed slider unmounted produced a connected tree. Closing, retrying, and choosing a local clip all kept the player alive.
 
 ## Guardrails
 
-The [recovery widget tests](../../app/test/video_recovery_test.dart) require both player and card failures to stop the spinner, stay on the same route and keep a local file choice. They enable semantics after failure, dismiss the controls and retry. A release check on macOS also needs native input after focus changes, because widget tests do not run the desktop accessibility bridge.
+Mount the slider only when it has room for an interactive control, including the first expansion frame. The [volume regression](../../app/test/recording_volume_test.dart) exercises collapse, expansion, adjustment and mute. The [recovery tests](../../app/test/video_recovery_test.dart) exercise retry, dismissal and cancellation. On macOS, enable accessibility while the source prompt is visible, dismiss it and confirm the native tree exposes the player before retrying. Repeat with the player already visible when accessibility starts.
