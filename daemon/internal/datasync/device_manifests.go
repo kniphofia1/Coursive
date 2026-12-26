@@ -54,6 +54,18 @@ func decodeMarker(b []byte) (folderMarker, error) {
 	return m, nil
 }
 
+// A pinned connection already owns the exact verified bytes for each
+// acknowledged head. Decode them directly instead of copying them via
+// an intermediate reader. The caller only reads the returned bytes.
+func (f *folderStorage) deviceBytes(ctx context.Context, key string) ([]byte, error) {
+	if c, ok := f.Transport.(*CloudTransport); ok && c.round != nil && c.pinCompression && validFolderPath(key) {
+		if b := c.round.heads[key]; b != nil && int64(len(b)) <= folderRecordLimit {
+			return b, nil
+		}
+	}
+	return f.get(ctx, key)
+}
+
 // Return the expanded peer list as well as the file set. Learning state
 // and acknowledgement still need every peer on a round with zero files.
 // Merge only portable, validated operations before computing any local changes.
@@ -67,12 +79,12 @@ func (s *Service) mergeDeviceManifests(ctx context.Context, f *folderStorage, ma
 		if !strings.HasSuffix(name, ".json") || strings.Contains(name, "sync-conflict") || !validFolderPath(name) {
 			continue
 		}
-		b, e := f.get(ctx, "devices/"+name)
+		b, e := f.deviceBytes(ctx, "devices/"+name)
 		if e != nil {
 			return nil, nil, e
 		}
 		var m folderManifest
-		if json.Unmarshal(b, &m) != nil || m.Format != folderFormat || (m.Version < 4 || m.Version > folderVersion) || m.Library != marker.ID {
+		if m.UnmarshalJSON(b) != nil || m.Format != folderFormat || (m.Version < 4 || m.Version > folderVersion) || m.Library != marker.ID {
 			return nil, nil, errors.New("设备清单格式不兼容或传输尚未完成，请稍后重试")
 		}
 		if m.Files == nil || m.Device == "" || m.Device+".json" != name {

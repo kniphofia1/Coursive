@@ -27,7 +27,7 @@ func ReservedName(name string) bool {
 // names. Callers separately enforce NFC and their own hidden-file policy.
 func ValidComponent(s string) bool {
 	return s != "" && len(s) <= 255 && utf8.ValidString(s) &&
-		strings.TrimRight(s, " .") == s && !ReservedName(s) && !InvalidName(s) &&
+		strings.TrimRight(s, " .") == s && !ReservedName(s) && !strings.ContainsAny(s, `\/:*?"<>|`) &&
 		strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
