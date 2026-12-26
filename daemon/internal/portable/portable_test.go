@@ -87,3 +87,21 @@ func TestNoDeepLinks(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPortableComponentsRejectReservedCharactersAndControls(t *testing.T) {
+	for _, r := range `\/:*?"<>|` + "\x00\t\n\x1f\x7f\u0085\u009f" {
+		if ValidComponent("a" + string(r) + "b") {
+			t.Fatalf("accepted %U", r)
+		}
+	}
+	for _, name := range []string{"CON.txt", "LPT¹", "title.", "end ", "bad\xff"} {
+		if ValidComponent(name) {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+	for _, name := range []string{"notes.md", "课堂笔记 🎓", "x_y-z"} {
+		if !ValidComponent(name) {
+			t.Fatalf("rejected %q", name)
+		}
+	}
+}

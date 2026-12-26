@@ -3,6 +3,7 @@ package datasync
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -256,7 +257,10 @@ func (s *Service) acknowledgeCloud(ctx context.Context, r *cloudRound) error {
 		if err != nil {
 			return err
 		}
-		receipt := sum([]byte(fmt.Sprint(r.cursor, "\n", string(b)))) + "\n" + string(b)
+		h := sha256.New()
+		fmt.Fprintf(h, "%d\n", r.cursor)
+		h.Write(b)
+		receipt := fmt.Sprintf("%x\n", h.Sum(nil)) + string(b)
 		if err = r.journal.AckCloud(ctx, r.library, r.target, r.cursor, receipt); err != nil {
 			return err
 		}

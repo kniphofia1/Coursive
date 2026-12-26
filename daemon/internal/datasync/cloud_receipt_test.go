@@ -2,6 +2,7 @@ package datasync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,8 +11,9 @@ import (
 )
 
 type countingJournal struct {
-	reads int
-	fail  bool
+	reads   int
+	receipt string
+	fail    bool
 }
 
 func (j *countingJournal) CloudReceipt(context.Context, string, string) (int64, string, error) {
@@ -21,10 +23,11 @@ func (j *countingJournal) CloudReceipt(context.Context, string, string) (int64, 
 func (*countingJournal) QueueCloud(context.Context, string, string, map[string]int64) error {
 	return nil
 }
-func (j *countingJournal) AckCloud(context.Context, string, string, int64, string) error {
+func (j *countingJournal) AckCloud(_ context.Context, _, _ string, _ int64, receipt string) error {
 	if j.fail {
 		return errors.New("disk unavailable")
 	}
+	j.receipt = receipt
 	return nil
 }
 
@@ -80,5 +83,39 @@ func TestRepeatedPortableParentsStillRejectAliasesAndFileCollisions(t *testing.T
 			t.Fatalf("accepted %q", name)
 		}
 		delete(paths, name)
+	}
+}
+
+func TestPinnedReceiptPreservesWireBytesAndRejectsInvalidCachedHeads(t *testing.T) {
+	ctx := t.Context()
+	s := &Service{}
+	journal := &countingJournal{}
+	const name = "devices/a.json"
+	head, err := json.Marshal(folderManifest{Format: folderFormat, Version: folderVersion, Device: "a", Library: "study", Files: map[string]folderEntry{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &cloudRound{journal: journal, cursor: 42, library: "study", target: s.cfg.targetID(), heads: map[string][]byte{name: head}}
+	if err = s.acknowledgeCloud(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(r.heads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sum([]byte("42\n"+string(b))) + "\n" + string(b); journal.receipt != want {
+		t.Fatal("receipt no longer readable by the existing journal")
+	}
+	test := func(data []byte) error {
+		round := &cloudRound{heads: map[string][]byte{name: data}}
+		f := &folderStorage{&CloudTransport{round: round, pinCompression: true}}
+		_, _, err := s.mergeDeviceManifests(ctx, f, folderMarker{ID: "study"}, nil, false, func(string) bool { return true })
+		return err
+	}
+	if err := test(head); err != nil {
+		t.Fatal(err)
+	}
+	if test(append(head, '{')) == nil {
+		t.Fatal("accepted trailing data in cached head")
 	}
 }
