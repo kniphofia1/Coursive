@@ -55,7 +55,7 @@ void main() {
     d.undo();
     expect(jsonEncode(d.json()), old);
   });
-  testWidgets('writing from the arrow keeps the selected highlighter', (t) async {
+  testWidgets('arrow never writes and reselecting the highlighter restores its settings', (t) async {
     final key = await fixture.open(t, fixture.FixtureApi(sheet().json()));
     await t.tap(find.byKey(const ValueKey('study-pen-4')));
     await t.pumpAndSettle();
@@ -68,6 +68,11 @@ void main() {
     );
     await pen.moveBy(const Offset(90, 30));
     await pen.up();
+    await t.pumpAndSettle();
+    expect(key.currentState!.document!.strokes, isEmpty);
+    await t.tap(find.byKey(const ValueKey('study-pen-4')));
+    await t.pumpAndSettle();
+    await t.dragFrom(origin + const Offset(330, 380), const Offset(90, 30), kind: ui.PointerDeviceKind.stylus);
     await t.pumpAndSettle();
     final stroke = key.currentState!.document!.strokes.single;
     expect(stroke.brush?.family, 'highlighter');
@@ -240,7 +245,9 @@ void main() {
       await t.tap(find.text('#e65365'));
       await t.pumpAndSettle();
       expect(current.strokes.single.color, 0xffe65365);
-      await t.tap(find.byTooltip('创建副本'));
+      await t.tap(find.byKey(const ValueKey('study-selection-actions')));
+      await t.pumpAndSettle();
+      await t.tap(find.text('创建副本'));
       await t.pumpAndSettle();
       expect(current.strokes.length, 2);
       current.undo();

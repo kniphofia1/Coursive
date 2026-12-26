@@ -279,7 +279,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('study-card-selection-more')));
     await t.pumpAndSettle();
     expect(find.text('取消选择'), findsOneWidget);
-    expect(find.text('粘贴'), findsNothing);
+    expect(find.text('粘贴'), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('锁定位置'));

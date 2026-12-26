@@ -1,18 +1,14 @@
 import 'package:coursive/app.dart';
-import 'package:coursive/core/app_state.dart';
-import 'package:coursive/core/daemon_service.dart';
+import 'package:coursive/core/home_snapshot.dart';
+import 'package:coursive/shell.dart';
+
+import 'support/shell_fixture.dart';
+
 import 'package:coursive/theme/prefs.dart';
 import 'package:coursive/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-class _Starting extends AppState {
-  _Starting(super.daemon);
-  @override
-  bool get connected => false;
-}
 
 /// The product of every fade above [text]: what the eye sees of that page.
 double _opacity(WidgetTester tester, String text) {
@@ -28,41 +24,34 @@ double _opacity(WidgetTester tester, String text) {
 }
 
 void main() {
-  testWidgets('toggling reduced motion keeps the gate child mounted', (
+  testWidgets('read-only home reconnects in place, retaining the shell', (
     tester,
   ) async {
-    final daemon = DaemonService();
-    var reduce = false;
-    late StateSetter set;
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<DaemonService>.value(value: daemon),
-          ChangeNotifierProvider<AppState>(create: (_) => _Starting(daemon)),
-        ],
-        child: MaterialApp(
-          home: StatefulBuilder(
-            builder: (context, setState) {
-              set = setState;
-              return MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(disableAnimations: reduce),
-                child: const RootGate(),
-              );
-            },
-          ),
-        ),
-      ),
+    SharedPreferences.setMockInitialValues({});
+    final cache = HomeSnapshot(await SharedPreferences.getInstance())
+      ..activate('demo');
+    await cache.save(
+      rows: [
+        {'id': 'a', 'title': 'Saved title', 'pinned': true},
+      ],
     );
-    final before = tester.element(find.byKey(const ValueKey('starting')));
-    for (final next in [true, false]) {
-      set(() => reduce = next);
-      await tester.pump();
-      expect(
-        tester.element(find.byKey(const ValueKey('starting'))),
-        same(before),
-      );
-    }
+    await pump(
+      tester,
+      const RootGate(),
+      home: cache,
+      canvases: [
+        {'id': 'a', 'title': 'Live title'},
+      ],
+    );
+    final before = tester.element(find.byType(AppShell));
+    expect(find.text('Saved title'), findsOneWidget);
+    expect(find.byType(ModalBarrier), findsWidgets);
+    connectFixture(before);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.element(find.byType(AppShell)), same(before));
+    expect(find.text('Live title'), findsOneWidget);
+    expect(find.text('Saved title'), findsNothing);
   });
 
   testWidgets('desktop pages fade through without overlapping', (tester) async {

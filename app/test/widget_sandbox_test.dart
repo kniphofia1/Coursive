@@ -23,6 +23,17 @@ void main() {
     expect(page(.72, preview: true), startsWith('<!doctype html><html style="--view-scale:1.0">'));
   });
 
+  test('linked HTML and SVG elements survive sanitization with local-only diagnostics', () {
+    final page = widgetPage(
+      '<span data-focus="v">v</span><svg><circle data-focus="v" r="5"/></svg>',
+      '{}', widgetColors(const ColorScheme.light()),
+    );
+    expect('data-focus=&quot;v&quot;'.allMatches(page).length, 2);
+    expect(page,contains('window.onerror'));
+    expect(page,contains('scrollWidth'));
+    expect(page,isNot(contains('allow-same-origin')));
+  });
+
   test('offline pages isolate user scripts, state and each activation', () {
     const source = '''<style>p{color:var(--fg)}</style><p id="result">Test</p>
 <script>

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'canvas_pointer_policy.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -199,7 +200,7 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
   Widget build(BuildContext context) {
     return Listener(
       onPointerDown: (e) {
-        if (isStylus(e.kind) || _value != null) _cancel();
+        if (_value != null || _from != null) _cancel();
       },
       child: RawGestureDetector(
         behavior: HitTestBehavior.translucent,
@@ -207,7 +208,7 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
           PanGestureRecognizer:
               GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
                 () => PanGestureRecognizer(
-                  supportedDevices: const {PointerDeviceKind.mouse},
+                  supportedDevices: CanvasPointerPolicy.precise,
                 ),
                 (r) {
                   r.dragStartBehavior = DragStartBehavior.down;
@@ -243,8 +244,7 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
     );
   }
 
-  bool isStylus(PointerDeviceKind k) =>
-      k == PointerDeviceKind.stylus || k == PointerDeviceKind.invertedStylus;
+
 }
 
 class _SelectionPaint extends CustomPainter {

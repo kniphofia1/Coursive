@@ -402,6 +402,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('study-menu-plugins')));
       await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('demo/open')));
+      await t.pumpAndSettle();
       expect(find.text('Review'), findsOneWidget);
       expect(data!['lecture_id'], '');
       expect(

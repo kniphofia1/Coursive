@@ -99,7 +99,7 @@ class DocumentRepository extends DocumentRepositoryBase {
   }
 
   @override
-  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false}) async {
+  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false, bool preserveHistory = false}) async {
     try {
       final rawDraft = !adoptingRemote && synced == null && document == null
           ? await persistence.recoveryDraft.read()
@@ -144,7 +144,7 @@ class DocumentRepository extends DocumentRepositoryBase {
       }
       final previous = document;
       if (previous != null) {
-        d.inheritUndo(previous, keepSnapshots: canvasScope.desk.changingDraft != null && !adoptingRemote);
+        d.inheritUndo(previous, keepSnapshots: preserveHistory || canvasScope.desk.changingDraft != null && !adoptingRemote);
         previous.dispose();
       }
       canvasScope.viewport.motion.interrupt();
@@ -459,6 +459,7 @@ class DocumentRepository extends DocumentRepositoryBase {
     if (!_isOpenDocument(d)) return;
     d.formatVersion = math.max(d.formatVersion, payload['version'] as int);
     d.revision = (out['revision'] as num).toInt();
+    d.localSave = (d.revision,edit);
     d.baseHash = out['base_hash'] as String? ?? '';
     persistence.savedEdit = edit;
   }

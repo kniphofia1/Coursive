@@ -24,7 +24,6 @@ mixin StudyShapeInteraction on InkInputBase {
   @override
   void watchShape(PointerEvent event) {
     if (!canvasScope.tools.presets[canvasScope.tools.presetIndex].shapeAssist ||
-        contacts.holding ||
         inkGesture.press.pending ||
         pendingShape != null ||
         !canvasScope.viewport.inking) {

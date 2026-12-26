@@ -190,3 +190,22 @@ CREATE TABLE IF NOT EXISTS mirror_commits (
   token TEXT PRIMARY KEY,
   at    INTEGER NOT NULL
 );
+
+-- Disposable projection. Visit ordering retains sub-second precision.
+CREATE TABLE IF NOT EXISTS canvas_summary (
+  canvas_id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL,
+  lecture_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  search_title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  pack_ids TEXT NOT NULL,
+  pinned INTEGER NOT NULL,
+  card_count INTEGER NOT NULL,
+  pending_drafts INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_opened_at INTEGER NOT NULL,
+  stamp TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS canvas_page ON canvas_summary(pinned DESC,last_opened_at DESC,updated_at DESC,canvas_id);
+CREATE INDEX IF NOT EXISTS canvas_lecture ON canvas_summary(lecture_id);

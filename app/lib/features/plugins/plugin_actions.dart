@@ -293,9 +293,11 @@ class PluginActionClient {
     this.onViewPatch,
     this.onNotification,
     this.onProposal,
+    this.current,
     this.keep = 64,
   });
 
+  final bool Function()? current;
   final ApiCall call;
   final void Function(PluginStatePatch patch)? onStatePatch;
   final void Function(PluginNavigation navigation)? onNavigation;
@@ -350,11 +352,11 @@ class PluginActionClient {
     final raw = await call(
       'POST',
       '/api/plugin-actions/proposals/${Uri.encodeComponent(proposal.id)}/$verb',
-    );
+    ).timeout(const Duration(seconds: 30));
     final outcome = PluginActionOutcome.fromJson(
       raw is Map ? raw.cast<String, dynamic>() : const {},
     );
-    if (outcome.ok && verb == 'apply') {
+    if (outcome.ok && verb == 'apply' && (current?.call() ?? true)) {
       _dispatch(
         PluginActionRequest(
           pluginId: proposal.pluginId,
@@ -387,7 +389,8 @@ class PluginActionClient {
   }
 
   Future<PluginActionOutcome> _send(PluginActionRequest request) async {
-    final raw = await call('POST', '/api/plugin-actions', request.toJson());
+    final raw = await call('POST', '/api/plugin-actions', request.toJson())
+        .timeout(Duration(milliseconds: request.deadlineMs + 500));
     final outcome = PluginActionOutcome.fromJson(
       raw is Map ? raw.cast<String, dynamic>() : const {},
     );
@@ -401,7 +404,7 @@ class PluginActionClient {
       _settled[request.requestId] = outcome;
       if (_settled.length > keep) _settled.remove(_settled.keys.first);
     }
-    if (outcome.ok) _dispatch(request, outcome);
+    if (outcome.ok && (current?.call() ?? true)) _dispatch(request, outcome);
     return outcome;
   }
 

@@ -1,4 +1,4 @@
-import 'canvas_config.dart';
+import 'canvas_pointer_policy.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
 import '../../core/models.dart' hide Source;
@@ -284,7 +284,7 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
           horizontal: widget.card.pdfPaged || (reading && widget.root != null),
           firstPage: widget.card.page,
           singlePage: reading || widget.root == null ? null : widget.card.page,
-          allowMouseInk: widget.owner.viewport.inking || widget.owner.tools.activeTool == StudyTool.eraser,
+          allowMouseInk: CanvasPointerPolicy(widget.owner.tools.activeTool).draws,
           erasing: widget.owner.tools.activeTool == StudyTool.eraser,
           inkColor: Color(widget.owner.tools.penColor).withValues(alpha: widget.owner.tools.brush.opacity),
           penWidth: widget.owner.tools.penWidth,

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:coursive/core/app_state.dart';
 import 'package:coursive/core/daemon_service.dart';
 import 'package:coursive/core/models.dart';
+import 'package:coursive/core/home_snapshot.dart';
 import 'package:coursive/core/plugins.dart';
 import 'package:coursive/core/profile.dart';
 import 'package:coursive/features/assistant/assistant_controller.dart';
@@ -123,6 +124,7 @@ class ShellFixtureApi extends FixtureApi {
 
   @override
   Future<dynamic> listCanvases({
+    int? offset,
     String? packId,
     String? query,
     int? limit,
@@ -152,12 +154,21 @@ class ShellFixtureApi extends FixtureApi {
 }
 
 class _FixtureApp extends AppState {
-  _FixtureApp(this.api) : super(DaemonService());
+  _FixtureApp(this.api, HomeSnapshot? home) : super(DaemonService(), home: home);
+  @override
+  bool get connected => home != null && daemon.state == DaemonState.ready;
+  void connect() {
+    daemon.state = DaemonState.ready;
+    notifyListeners();
+  }
   @override
   final ShellFixtureApi api;
   @override
   Stream<Map<String, dynamic>> get events => api.syncEvents.stream;
 }
+
+void connectFixture(BuildContext context) =>
+    (context.read<AppState>() as _FixtureApp).connect();
 
 class _Agent extends AssistantController {
   _Agent(AppState app) : super(app, ScreenContext(), PlayerHub());
@@ -173,17 +184,20 @@ Future<(ShellFixtureApi, AssistantController)> pump(
   GlobalKey? capture,
   List<Map> canvases = const [],
   List<Map> searchHits = const [],
+  HomeSnapshot? home,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await UiPrefs.load(),
       api = ShellFixtureApi()
         ..canvases = canvases
         ..searchHits = searchHits;
-  final app = _FixtureApp(api);
-  app.courses = [
+  final app = _FixtureApp(api, home);
+  if (home == null) {
+    app.courses = [
     Course({'id': 'new','spaceId':'course:new', 'title': 'Current Pack', 'term': '2026'}),
     Course({'id': 'old', 'title': 'History Pack', 'term': '2025'}),
   ];
+  }
   final agent = _Agent(app);
   final profile = await UserProfile.load()
     ..showQuote = false;
@@ -202,6 +216,7 @@ Future<(ShellFixtureApi, AssistantController)> pump(
         ChangeNotifierProvider(create: (_) => ScheduleFocus()),
         ChangeNotifierProvider(create: (_) => SettingsFocus()),
         ChangeNotifierProvider(create: (_) => TaskInbox(app)),
+        ChangeNotifierProvider<DaemonService>.value(value: app.daemon),
         ChangeNotifierProvider<AppState>.value(value: app),
         ChangeNotifierProvider<AssistantController>.value(value: agent),
         ChangeNotifierProvider<UiPrefs>.value(value: prefs),

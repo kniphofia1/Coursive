@@ -119,6 +119,9 @@ mixin CanvasRichDeskPreview on DeskBase {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('${op['title'] ?? document?.cardById(op['id'] as String)?.title ?? ''}', style: Theme.of(context).textTheme.titleMedium),
+                      if (op['teaching_plan'] case final Map plan)
+                        for (final key in ['bottleneck','interaction','visual_mapping','initial_example'])
+                          if (plan[key] case final String value) Text(value),
                       if (op['op'] == 'add_material_card')
                         _previewDeskFile(draft['id'], op)
                       else if (op['op'] == 'add_lecture_card')

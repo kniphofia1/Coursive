@@ -29,6 +29,10 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "coursive/links",
       &flutter::StandardMethodCodec::GetInstance());
   links_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "hasClipboardContent") {
+      result->Success(flutter::EncodableValue(CountClipboardFormats() > 0));
+      return;
+    }
     if (call.method_name() != "initial") {result->NotImplemented(); return;}
     links_ready_ = true;
     result->Success(flutter::EncodableValue(pending_links_));

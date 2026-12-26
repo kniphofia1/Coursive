@@ -190,20 +190,23 @@ mixin StudySnapshotCapture on ImportExportBase {
         tooltip: l10n.studySnapshotDrag,
         onPressed: canvasScope.edits.selectionBusy || snapshotPreparing
             ? null
-            : () => canvasScope.edits.selectionJob(() async {
-                update(() => snapshotPreparing = true);
-                try {
-                  await acceptSnapshot(StudySelectionDrop()..snapshot = prepareSelectionSnapshot());
-                } finally {
-                  if (mounted) update(() => snapshotPreparing = false);
-                }
-              }),
+            : attachSnapshot,
         icon: snapshotPreparing
             ? const ReadingOrb()
             : const Icon(Icons.add_photo_alternate_outlined, size: 16),
       ),
     );
   }
+
+  @override
+  Future<void> attachSnapshot() => canvasScope.edits.selectionJob(() async {
+                update(() => snapshotPreparing = true);
+                try {
+                  await acceptSnapshot(StudySelectionDrop()..snapshot = prepareSelectionSnapshot());
+                } finally {
+                  if (mounted) update(() => snapshotPreparing = false);
+                }
+              });
 
   @override
   Future<void> acceptSnapshot(StudySelectionDrop drop, {String? threadId}) async {

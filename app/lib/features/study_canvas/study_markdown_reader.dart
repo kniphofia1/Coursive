@@ -1,6 +1,7 @@
 import 'anchor_graph.dart';
 import 'anchor_hotspot.dart';
 import 'canvas_config.dart';
+import 'canvas_pointer_policy.dart';
 import 'study_ui_fabric_bridge.dart';
 import '../../widgets/ui_fabric/fabric_parser.dart';
 import 'canvas_ports.dart';
@@ -17,8 +18,6 @@ import '../plugins/selection_context.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'dart:ui';
-
 import 'document_lecture_links.dart';
 import 'markdown_passage_locator.dart';
 
@@ -829,22 +828,19 @@ class _SelectableMarkdownPassageState extends State<_SelectableMarkdownPassage> 
   Widget build(BuildContext context) {
     final accent = StudyChrome.of(context).accent;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final passage = IgnorePointer(
-      ignoring: !widget.selectable,
-      child: Listener(
+    final passage = Listener(
         onPointerDown: (_) => _desktopMenu.remove(),
         onPointerSignal: (_) => _desktopMenu.remove(),
         onPointerPanZoomStart: (_) => _desktopMenu.remove(),
         onPointerUp: (event) {
-          if (event.kind != PointerDeviceKind.mouse) return;
-          // Desktop SelectionArea normally only shows a menu on secondary click.
+          if (!widget.selectable || !CanvasPointerPolicy.precise.contains(event.kind)) return;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || _quote.isEmpty || _area.currentState == null) {
-              return;
-            }
+            if (!mounted || _quote.isEmpty || _area.currentState == null) return;
             final region = _area.currentState!.selectableRegion;
             if (!_range.registered || _range.selection.range == null) return;
-            final anchors = region.contextMenuAnchors;
+            final anchors = CanvasPointerPolicy.pens.contains(event.kind)
+                ? TextSelectionToolbarAnchors(primaryAnchor: event.position)
+                : region.contextMenuAnchors;
             _desktopMenu.show(context: context, contextMenuBuilder: (_) => _menu(region, anchors));
           });
         },
@@ -854,8 +850,12 @@ class _SelectableMarkdownPassageState extends State<_SelectableMarkdownPassage> 
             _quote = value?.plainText ?? '';
             if (_quote.isEmpty) _desktopMenu.remove();
           },
-          contextMenuBuilder: (_, region) => _menu(region, region.contextMenuAnchors),
-          child: SelectionListener(
+          contextMenuBuilder: (_, region) => widget.selectable ? _menu(region, region.contextMenuAnchors) : const SizedBox.shrink(),
+          child: CanvasPenSelection(
+            enabled: widget.selectable,
+            onSelection: (text) => _quote = text,
+            onCancel: () => _area.currentState?.selectableRegion.clearSelection(),
+            child: SelectionListener(
             selectionNotifier: _range,
             child: CustomPaint(
               key: _passagePaint,
@@ -871,9 +871,8 @@ class _SelectableMarkdownPassageState extends State<_SelectableMarkdownPassage> 
               ),
               child: widget.child,
             ),
-          ),
+          )),
         ),
-      ),
     );
     if (!widget.selectable || widget.marks.isEmpty) return passage;
     return AnchorHotspot(owner: widget.owner, hit: _hit, child: passage);

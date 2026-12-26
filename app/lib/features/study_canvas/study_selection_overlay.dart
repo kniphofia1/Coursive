@@ -1,15 +1,12 @@
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
-import 'canvas_tool_widgets.dart';
-import '../../l10n/l10n.dart';
 
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import 'study_arrangement.dart';
+import 'canvas_action_menu.dart';
 import 'study_card.dart';
 import 'study_document.dart';
 import 'study_interaction_widgets.dart';
@@ -117,82 +114,8 @@ mixin StudySelectionOverlay on EditingBase {
   double get _regionFirstActionWidth => 58;
   double _actionBarWidth(int count, double firstActionWidth) => (count - 1) * _actionSize + firstActionWidth;
 
-  List<Widget> _selectionButtons({StudyCard? directCard}) {
-    final card = directCard ?? singleFrameCard;
-    final region = card == null;
-    final ink = detail.strokeIds.isNotEmpty;
-    final duplicate = canDuplicateSelection;
-    return [
-      CanvasBarAction(
-        label: l10n.studyAskAI,
-        icon: Icons.auto_awesome_outlined,
-        tooltip: l10n.studyAskHint,
-        onPressed: () => unawaited(ask()),
-      ),
-      if (region && !widget.standalone && !ink)
-        CanvasBarAction(
-          icon: Icons.crop_rounded,
-          tooltip: l10n.studyExcerptHint,
-          onPressed: selectionBusy ? null : () => unawaited(captureRegionCard()),
-        ),
-      if ((region && !duplicate && !ink) || (selectionReady && linkStart != null))
-        CanvasBarAction(
-          icon: linkStart == null ? Icons.link_rounded : Icons.add_link_rounded,
-          tooltip: linkStart == null ? l10n.studyRelateHint : l10n.studyRelateHereHint,
-          onPressed: selectionBusy ? null : () => selectionJob(linkSelection),
-        ),
-      if (region && groupSelected && arrangementCount(this) >= 2) arrangementMenu(this),
-      if (region && groupSelected && regionCanTransform)
-        CanvasBarAction(
-          icon: groupTransform ? Icons.check : Icons.aspect_ratio,
-          tooltip: groupTransform ? l10n.commonFinished : l10n.studyTransformSelection,
-          onPressed: () => update(() {
-            groupTransform = !groupTransform;
-            selectionBounds = groupTransform ? boundsOfSelection() : regionSelection;
-            canvasScope.input.cursor.value++;
-          }),
-        ),
-      if (ink)
-        PopupMenuButton<int>(
-          tooltip: l10n.studySelectionColor,
-          style: actionBarButtonStyle(context),
-          icon: const Icon(Icons.palette_outlined, size: 16),
-          itemBuilder: (_) => [
-            for (final c in penPalette.take(20))
-              PopupMenuItem(
-                value: c,
-                child: Row(
-                  children: [
-                    Icon(Icons.circle, color: Color(c)),
-                    const SizedBox(width: 12),
-                    Text('#${(c & 0xffffff).toRadixString(16).padLeft(6, '0')}'),
-                  ],
-                ),
-              ),
-          ],
-          onSelected: (c) {
-            final r = selectionBounds;
-            if (r == null) return;
-            styleInk(r, color: c);
-          },
-        ),
-      if (ink && !widget.standalone)
-        CanvasBarAction(
-          icon: Icons.text_fields,
-          tooltip: l10n.studyRecognizeInk,
-          onPressed: selectionBusy ? null : () => selectionJob(recognizeSelectedInk),
-        ),
-      if (duplicate && !canvasScope.repository.importing && document!.editable(document!.activeLayer))
-        CanvasBarAction(
-          icon: Icons.copy_all_outlined,
-          tooltip: l10n.studyDuplicateCard,
-          onPressed: selectionBusy ? null : duplicateSelection,
-        ),
-      if (card != null) ...cardSelectionActions(card),
-      if (!widget.standalone) canvasScope.transfer.snapshotDragHandle(),
-      selectionActions(directCard: card),
-    ];
-  }
+  List<Widget> _selectionButtons({StudyCard? directCard}) =>
+      primaryCanvasActions(canvasScope, directCard:directCard);
 
   @override
   Widget selectionBar({StudyCard? directCard}) => _floatingActionBar(

@@ -666,11 +666,25 @@ type Playback struct {
 	Speed      float64 `json:"speed"`
 }
 
+const playbackVisit = `UPDATE canvas_summary SET last_opened_at=max(last_opened_at,(SELECT updated_at FROM playback WHERE lecture_id=?)) WHERE lecture_id=?`
+
 func (s *Store) SavePlayback(ctx context.Context, lectureID string, p Playback) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO playback(lecture_id,position_ms,duration_ms,speed,updated_at) VALUES(?,?,?,?,?)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO playback(lecture_id,position_ms,duration_ms,speed,updated_at) VALUES(?,?,?,?,?)
  ON CONFLICT(lecture_id) DO UPDATE SET position_ms=excluded.position_ms,duration_ms=excluded.duration_ms,speed=excluded.speed,updated_at=excluded.updated_at`,
 		lectureID, p.PositionMs, p.DurationMs, p.Speed, time.Now().UnixMilli())
-	return err
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, playbackVisit, lectureID, lectureID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Playback(ctx context.Context, lectureID string) (Playback, error) {

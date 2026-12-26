@@ -164,11 +164,15 @@ class CanvasRef extends CoursiveRef {
   final bool notebook, ink;
   final int? page, seconds;
   String get targetId => ink ? 'ink/$cardId' : cardId;
-  Uri get external => Uri(
-    scheme: 'coursive-app',
+  Uri get link => _uri('coursive');
+  Uri get external => _uri('coursive-app');
+  Uri _uri(String scheme) => Uri(
+    scheme: scheme,
     host: notebook ? 'notebook' : 'canvas',
     pathSegments: [canvasId, cardId],
-    queryParameters: ink ? {'ink': '1'} : page != null ? {'page': '$page'} : seconds != null ? {'t': '$seconds'} : null,
+    queryParameters: !ink && page == null && seconds == null ? null : {
+      if (ink) 'ink': '1', if (page != null) 'page': '$page', if (seconds != null) 't': '$seconds',
+    },
   );
 }
 

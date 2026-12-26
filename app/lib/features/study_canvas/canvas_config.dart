@@ -13,6 +13,7 @@ import '../player/lecture_player.dart';
 import '../player/pdf_dock.dart';
 import 'study_content.dart';
 import 'study_recovery_draft.dart';
+export 'canvas_pointer_policy.dart' show StudyTool;
 export 'material_shelf.dart' show StudyAsset;
 export 'study_citations.dart';
 export 'study_canvas_local_video.dart' show CanvasVideoPlayerBuilder;
@@ -24,8 +25,6 @@ export 'study_theme.dart' show StudyChrome;
 const studyZoomInset = Space.md;
 
 const studyZoomWidth = 172.0;
-
-enum StudyTool { pan, select, pen, highlighter, eraser, region }
 
 enum RecoveryBaseRead { reopenedDraft, rejectedSave }
 

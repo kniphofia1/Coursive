@@ -70,6 +70,9 @@ func (l *Service) ApplyIndexChanges(ctx context.Context, files spaces.FileChange
 	if err != nil {
 		return c, err
 	}
+	if err = l.ReconcileSummaries(ctx, false, &c); err != nil {
+		return c, err
+	}
 	g := l.Native.Snapshot()
 	notes, activity := false, false
 	for p := range files {

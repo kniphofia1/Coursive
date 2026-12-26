@@ -52,12 +52,12 @@ class _Api extends pdf.PDFApi {
   }
 }
 
-Future<void> _select(WidgetTester t) async {
+Future<void> _select(WidgetTester t, {PointerDeviceKind kind=PointerDeviceKind.mouse}) async {
   final surface = find.byKey(const ValueKey('pdf-selection/pdf/2'));
   final box = t.renderObject<RenderBox>(surface);
   Offset at(double x) =>
       box.localToGlobal(Offset(x * box.size.width, .35 * box.size.height));
-  final g = await t.startGesture(at(.25), kind: PointerDeviceKind.mouse);
+  final g = await t.startGesture(at(.25), kind: kind);
   await g.moveTo(at(.4));
   await t.pump();
   await g.moveTo(at(.55));
@@ -137,7 +137,7 @@ void main() {
     }
   });
   testWidgets(
-    'rotated, scaled sheet selects through its local transform and ignores pen input',
+    'rotated, scaled sheet selects directly with mouse and arrow pen',
     (t) async {
       var loads = 0;
       for (final turns in [0, 1, 2, 3]) {
@@ -173,13 +173,11 @@ void main() {
             ),
           ),
         );
-        await t.drag(
-          find.byType(PdfTextSurface),
-          const Offset(30, 0),
-          kind: PointerDeviceKind.stylus,
-        );
-        expect(find.text('Page 2'), findsNothing);
-        if (turns == 0) expect(loads, 0);
+        await _select(t,kind:PointerDeviceKind.stylus);
+        expect(loads, greaterThan(0));
+        expect(find.text('Page 2'), findsOneWidget);
+        await t.tap(find.text('Page 2'));
+        await t.pumpAndSettle();
         await _select(t);
         expect(find.text('Page 2'), findsOneWidget);
         await t.tap(find.text('Page 2'));

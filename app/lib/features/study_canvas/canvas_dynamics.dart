@@ -99,6 +99,9 @@ class ViewTrail {
     _forward.clear();
   }
 
+  bool canVisit(CameraView current, bool forward) =>
+      (forward ? _forward : _back).any((item) => item != current);
+
   CameraView? visit(CameraView current, {required bool forward}) {
     final from = forward ? _forward : _back;
     _lastInput = null;

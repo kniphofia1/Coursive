@@ -288,7 +288,7 @@ void main() {
       await _palette(t);
       await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await t.pumpAndSettle();
-      final last = find.widgetWithText(ListTile, '缩小');
+      final last = find.byKey(const ValueKey('canvas/export'));
       expect(last.hitTestable(), findsOneWidget);
       expect(t.widget<ListTile>(last).selected, isTrue);
       await t.enterText(_search, 'shift+1');
@@ -299,7 +299,7 @@ void main() {
       );
       await t.enterText(_search, '-');
       await t.pumpAndSettle();
-      expect(last.hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('canvas/zoom-out')).hitTestable(), findsOneWidget);
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
       expect(d.zoom, closeTo(1 / 1.2, .00001));

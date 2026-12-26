@@ -54,6 +54,8 @@ Future<void> select(WidgetTester t, Rect r) async {
 Future<void> menu(WidgetTester t, String text) async {
   await t.tap(find.byKey(const ValueKey('study-selection-actions')));
   await t.pumpAndSettle();
+  await t.ensureVisible(find.text(text).last);
+  await t.pumpAndSettle();
   await t.tap(find.text(text).last);
   await t.pump();
 }

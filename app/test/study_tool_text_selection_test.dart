@@ -75,10 +75,8 @@ void main() {
         await t.tap(toolButton);
         await t.pumpAndSettle();
         await drag();
-        expect(
-          t.widget<EditableText>(field).controller.selection.isCollapsed,
-          isTrue,
-        );
+        expect(field, findsNothing);
+        expect(find.text(body), findsWidgets);
         if (tool == 'eraser') {
           expect(d.strokes, isEmpty);
         } else {

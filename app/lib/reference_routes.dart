@@ -132,7 +132,9 @@ Future<void> _openLibraryLink(BuildContext context, Uri uri) async {
         final object = target['objectId'] as String?;
         if (context.mounted) {
           await openCanvasSummary(context, metadata,
-          initialCardId: q['ink'] == '1' ? 'ink/$object' : object);
+          initialCardId: q['ink'] == '1' ? 'ink/$object' :
+              object != null && (q.containsKey('page')||q.containsKey('t'))
+                  ? (target['uri'] as String) : object);
         }
       case 'material':
         final path = target['path'] as String;

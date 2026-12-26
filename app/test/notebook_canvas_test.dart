@@ -565,14 +565,6 @@ void main() {
     await t.pump();
     expect(find.byKey(const ValueKey('study-overview/slides')), findsOneWidget);
     expect(reader, findsNothing);
-    if (dense) {
-      expect(readerState.mounted, isFalse);
-      await pad.panZoomEnd();
-      await t.pumpAndSettle();
-      expect(find.byType(PDFDock, skipOffstage: false), findsNothing);
-      await t.pumpWidget(const SizedBox());
-      return;
-    }
     expect(readerState.mounted, isTrue);
     await pad.panZoomUpdate(focus, scale: 1);
     await pad.panZoomEnd();
@@ -592,7 +584,7 @@ void main() {
       await t.pumpAndSettle();
     }
     expect(pdf.strokes, isEmpty);
-    expect(canvasKey.currentState!.document!.strokes, isEmpty);
+    expect(canvasKey.currentState!.document!.strokes, hasLength(doc.strokes.length));
     final offset = pos.pixels;
     await t.dragFrom(
       t.getCenter(list),
@@ -610,7 +602,7 @@ void main() {
       const Color(0xffffd34f).withValues(alpha: .35).toARGB32(),
     );
     expect(mark.width, greaterThan(.003));
-    expect(canvasKey.currentState!.document!.strokes, isEmpty);
+    expect(canvasKey.currentState!.document!.strokes, hasLength(doc.strokes.length));
     expect(pos.pixels, offset);
     await t.tap(find.byTooltip('PDF 视图'));
     await t.pumpAndSettle();
@@ -728,7 +720,7 @@ void main() {
     (t) => checkPaper(t, dense: false),
   );
   testWidgets(
-    'whole-world previews release PDF readers immediately in overview',
+    'dense pinch reversals preserve PDF readers and scroll position',
     (t) => checkPaper(t, dense: true),
     variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
@@ -766,6 +758,8 @@ void main() {
 
     final state = await open();
     expect(state.document!.cards, isEmpty);
+    await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+    await t.pumpAndSettle();
     final pen = await t.startGesture(
       const Offset(500, 360),
       kind: PointerDeviceKind.stylus,

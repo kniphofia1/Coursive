@@ -194,6 +194,8 @@ void main() {
     final api = fixture.FixtureApi((sheet()..strokes.add(stroke('a'))).json());
     final key = await fixture.open(t, api);
     final d = key.currentState!.document!;
+    await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+    await t.pumpAndSettle();
     final old = d.strokes.single;
     final origin = t.getTopLeft(find.byKey(const ValueKey('study-input')));
     final g = await t.startGesture(

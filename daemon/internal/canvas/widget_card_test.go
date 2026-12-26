@@ -51,3 +51,29 @@ func TestWidgetImportRemainsInertInShare(t *testing.T) {
 		}
 	}
 }
+
+func TestNewTeachingWidgetRequiresSeededPlan(t *testing.T) {
+	op := DeskOperation{Op: "add_widget_card", Format: "html", Text: "<input type=number value=0>"}
+	if validateTeachingPlan(op) == nil {
+		t.Fatal("missing plan")
+	}
+	op.TeachingPlan = &TeachingPlan{"slope", "drag x", "plot over 70%", "x=0"}
+	if err := validateTeachingPlan(op); err != nil {
+		t.Fatal(err)
+	}
+	op.TeachingPlan.Interaction = " "
+	if validateTeachingPlan(op) == nil {
+		t.Fatal("empty interaction")
+	}
+	op.TeachingPlan.Interaction = "drag x"
+	for _, body := range []string{"<input placeholder='x=0'>", "<textarea> </textarea>", "<input type=number><script>let a='<input value=1>'</script>"} {
+		op.Text = body
+		if validateTeachingPlan(op) == nil {
+			t.Fatal("accepted blank form", body)
+		}
+	}
+	legacy := StudyObject{Type: "widget", Format: "html", Text: "<input>"}
+	if err := validateStudyContent(legacy); err != nil {
+		t.Fatal(err)
+	}
+}

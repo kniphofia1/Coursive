@@ -83,6 +83,8 @@ void main() {
           await t.dragFrom(origin + scaled.center, const Offset(0, -40));
           expect(actual.cards.single.rect, scaled);
         }
+        await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+        await t.pumpAndSettle();
         await t.dragFrom(
           origin + scaled.center,
           const Offset(50, 20),

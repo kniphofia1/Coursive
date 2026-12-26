@@ -76,7 +76,7 @@ void main() {
   });
 
   testWidgets(
-    'Android pans and pinches twelve long Markdown readers with a bounded snapshot',
+    'Android pans and pinches twelve long Markdown readers at native resolution',
     (t) async {
       final paragraph = 'Attention 权重与上下文。' * 140;
       final text =
@@ -99,17 +99,8 @@ void main() {
           .descendant(of: card, matching: find.byType(CoursiveMarkdown))
           .first;
       final initialBody = t.widget(body);
-      final world = find
-          .ancestor(
-            of: card,
-            matching: find.byWidgetPredicate(
-              (w) => w is SnapshotWidget && w.mode == SnapshotMode.permissive,
-            ),
-          )
-          .first;
-      bool frozen() =>
-          t.widget<SnapshotWidget>(world).controller.allowSnapshotting;
-      expect(frozen(), isFalse);
+      final snapshots = find.ancestor(of: card, matching: find.byType(SnapshotWidget));
+      expect(snapshots, findsNothing);
       expect(find.byKey(const ValueKey('study-card/card-11')), findsNothing);
       const origin = Offset(1150, 740);
       final pan = await t.startGesture(origin);
@@ -117,19 +108,12 @@ void main() {
       await t.pump();
       await t.pump();
       expect(live.camera.dx, lessThan(-192));
-      expect(frozen(), isTrue);
-      final size = t.getSize(world);
-      final scale = MediaQuery.devicePixelRatioOf(t.element(world));
-      expect(
-        size.width * size.height * scale * scale,
-        lessThanOrEqualTo(1.25 * 1024 * 1024 + 1),
-      );
-      expect(size.longestSide * scale, lessThanOrEqualTo(3072));
+      expect(snapshots, findsNothing);
       expect(t.widget(body), same(initialBody));
       await pan.up();
       await t.pumpAndSettle();
       await t.pump(const Duration(milliseconds: 350));
-      expect(frozen(), isFalse);
+      expect(snapshots, findsNothing);
       expect(t.widget(body), same(initialBody));
 
       final left = await t.startGesture(const Offset(900, 720), pointer: 2);
@@ -138,12 +122,12 @@ void main() {
       await t.pump();
       await t.pump();
       expect(live.zoom, greaterThan(1));
-      expect(frozen(), isTrue);
+      expect(snapshots, findsNothing);
       await right.up();
       await left.up();
       await t.pumpAndSettle();
       await t.pump(const Duration(milliseconds: 350));
-      expect(frozen(), isFalse);
+      expect(snapshots, findsNothing);
       expect(t.widget(body), same(initialBody));
       await t.tap(find.byKey(const ValueKey('study-tool-select')));
       await t.pumpAndSettle();

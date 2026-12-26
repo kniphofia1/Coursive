@@ -225,6 +225,8 @@ void main() {
         ..cards.add(card());
       final key = await fixture.open(t, fixture.FixtureApi(doc.json()));
       final start = t.getCenter(find.text('Focus', findRichText: true));
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       final pen = await t.startGesture(start, kind: PointerDeviceKind.stylus);
       await pen.moveBy(const Offset(50, 12));
       await pen.up();

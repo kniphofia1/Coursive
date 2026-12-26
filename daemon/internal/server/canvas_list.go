@@ -38,7 +38,14 @@ func (s *Server) listCanvases(w http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	q := r.URL.Query()
-	v, err := s.Lib.Boards.ListCanvases(r.Context(), q.Get("pack_id"), q.Get("q"), limit)
+	offset := 0
+	if q.Has("offset") {
+		offset, err = strconv.Atoi(q.Get("offset"))
+		if err != nil || offset < 0 {
+			return nil, badRequest("无效的结果偏移量")
+		}
+	}
+	v, err := s.Lib.Boards.CanvasPage(r.Context(), q.Get("pack_id"), q.Get("q"), limit, offset)
 	return v, studyError(err)
 }
 
@@ -101,6 +108,22 @@ func (s *Server) unifiedSearch(w http.ResponseWriter, r *http.Request) (any, err
 
 // forkCard copies a card from another canvas into this one's files. The app
 // places the copy and saves it.
+func (s *Server) transferSelection(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var q board.TransferRequest
+	if err := decode(r, &q); err != nil {
+		return nil, err
+	}
+	result, err := s.Lib.Boards.Transfer(r.Context(), r.PathValue("id"), q)
+	if err == nil {
+		s.Bus.Publish("canvas_transfer", result)
+		s.canvasChanged(result.Target)
+		if q.Move || q.Undo != "" {
+			s.canvasChanged(result.Source)
+		}
+	}
+	return result, studyError(err)
+}
+
 func (s *Server) forkCard(w http.ResponseWriter, r *http.Request) (any, error) {
 	var p struct {
 		SourceCanvasID string `json:"source_canvas_id"`

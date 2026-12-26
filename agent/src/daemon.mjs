@@ -208,11 +208,14 @@ export const saveNotebookCanvas = (id, document) => api('PUT', canvasPath(id) + 
 export const notebookPDFPage = (id, source, page) => get(`${canvasPath(id)}/pdf-page?${new URLSearchParams({source, page:String(page)})}`);
 // Encode the complete opaque identifier as a single segment.
 const searchParams = (q) => new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString();
-export const listCanvases = ({ packId, q, limit } = {}) => get('/api/canvases?' + searchParams({ pack_id: packId, q, limit }));
+export const listCanvases = ({ packId, q, limit, offset } = {}) => get('/api/canvases?' + searchParams({ pack_id: packId, q, limit, offset }));
 export const createCanvas = (title = '', pack_ids = []) => api('POST', '/api/canvases', { title, pack_ids });
 export const patchCanvas = (id, changes) => api('PATCH', canvasPath(id), changes);
 export const deleteCanvas = (id, { onlyEmpty = false } = {}) => api('DELETE', canvasPath(id) + (onlyEmpty ? '?only_empty=1' : ''));
 // Copies a card of another canvas into id's files; the caller places and saves it.
+export const previewPortal = (id, link) => api('GET', canvasPath(id) + '/reference?' + new URLSearchParams({ link }));
+export const transferSelection = (id, graph) => api('POST', canvasPath(id) + '/transfer', graph);
+export const layoutCanvas = (id, layout) => api('POST', canvasPath(id) + '/layout', layout);
 export const forkCard = (id, sourceCanvasId, sourceCardId) => api('POST', canvasPath(id) + '/fork-card', { source_canvas_id: sourceCanvasId, source_card_id: sourceCardId });
 // Short card, connection and file inventory for an optional viewport.
 export function canvasManifest(id, viewport, maxBytes) {

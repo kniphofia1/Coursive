@@ -290,6 +290,12 @@ class Api {
   Future<Map> resolveLibraryLink(Uri uri) async =>
     await get('/api/links/resolve', {'uri':uri.toString()}) as Map;
   String materialUrl(String id)=>uri('/api/materials/${Uri.encodeComponent(id)}/file', {'token':token}).toString();
+  Future<Map> previewPortal(String id, String link) async =>
+      await get('${canvasPath(id)}/reference', {'link': link}) as Map;
+  Future<Map> transferSelection(String id, Map<String, dynamic> graph) async =>
+      await post('${canvasPath(id)}/transfer', graph, const Duration(minutes: 10)) as Map;
+  Future<Map> layoutCanvas(String id, Map<String, dynamic> body) async =>
+      await post('${canvasPath(id)}/layout', body) as Map;
   Future<Map> canvasSummary(String id) async => await get(canvasPath(id)) as Map;
   Future<dynamic> canvasDrafts(String id) => get('${canvasPath(id)}/drafts');
   String canvasPath(String id) => '/api/canvases/${Uri.encodeComponent(id)}';
@@ -335,11 +341,12 @@ class Api {
     'files': files,
   }, const Duration(minutes: 10)) as Map;
 
-  Future<dynamic> listCanvases({String? packId, String? query, int? limit}) =>
+  Future<dynamic> listCanvases({String? packId, String? query, int? limit, int? offset}) =>
       get('/api/canvases', {
         'pack_id': ?packId,
         'q': ?query,
         if (limit != null) 'limit': '$limit',
+        if (offset != null) 'offset': '$offset',
       });
   Future<dynamic> createCanvas({String? title, List<String>? packIds}) =>
       post('/api/canvases', {'title': ?title, 'pack_ids': ?packIds});

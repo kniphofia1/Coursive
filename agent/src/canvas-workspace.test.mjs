@@ -316,7 +316,10 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
   assert.equal(name,"propose"); staged=args;
   return {state:"pending"};
  };
- const op={op:"add_widget_card",id:"demo",title:"示意",format:"html",text:"<p>demo</p>"};
+ const op={op:"add_widget_card",id:"demo",title:"示意",format:"html",text:"<p>demo</p>",
+  teaching_plan:{bottleneck:"斜率和高度混淆",interaction:"拖动切点",visual_mapping:"70% 画面为函数曲线",initial_example:"x=2"}};
+ await assert.rejects(workspace.propose({operations:[{...op,teaching_plan:undefined}]}),/teaching_plan/);
+ await assert.rejects(workspace.propose({operations:[{...op,teaching_plan:{...op.teaching_plan,bottleneck:"  "}}]}),/teaching_plan/);
  for(const bad of [{op:"remove",id:"other"},{...op,format:"markdown"},{...op,text:"三".repeat(90000)}]){
   await assert.rejects(workspace.propose({operations:[bad]}));
  }
@@ -326,8 +329,8 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
  await workspace.propose({title:"demo",operations:[op]});
  assert.equal(staged.stage_only,true);
  assert.equal(staged.operations[0].layer,"main");
- assert.equal(staged.operations[0].x,focus.x+focus.w+24);
- assert.equal(staged.operations[0].y,focus.y);
+ assert.deepEqual(staged.operations[0].layout,{anchor:focus.id,side:"right",origin:{x:0,y:0}});
+ assert.ok(!("x" in staged.operations[0]) && !("y" in staged.operations[0]));
  assert.equal(staged.operations[0].text,op.text);
 });
 

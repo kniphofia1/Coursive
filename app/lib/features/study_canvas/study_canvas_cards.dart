@@ -1,5 +1,8 @@
 import 'anchor_hotspot.dart';
+import 'canvas_action_menu.dart';
+import 'canvas_actions.dart';
 import 'canvas_config.dart';
+import 'canvas_pointer_policy.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
 import '../../l10n/l10n.dart';
@@ -93,13 +96,15 @@ mixin CanvasCards on SceneBase {
     );
   }
 
-  Future<void> _renameCard(StudyCard card) async {
+  @override
+  Future<void> renameCard(StudyCard card) async {
     final d = document!;
+    final edit=d.edit;
     final initial = cardHeader(card);
     final value = await askCardTitle(initial);
     if (!mounted ||
         document != d ||
-        !d.cards.contains(card) ||
+        edit != d.edit || !d.cards.contains(card) ||
         !d.editable(card.layer) ||
         value == null ||
         value == initial) {
@@ -270,6 +275,23 @@ mixin CanvasCards on SceneBase {
       return c.derivedAsideCard ? SizedBox(width: passageActionWidth, child: button) : button;
     }
 
+    if(c.isSection) {
+      final tone=Color(c.sectionColor!);
+      return DecoratedBox(
+        decoration: BoxDecoration(color:tone.withValues(alpha:.08),border:Border.all(color:tone.withValues(alpha:.45),width:1.5),borderRadius:BorderRadius.circular(18)),
+        child:Align(alignment:Alignment.topLeft,child:Container(
+          height:40, padding:const EdgeInsets.symmetric(horizontal:12),
+          child:Row(children:[
+            Icon(Icons.dashboard_outlined,color:tone,size:18),const SizedBox(width:10),
+            Expanded(child:Text(cardHeader(c),maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleMedium)),
+            SizedBox(key:cardHeaderActions.putIfAbsent(c.id,()=>GlobalKey()),child:Row(mainAxisSize:MainAxisSize.min,children:[
+              action(c.collapsed?l10n.canvasSectionOpen:l10n.canvasSectionClose,c.collapsed?Icons.unfold_more:Icons.unfold_less,
+              (){selectCanvasCard(canvasScope,c);canvasActions(canvasScope).execute('canvas/toggle-section');}),
+              Builder(builder:(ctx)=>action(l10n.studyCardMore,Icons.more_horiz,()=>openCanvasMenu(canvasScope,anchor:ctx,card:c))),
+            ])),
+          ]),
+        )));
+    }
     final pdfColumn = c.type == 'pdfdoc' && c.pdfColumn.isNotEmpty;
     final aside = c.canvasAside;
     final fitAside = !c.collapsed && c.fitsAsideHeight;
@@ -291,121 +313,10 @@ mixin CanvasCards on SceneBase {
       );
     }
 
-    // Rare actions live in one menu so the header never runs out of room.
-    final more = <(String, IconData, VoidCallback?)>[
-      if (c.type == 'pdfdoc' && c.source.isNotEmpty && c.pageCount > 0)
-        (
-          l10n.studyConvertMarkdown,
-          Icons.document_scanner_rounded,
-          () => canvasScope.reader.convertPDF(d, c),
-        ),
-      if (c.type == 'video' || c.type == 'lecture')
-        (
-          l10n.studyTranscribeClip,
-          Icons.record_voice_over_outlined,
-          () => canvasScope.media.transcribeClip(d, c),
-        ),
-      (l10n.commonRename, Icons.drive_file_rename_outline, () => _renameCard(c)),
-      if (c.origin case final origin?)
-        (l10n.studyCardOrigin, Icons.call_split_rounded, () => canvasScope.edits.openOrigin(origin)),
-      (l10n.studyCardMemory, Icons.psychology_alt_outlined, () => canvasScope.edits.editCardMemory(c)),
-      if (!c.generated)
-        for (final source in c.sources.skip(c.derivedAsideCard ? 1 : 0))
-          (
-            l10n.studySelectionSource(source.page > 0 ? '${source.kind} · ${source.page}' : source.kind),
-            Icons.link,
-            () => c.originAnchor == null
-                ? canvasScope.evidence.focusSource(source)
-                : canvasScope.reader.returnToPDF(c, source),
-          ),
-      if (c.derivedAsideCard && !c.fitsAsideHeight && !c.collapsed && d.canTransformCard(c))
-        (
-          l10n.studyCardFitContent,
-          Icons.fit_screen_outlined,
-          () {
-            d.checkpoint();
-            c.expandedH = 0;
-            d.changed();
-          },
-        ),
-      if (!c.derivedAsideCard && !pdfColumn && c.quarterTurns == 0)
-        (
-          c.collapsed ? l10n.studyCardExpand : l10n.studyCardCollapse,
-          c.collapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
-          () {
-            d.checkpoint();
-            setCardCollapsed(c, !c.collapsed);
-            d.changed();
-          },
-        ),
-      if (c.pdfColumn.isNotEmpty)
-        (
-          l10n.studyCardFoldColumn,
-          Icons.vertical_align_center_rounded,
-          canvasScope.repository.importing ? null : () => canvasScope.edits.collapsePDFColumn(c.pdfColumn),
-        ),
-      if (c.generated)
-        (l10n.studyCardEditKnowledge, Icons.edit_outlined, () => canvasScope.drawer.editKnowledge(c)),
-      if (c.passageNote)
-        (
-          l10n.studyEditAnnotation,
-          Icons.edit_outlined,
-          () {
-            if (c.collapsed) {
-              d.checkpoint();
-              setCardCollapsed(c, false);
-              d.changed();
-            }
-            update(() {
-              canvasScope.edits.editingPassage = c.id;
-              canvasScope.edits.passageEditCheckpoint = null;
-            });
-          },
-        ),
-      if (c.derivedAsideCard)
-        (
-          l10n.studyThreadNew,
-          Icons.add_comment_outlined,
-          () => canvasScope.drawer.chooseConversation(c, newConversation: true),
-        ),
-      if (c.type == 'text' && !c.passageNote && !c.importControl)
-        (
-          c.markdownReader ? l10n.studyEditMarkdown : l10n.studyEditText,
-          Icons.edit_outlined,
-          () => canvasScope.edits.text(c),
-        ),
-      if (d.canRemoveCard(c))
-        (l10n.studyCardDelete, Icons.delete_outline_rounded, () => canvasScope.edits.removeCards({c.id})),
-    ];
-    Widget moreButton() => MenuAnchor(
-      menuChildren: [
-        ...cardSlotItems(c),
-        if (aside)
-          Builder(
-            builder: (context) {
-              final thread = canvasScope.drawer.threadSessions[c.id];
-              final enabled = thread?.usesCourseSources ?? false;
-              return MenuItemButton(
-                leadingIcon: Icon(
-                  enabled ? Icons.check_box_outlined : Icons.check_box_outline_blank,
-                  size: 18,
-                ),
-                onPressed: thread == null || thread.data == null || thread.busy
-                    ? null
-                    : () => thread.setCourseScope(!enabled),
-                child: Text(l10n.studyCourseScopeChip),
-              );
-            },
-          ),
-        for (final (label, icon, run) in more)
-          MenuItemButton(leadingIcon: Icon(icon, size: 18), onPressed: run, child: Text(label)),
-      ],
-      builder: (context, menu, _) => action(
-        l10n.studyCardMore,
-        Icons.more_horiz_rounded,
-        () => menu.isOpen ? menu.close() : menu.open(),
-      ),
-    );
+    Widget moreButton() => Builder(builder:(anchor) => action(
+      l10n.studyCardMore, Icons.more_horiz_rounded,
+      () => openCanvasMenu(canvasScope, anchor:anchor, card:c),
+    ));
     return IgnorePointer(
       ignoring: !d.editable(c.layer),
       child: ValueListenableBuilder(
@@ -637,7 +548,7 @@ mixin CanvasCards on SceneBase {
                                       ),
                                     ),
                                   ),
-                                if (aside || more.isNotEmpty) moreButton(),
+                                moreButton(),
                               ],
                             ],
                           ),
@@ -664,11 +575,8 @@ mixin CanvasCards on SceneBase {
                     : null,
                 child: Offstage(
                   offstage: c.collapsed,
-                  child: IgnorePointer(
-                    ignoring:
-                        (canvasScope.tools.activeTool == StudyTool.region &&
-                            !(c.canvasAside && canvasScope.edits.draggingSnapshot)) ||
-                        (canvasScope.tools.activeTool == StudyTool.pan && c.readingSurface),
+                  child: CanvasReaderSurface(
+                    onDown: canvasScope.input.contacts.readerAxes,
                     child: canvasScope.reader.focusedMaterial == c && !c.markdownReader
                         ? const SizedBox.shrink()
                         : canvasScope.reader.cardBody(d, c),

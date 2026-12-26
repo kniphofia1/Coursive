@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:coursive/features/study_canvas/canvas_ink_pictures.dart';
 import 'package:coursive/features/study_canvas/study_agent_ui.dart';
-import 'package:coursive/features/study_canvas/study_canvas_paint.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/features/study_canvas/study_transform.dart';
 import 'package:flutter/gestures.dart';
@@ -48,7 +47,7 @@ class _Probe {
     final old = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, built) {
       final w = element.widget;
-      if (w is CanvasPinchWorldPreview) world++;
+      if (w.key == const ValueKey('study-world')) world++;
       if (w is KeyedSubtree &&
           w.key is ValueKey<String> &&
           (w.key! as ValueKey<String>).value.startsWith('study-card/')) {

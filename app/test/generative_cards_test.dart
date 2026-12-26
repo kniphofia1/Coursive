@@ -255,7 +255,7 @@ void main() {
     expect(saved.json()['responses'], isEmpty);
   });
   testWidgets(
-    'only the most recently activated cover is live and pen deactivates it',
+    'arrow pen opens a cover and keeps the active sandbox alive',
     (t) async {
       final doc = board()
         ..cards.clear()
@@ -269,19 +269,14 @@ void main() {
         kind: PointerDeviceKind.stylus,
       );
       await t.pumpAndSettle();
-      expect(find.byTooltip(l10n.widgetStop), findsNothing);
-      expect(surface.currentState!.document!.strokes, isNotEmpty);
-      await t.tap(byKey('study-tool-select'));
-      await t.pumpAndSettle();
-      await t.tap(find.text(l10n.widgetRun).first);
-      await t.pumpAndSettle();
+      expect(surface.currentState!.document!.strokes, isEmpty);
       expect(find.byTooltip(l10n.widgetStop), findsOneWidget);
       expect(find.text(l10n.widgetRun), findsOneWidget);
       final first = t.getCenter(find.byTooltip(l10n.widgetStop));
       final liveDoc = surface.currentState!.document!;
       final oldPosition = liveDoc.cardById('left')!.rect,
           camera = liveDoc.camera;
-      await t.dragFrom(first + const Offset(-110, 75), const Offset(60, 10));
+      await t.dragFrom(first + const Offset(-110, 75), const Offset(60, 10), kind: PointerDeviceKind.stylus);
       await t.pumpAndSettle();
       expect(liveDoc.camera, camera);
       expect(liveDoc.cardById('left')!.rect, oldPosition);

@@ -110,6 +110,8 @@ void main() {
           ),
       ]);
       await t.pumpAndSettle();
+      expect(slots.failures, isEmpty);
+      expect(slots.contributions('canvas.toolbar.tools'), hasLength(100));
       expect(bars(), before);
       for (final k in ['study-plugins', 'study-paste-link']) {
         expect(find.byKey(ValueKey(k)), findsNothing);
@@ -117,6 +119,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('study-menu')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('study-menu-plugins')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('ext-0/tool')));
       await t.pumpAndSettle();
       await t.tap(find.text('command 0'));
       expect(hits, 1);
@@ -129,7 +133,9 @@ void main() {
       await t.sendKeyEvent(LogicalKeyboardKey.keyK);
       await t.sendKeyUpEvent(mod);
       await t.pumpAndSettle();
-      expect(find.text('command 0'), findsOneWidget);
+      await t.enterText(find.byKey(const ValueKey('canvas-command-search')),'Extension 0');
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ext-0/tool')), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       await fixture.close(t);
@@ -163,6 +169,8 @@ void main() {
     await t.tap(find.byKey(const ValueKey('study-menu')));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('study-menu-plugins')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('review-lab/jump')));
     await t.pumpAndSettle();
     for (final value in [null, 'other', current]) {
       await scope.onPatch(
@@ -331,7 +339,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('study-menu-plugins')));
       await t.pumpAndSettle();
-      await t.tap(find.byKey(const ValueKey('study-overlay/$owner/status')));
+      await t.tap(find.byKey(const ValueKey('$owner/status')));
       await t.pumpAndSettle();
       final close = find.byKey(const ValueKey('study-overlay-close'));
       for (final bar in ['navigation', 'tools']) {
@@ -354,6 +362,11 @@ void main() {
       await t.pumpAndSettle();
       expect(hits, 0);
       await t.tap(find.byTooltip(l10n.studyCardMore).first);
+      await t.pumpAndSettle();
+      final item=find.text('Review · item');
+      await t.ensureVisible(item);
+      await t.pumpAndSettle();
+      await t.tap(item);
       await t.pumpAndSettle();
       expect(find.text('card pdf'), findsOneWidget);
       await t.tapAt(const Offset(1120, 200));

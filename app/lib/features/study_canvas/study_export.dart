@@ -1,5 +1,6 @@
 import '../../widgets/ui_fabric/fabric_fallback.dart';
 import 'canvas_ports.dart';
+import '../../core/study_reference.dart';
 import '../../core/android_bridge.dart';
 import '../../core/api.dart';
 import '../../core/mobile_platform.dart';
@@ -27,6 +28,9 @@ mixin StudySelectionExport on ImportExportBase {
   bool showExportTarget(String id) {
     final d = document;
     if (d == null || canvasScope.viewport.size.isEmpty) return false;
+    if (CoursiveRef.parse(id) case final CanvasRef ref when ref.canvasId==widget.canvasId) {
+      return canvasScope.evidence.followCanvasReference(ref, widget.player?.lectureId??'');
+    }
     if (id.startsWith('ink/')) {
       final stroke = d.strokes.where((s) => s.id == id.substring(4) && d.visible(s.layer)).firstOrNull;
       if (stroke == null || stroke.points.isEmpty) return false;
@@ -43,6 +47,16 @@ mixin StudySelectionExport on ImportExportBase {
     }
     final card = d.cards.where((c) => c.id == id && c.onCanvas && d.visible(c.layer)).firstOrNull;
     if (card == null) return false;
+    canvasScope.viewport.visibility.revealSearchHit(d,card);
+    canvasScope.edits.sourceHighlight=card.visualBounds;
+    canvasScope.input.cursor.value++;
+    canvasScope.edits.highlightTimer?.cancel();
+    canvasScope.edits.highlightTimer=Timer(const Duration(milliseconds:1600),(){
+      if(mounted&&document==d&&canvasScope.edits.sourceHighlight==card.visualBounds){
+        canvasScope.edits.sourceHighlight=null;
+        canvasScope.input.cursor.value++;
+      }
+    });
     canvasScope.drawer.showAssistantCard(card);
     return true;
   }

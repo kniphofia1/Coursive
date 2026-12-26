@@ -53,6 +53,9 @@ func Open(root string, st *store.Store) (*Service, error) {
 		}
 	}
 	l.Commits.Unlock()
+	if err := l.ReconcileSummaries(context.Background(), false, nil); err != nil {
+		return nil, err
+	}
 	return l, nil
 }
 
@@ -200,6 +203,14 @@ func (l *Service) RepairAndReindex(ctx context.Context) (int, error) {
 }
 
 func (l *Service) reindex(ctx context.Context, repair bool) (int, error) {
+	count, err := l.rebuildCatalog(ctx, repair)
+	if err != nil {
+		return count, err
+	}
+	return count, l.ReconcileSummaries(ctx, repair, nil)
+}
+
+func (l *Service) rebuildCatalog(ctx context.Context, repair bool) (int, error) {
 	defer l.Commits.Rebuild()()
 	if err := l.RecoverMirrors(ctx); err != nil {
 		return 0, err

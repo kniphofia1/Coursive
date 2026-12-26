@@ -43,17 +43,28 @@ void main() {
     ]);
   });
 
-  test('duplicate keyed keys reject the whole replaceAll batch', () {
+  test('duplicate keyed slots quarantine their owner and keep other providers live', () {
     final registry = UiSlotRegistry();
-    registry.register(_slot('keep'));
-    expect(
-      () => registry.replaceAll([
-        _slot('a', mode: UiSlotMode.keyed, key: 'card'),
-        _slot('b', mode: UiSlotMode.keyed, key: 'card'),
-      ]),
-      throwsArgumentError,
-    );
+    registry.replaceAll([
+      _slot('a', mode: UiSlotMode.keyed, key: 'card'),
+      _slot('b', mode: UiSlotMode.keyed, key: 'card'),
+      _slot('keep',plugin:'good'),
+    ]);
+    expect(registry.failures,{'demo'});
     expect(registry.contributions('course.detail.sections').single.id, 'keep');
+  });
+
+  testWidgets('broken builder quarantines its owner without hiding other slots', (t) async {
+    final registry=UiSlotRegistry();
+    final good=_slot('same',plugin:'good');
+    registry.replaceAll([_slot('same',builder:(_,_)=>throw StateError('broken')),good]);
+    await t.pumpWidget(ChangeNotifierProvider.value(value:registry,child: const MaterialApp(home:UiSlotOutlet(target:'course.detail.sections'))));
+    await t.pump();
+    expect(registry.failures,{'demo'});
+    expect(find.text('good:same'),findsOneWidget);
+    registry.removePlugin('demo');
+    expect(registry.current(good),isTrue);
+    expect(registry.failures,isEmpty);
   });
 
   test('scope filters contributions and removePlugin is scoped', () {

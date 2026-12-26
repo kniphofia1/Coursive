@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'library_session.dart';
+import 'home_snapshot.dart';
 import 'deep_link_gate.dart';
 import 'shell_navigation.dart';
 import 'android_bridge.dart';
@@ -46,7 +47,24 @@ class AppState extends ChangeNotifier
     }
   }
 
-  AppState(this.daemon);
+  AppState(this.daemon, {this.home}) {
+    courses = home?.courses ?? [];
+  }
+  final HomeSnapshot? home;
+  int shellGeneration = 0;
+  bool get previewing => !connected && home != null;
+
+  int _dashboardRequest = 0;
+  Future<List> dashboardCanvases() async {
+    if (previewing) return home!.canvases;
+    final request = ++_dashboardRequest;
+    final client = api;
+    final rows = (await client.listCanvases() as List?) ?? [];
+    if (!_disposed && request == _dashboardRequest && client == api) {
+      unawaited(home?.save(rows: rows));
+    }
+    return rows;
+  }
   final DaemonService daemon;
 
   Api? _api;
@@ -257,7 +275,12 @@ class AppState extends ChangeNotifier
         ? (snapshot['agent'] as Map).cast<String, dynamic>()
         : const {'state': 'starting'};
     plugins = [];
-    courses = [];
+    if (old != null || (home?.valid == true && home!.library != next.libraryId)) {
+      shellGeneration++;
+    }
+    _dashboardRequest++;
+    home?.activate(next.libraryId);
+    courses = home?.courses ?? [];
     coursesLoaded = false;
     coursesLoading = false;
     coursesError = null;
@@ -278,33 +301,43 @@ class AppState extends ChangeNotifier
     _connectEvents();
     _receiveStatus(status);
     if (migrating) return;
-    _restoringFolderBridge = defaultTargetPlatform == TargetPlatform.android;
-    try {
+    bool current() => !_disposed && _api == client;
+    Future<void> run(Future<void> Function() task) async {
       try {
-        if (_restoringFolderBridge) await _restoreFolderBridge();
-      } finally {
-        if (_api == client) _restoringFolderBridge = false;
+        await task();
+      } catch (e) {
+        debugPrint('init failed: ${e.runtimeType}');
       }
-      if (_api != client || _disposed) return;
-      await loadSources(notify: false);
-      final js = jsonList(await client.get('/api/jobs'));
-      if (_api != client || _disposed) return;
-      jobs
-        ..clear()
-        ..addEntries(
-          js
-              .map((e) => Job((e as Map).cast<String, dynamic>()))
-              .map((j) => MapEntry(j.id, j)),
-        );
-      final notes = await client.get('/api/notifications') as Map;
-      if (_api != client || _disposed) return;
-      unreadNotifications = (notes['unread'] as num?)?.toInt() ?? 0;
-    } catch (e) {
-      debugPrint('init failed: ${e.runtimeType}');
     }
-    if (_api != client || _disposed) return;
-    notifyListeners();
-    unawaited(loadCourses());
+    // The library identity is now confirmed. None of these reads needs to
+    // wait for another read, an agent connection or a folder grant renewal.
+    _restoringFolderBridge = defaultTargetPlatform == TargetPlatform.android;
+    await Future.wait([
+      loadCourses(quiet: true),
+      loadSources(),
+      run(() async {
+        final js = jsonList(await client.get('/api/jobs'));
+        if (!current()) return;
+        jobs
+          ..clear()
+          ..addEntries(js.map((e) => Job((e as Map).cast<String, dynamic>()))
+              .map((j) => MapEntry(j.id, j)));
+        notifyListeners();
+      }),
+      run(() async {
+        final notes = await client.get('/api/notifications') as Map;
+        if (!current()) return;
+        unreadNotifications = (notes['unread'] as num?)?.toInt() ?? 0;
+        notifyListeners();
+      }),
+      if (_restoringFolderBridge) run(() async {
+        try {
+          await _restoreFolderBridge();
+        } finally {
+          if (current()) _restoringFolderBridge = false;
+        }
+      }),
+    ]);
   }
 
   void _receiveStatus(Map<String, dynamic> status) {
@@ -534,6 +567,7 @@ class AppState extends ChangeNotifier
           .map((e) => Course((e as Map).cast<String, dynamic>()))
           .toList();
       coursesLoaded = true;
+      unawaited(home?.save(packs: courses));
       coursesError = null;
     } catch (e) {
       if (request == _courseRequest) coursesError = e;

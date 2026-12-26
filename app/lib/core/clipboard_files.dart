@@ -1,8 +1,32 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:pasteboard/pasteboard.dart';
+import 'package:flutter/services.dart';
+
+/// Query format availability only, never clipboard contents, on focus. Hosts
+/// without metadata support must still allow explicit image and file pastes.
+abstract final class ClipboardAvailability {
+  static bool available = true;
+  static int _ticket = 0;
+  static void copied() {
+    _ticket++;
+    available = true;
+  }
+  static Future<void> refresh() async {
+    final ticket = ++_ticket;
+    final channel = Platform.isAndroid ? 'coursive/android' :
+        Platform.isWindows ? 'coursive/links' : 'coursive/clipboard';
+    try {
+      final result = await MethodChannel(channel).invokeMethod<bool>('hasClipboardContent');
+      if (ticket == _ticket) available = result ?? true;
+    } on MissingPluginException {
+      if (ticket == _ticket) available = true;
+    } on PlatformException {
+      if (ticket == _ticket) available = true;
+    }
+  }
+}
 
 Future<Uint8List?> readClipboardBitmap() => Pasteboard.image;
 

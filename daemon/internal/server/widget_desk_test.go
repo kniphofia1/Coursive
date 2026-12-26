@@ -8,11 +8,15 @@ import (
 	board "github.com/walkerkiller/coursive/daemon/internal/canvas"
 )
 
+func examplePlan() map[string]string {
+	return map[string]string{"bottleneck": "slope versus height", "interaction": "move the point", "visual_mapping": "plot fills 70% of the view", "initial_example": "x = 2 on y = x²"}
+}
+
 func TestWidgetProposalReviewEditAndUndo(t *testing.T) {
 	f := newAppFixture(t)
 	canvas, scope := f.createBound(f.grant()["key"].(string))
 	const source = "<button>Run</button><script>document.title='test'</script>"
-	op := map[string]any{"op": "add_widget_card", "id": "demo", "format": "html", "title": "Motion", "layer": "main", "x": 0, "y": 0, "text": source}
+	op := map[string]any{"op": "add_widget_card", "teaching_plan": examplePlan(), "id": "demo", "format": "html", "title": "Motion", "layer": "main", "x": 0, "y": 0, "text": source}
 	route := func(edit map[string]any) string {
 		t.Helper()
 		task := boundDraft(f, scope, []map[string]any{edit}, 200)["task"].(string)
@@ -106,6 +110,8 @@ func TestDrawerWidgetGrantIsSingleAndReviewed(t *testing.T) {
 	}
 	submit(400)
 	op["op"], op["format"], op["text"] = "add_widget_card", "html", strings.Repeat("<", 256<<10)
+	submit(400)
+	op["teaching_plan"] = examplePlan()
 	if receipt := submit(200); receipt["state"] != "pending" {
 		t.Fatal(receipt)
 	}

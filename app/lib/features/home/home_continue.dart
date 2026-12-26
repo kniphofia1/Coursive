@@ -27,12 +27,20 @@ class HomeContinueTile extends StatefulWidget {
 class _ContinueTileState extends State<HomeContinueTile> {
   List<Lecture>? _recent;
   int _request = 0;
+  bool _started = false;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!context.watch<AppState>().previewing && !_started) {
+      _started = true;
+      _load();
+    }
+  }
   StreamSubscription? _sub;
 
   @override
   void initState() {
     super.initState();
-    _load();
     _sub = context.read<AppState>().events.listen((e) {
       if (e['type'] == 'lecture_changed' || e['type'] == 'notes_changed') {
         _load();

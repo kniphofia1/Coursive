@@ -207,6 +207,8 @@ void main() {
     testWidgets('Android contact sequence • $scenario', (t) async {
       final source = sheet();
       final key = await fixture.open(t, fixture.FixtureApi(source.json()));
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       final d = key.currentState!.document!;
       final at =
           t.getTopLeft(find.byKey(const ValueKey('study-input'))) +

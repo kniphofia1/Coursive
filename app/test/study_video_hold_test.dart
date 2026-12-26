@@ -69,6 +69,8 @@ void main() {
       expect(actual.cards.single.rect, before.shift(const Offset(100, 50)));
       actual.undo();
       await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       await t.dragFrom(
         t.getCenter(find.byKey(const ValueKey('picture'))),
         const Offset(60, 30),

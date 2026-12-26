@@ -19,9 +19,7 @@ import 'study_agent_ui.dart';
 import 'study_document.dart';
 import 'study_ink_alignment.dart';
 import 'study_ink_cluster.dart';
-import 'study_interaction_widgets.dart';
 import 'study_shape.dart';
-import 'study_transform.dart';
 
 mixin StudySelectionTools on EditingBase {
   String _kindLabel(StudySelectionKind kind) => switch (kind) {
@@ -79,7 +77,8 @@ mixin StudySelectionTools on EditingBase {
   bool get canDuplicateSelection =>
       detail.strokeIds.isNotEmpty || document!.cardsById(selection).any((c) => c.duplicable);
 
-  Future<void> _setSelectionWidth() async {
+  @override
+  Future<void> setSelectionWidth() async {
     final w = await showDialog<double>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -93,89 +92,6 @@ mixin StudySelectionTools on EditingBase {
     if (!mounted || w == null || selectionBounds == null) return;
     final r = selectionBounds!;
     styleInk(r, width: w);
-  }
-
-  @override
-  /// Editing actions for a selection, behind the bar's 「…」.
-  Widget selectionActions({StudyCard? directCard}) {
-    final content = selection.isNotEmpty || detail.strokeIds.isNotEmpty;
-    final ink = detail.strokeIds.isNotEmpty;
-    return PopupMenuButton<String>(
-      key: ValueKey(directCard == null ? 'study-selection-actions' : 'study-card-selection-more'),
-      tooltip: l10n.studySelectionMore,
-      style: actionBarButtonStyle(context),
-      enabled: !selectionBusy,
-      icon: Icon(selectionBusy ? Icons.hourglass_top : Icons.more_horiz, size: 17),
-      itemBuilder: (_) => [
-        if (content) PopupMenuItem(value: 'export-md', child: Text(l10n.studyExportSelectedMarkdown)),
-        if (directCard == null) ...[
-          if (ink && !widget.standalone) PopupMenuItem(value: 'excerpt', child: Text(l10n.studyExcerpt)),
-          if (content && linkStart == null) PopupMenuItem(value: 'relate', child: Text(l10n.studyRelate)),
-          if (ink) PopupMenuItem(value: 'fair-copy', child: Text(l10n.inkFairCopy)),
-          if (ink) PopupMenuItem(value: 'level', child: Text(l10n.inkLevel)),
-          if (ink) PopupMenuItem(value: 'width', child: Text(l10n.studySelectionWidth)),
-          PopupMenuItem(
-            value: 'duplicate',
-            enabled: canDuplicateSelection,
-            child: Text(l10n.studyDuplicateCard),
-          ),
-          const PopupMenuDivider(),
-          PopupMenuItem(value: 'rotate', child: Text(l10n.studyRotateSelection)),
-          PopupMenuItem(
-            value: 'upright',
-            enabled: selection.length == 1,
-            child: Text(l10n.studyRestoreUpright),
-          ),
-          PopupMenuItem(value: 'shape', enabled: ink, child: Text(l10n.studyEditShape)),
-          if (linkStart != null) PopupMenuItem(value: 'cancel-link', child: Text(l10n.studyLinkCancel)),
-          PopupMenuItem(value: 'filters', child: Text(l10n.studySelectionFilters)),
-          const PopupMenuDivider(),
-          PopupMenuItem(value: 'delete', enabled: content, child: Text(l10n.commonDelete)),
-        ],
-        PopupMenuItem(value: 'clear', child: Text(l10n.studySelectionClear)),
-      ],
-      onSelected: (value) {
-        switch (value) {
-          case 'export-md':
-            selectionJob(canvasScope.transfer.exportSelectionMarkdown);
-          case 'duplicate':
-            duplicateSelection();
-          case 'rotate':
-            selectionJob(_rotateSelected);
-          case 'upright':
-            final d = document!;
-            final card = d.cards.where((c) => selection.contains(c.id)).single;
-            final session = StudyTransformSession(d, Set.of(selection), {}, pivot: card.rect.center);
-            session.preview(angle: -StudyCardTransform(card).angle);
-            session.commit();
-            canvasScope.scene.invalidateScene();
-            update(() {});
-          case 'shape':
-            selectionJob(_editSelectedShape);
-          case 'excerpt':
-            unawaited(captureRegionCard());
-          case 'relate':
-            selectionJob(linkSelection);
-          case 'fair-copy':
-            selectionJob(_copyInk);
-          case 'level':
-            selectionJob(_levelInk);
-          case 'width':
-            unawaited(_setSelectionWidth());
-          case 'cancel-link':
-            update(() {
-              linkStart = null;
-              linkStartBounds = null;
-            });
-          case 'filters':
-            editSelectionFilters();
-          case 'delete':
-            deleteSelection();
-          case 'clear':
-            clearSelection();
-        }
-      },
-    );
   }
 
   @override
@@ -353,7 +269,8 @@ mixin StudySelectionTools on EditingBase {
     await canvasScope.mount.flush();
   }
 
-  Future<void> _rotateSelected() async {
+  @override
+  Future<void> rotateSelected() async {
     final d = document!;
     if (!d.canRotateSelection(selection, detail.strokeIds)) {
       throw FormatException(l10n.studyRotateUnsupported);
@@ -371,7 +288,8 @@ mixin StudySelectionTools on EditingBase {
     await canvasScope.mount.flush();
   }
 
-  Future<void> _levelInk() async {
+  @override
+  Future<void> levelInk() async {
     final d = document!, edit = d.edit;
     final aligned = alignedInk(d, detail.strokeIds);
     if (aligned == null) throw FormatException(l10n.inkLevelSkip);
@@ -388,7 +306,8 @@ mixin StudySelectionTools on EditingBase {
     await canvasScope.mount.flush();
   }
 
-  Future<void> _copyInk() async {
+  @override
+  Future<void> copyInk() async {
     final d = document!;
     final ink = detail.strokeIds.map(d.strokeById).whereType<StudyStroke>().where(d.strokeVisible).toList();
     if (ink.isEmpty) throw FormatException(l10n.studySelectionEmpty);
@@ -398,7 +317,8 @@ mixin StudySelectionTools on EditingBase {
     await panel.fairCopySelection(InkCluster(ink.map((s) => s.id).toSet(), bounds, ink.last.bounds.center));
   }
 
-  Future<void> _editSelectedShape() async {
+  @override
+  Future<void> editSelectedShape() async {
     final d = document!, edit = d.edit;
     final ink = d.strokes.where((s) => detail.strokeIds.contains(s.id)).toList();
     if (ink.isEmpty ||

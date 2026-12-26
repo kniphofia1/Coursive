@@ -74,12 +74,11 @@ void main() {
     expect(v.revision.value, before + 2);
   });
   testWidgets(
-    'a thousand handoffs release holds, arenas and pending callbacks',
+    'a thousand handoffs release arenas and pending callbacks',
     (t) async {
       final a = CanvasGestureArbiter(editing: () => false);
       final arena = GestureBinding.instance.gestureArena;
       const p = Offset(10, 20);
-      var holds = 0;
       for (var i = 0; i < 1000; i++) {
         final x = 4 * i + 1, y = x + 1, z = x + 2;
         expect(
@@ -88,7 +87,6 @@ void main() {
         );
         arena.close(x);
         a.claim(CanvasGesture.cameraPan);
-        a.watchHold(p, const Duration(milliseconds: 600), () => holds++);
         expect(
           a.begin(
             PointerDownEvent(pointer: y, position: p * 2),
@@ -114,7 +112,7 @@ void main() {
           arena.sweep(id);
         }
         expect(
-          a.active || a.holding || a.pinching.value || a.panning.value,
+          a.active || a.pinching.value,
           false,
         );
         expect(a.role, CanvasGesture.idle);
@@ -124,7 +122,6 @@ void main() {
       }
       a.dispose();
       await t.pump(const Duration(seconds: 1));
-      expect(holds, 0);
     },
   );
   testWidgets('pen motion in the hand tool never freezes the document', (
@@ -145,7 +142,6 @@ void main() {
       ),
       true,
     );
-    expect(a.panning.value, false);
     a.dispose();
     GestureBinding.instance.gestureArena.sweep(101);
     await t.pump(const Duration(seconds: 1));

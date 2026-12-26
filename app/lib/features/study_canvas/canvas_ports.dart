@@ -102,7 +102,7 @@ abstract class DocumentRepositoryBase extends CanvasComponent {
   bool get externalAttached; set externalAttached(bool value);
   Map<String, Object>? get externalViewport;
   Future<void> touchExternalDesk();
-  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false});
+  Future<void> loadDocument({Map? synced, bool targeted = false, int? replacingSeed, bool adoptingRemote = false, bool preserveHistory = false});
   Future<void> refreshFromSync({bool refreshNotes = false, bool targeted = false});
   Future<void> resolveRemote(bool keepLocal);
   Future<bool> checkpointRecoveryDraft(StudyDocument d);
@@ -236,6 +236,7 @@ abstract class EditingBase extends CanvasComponent {
   Set<String> get selection;
   StudySelection get detail;
   Rect? get regionSelection; set regionSelection(Rect? value);
+  Timer? get highlightTimer; set highlightTimer(Timer? value);
   Rect? get sourceHighlight; set sourceHighlight(Rect? value);
   bool get editingCanvas;
   bool get wholeCardSelected;
@@ -258,8 +259,12 @@ abstract class EditingBase extends CanvasComponent {
   void commitStroke(StudyStroke stroke, List<InkPoint>? shape);
   Rect? overviewActionRect(StudyDocument d, StudyCard card);
   Widget overviewActions(StudyDocument d, StudyCard card);
-  List<Widget> cardSelectionActions(StudyCard card);
-  Widget cardSelectionBar(StudyCard card);
+  Future<void> cropCardImage(StudyCard card, {required bool free});
+  Future<void> setSelectionWidth();
+  Future<void> rotateSelected();
+  Future<void> levelInk();
+  Future<void> copyInk();
+  Future<void> editSelectedShape();
   String get canvasId;
   Future<void> forkCard();
   void openOrigin(StudyOrigin origin);
@@ -287,7 +292,6 @@ abstract class EditingBase extends CanvasComponent {
   Widget selectionBar({StudyCard? directCard});
   Future<void> editSelectionFilters();
   bool get canDuplicateSelection;
-  Widget selectionActions({StudyCard? directCard});
   Future<void> selectionJob(Future<void> Function() work);
   void checkSelectionEdit(StudyDocument d, int edit);
   Future<List<StudyAnchor>> selectionSources(Map<String, dynamic> query);
@@ -310,6 +314,7 @@ abstract class EditingBase extends CanvasComponent {
 abstract class SceneBase extends CanvasComponent {
   SceneBase(super.canvasScope);
   String cardHeader(StudyCard card);
+  Future<void> renameCard(StudyCard card);
   Future<String?> askCardTitle(String initial);
   void fitFoldedAside(StudyCard card);
   void setCardCollapsed(StudyCard card, bool collapsed);
@@ -330,10 +335,12 @@ abstract class SceneBase extends CanvasComponent {
   bool runningAside(StudyCard card);
   Set<String> activePlugins();
   Widget overlayPanel(StudyDocument d, String key);
-  Iterable<Widget> cardSlotItems(StudyCard card);
+  Map<String,dynamic> pluginContext(String pluginId);
+  String get studyScope;
+  Future<Uint8List?> inkPreview(Rect rect);
+  Future<void> exportPluginObject(StudyPluginObject o);
   Widget pluginObject(StudyPluginObject o, Rect stage, bool active);
-  void plugins();
-  Future<void> pluginPatch(String pluginId, PluginViewPatch patch);
+  Future<void> pluginPatch(String pluginId, PluginViewPatch patch, {bool Function()? current});
 }
 
 abstract class DrawingToolsBase extends CanvasComponent {
@@ -476,6 +483,8 @@ abstract class MediaBase extends CanvasComponent {
 abstract class CanvasChromeBase extends CanvasComponent {
   static const topBarHeight = CanvasToolbarLayout.height;
   CanvasChromeBase(super.canvasScope);
+  Future<void> paperSettings();
+  Future<void> pageIndex();
   Future<void> openMaterialFolder();
   void toggleShelf();
   Widget shelf();
@@ -537,6 +546,7 @@ abstract class ImportExportBase extends CanvasComponent {
   Future<StudySnapshot> prepareSelectionSnapshot();
   Future<Uint8List> recordingFrame(StudyCard c, int ms, VoidCallback check);
   Widget snapshotVideo(StudyCard card, Widget child);
+  Future<void> attachSnapshot();
   Widget snapshotDragHandle();
   Future<void> acceptSnapshot(StudySelectionDrop drop, {String? threadId});
 }

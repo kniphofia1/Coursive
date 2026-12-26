@@ -48,6 +48,9 @@ class StudyCard {
     this.pdfColumn = '',
     this.pdfPaged = false,
     this.collapsed = false,
+    this.sectionId = '',
+    this.sectionColor,
+    this.portal = '',
     this.positionLocked = false,
     this.expandedH = 0,
     this.quarterTurns = 0,
@@ -113,6 +116,10 @@ class StudyCard {
   // A user gesture or a saved document settles a card's position. Automatic
   // layout only moves asides placed during this session.
   bool settledPlacement = false;
+  String sectionId;
+  final int? sectionColor;
+  bool get isSection => sectionColor != null;
+  final String portal;
   bool positionLocked;
 
   /// Saved expanded height in canvas units, before quarter-turn rotation.
@@ -217,7 +224,9 @@ class StudyCard {
         );
   Offset contentPoint(Offset p) =>
       mapWorld(p, -rotation - quarterTurns * math.pi / 2);
-  bool containsWorld(Offset p) => rect.contains(mapWorld(p, -rotation));
+  bool containsWorld(Offset p) => isSection
+      ? (rect.topLeft & Size(rect.width, 42)).contains(p)
+      : rect.contains(mapWorld(p, -rotation));
   List<Map> textBoxes;
   List<StudyBlock> blocks;
   List<StudyAnchor> sources;
@@ -261,7 +270,8 @@ class StudyCard {
   bool get passageLinked => canvasAside || passageNote;
   bool get textPinnedAnswer => type == 'text' && pinnedAnswer;
   bool get derivedAsideCard => passageLinked || textPinnedAnswer;
-  bool get onCanvas => type != 'conversation' || canvasAside;
+  bool hiddenBySection = false;
+  bool get onCanvas => !hiddenBySection && (type != 'conversation' || canvasAside);
   bool get duplicable => type != 'lecture' && type != 'conversation';
   bool get readerCard => generated || markdownReader;
   bool get readingSurface =>
@@ -313,6 +323,9 @@ class StudyCard {
       pdfColumn: '${m['pdf_column'] ?? ''}',
       pdfPaged: m['pdf_paged'] == true,
       collapsed: m['collapsed'] == true,
+      sectionId: m['section_id'] as String? ?? '',
+      sectionColor: (m['section'] as Map?)?['color'] as int?,
+      portal: m['portal'] as String? ?? '',
       positionLocked: m['position_locked'] == true,
       expandedH: studyNumber(m['expanded_h']),
       rotation: studyNumber(m['rotation']),
@@ -376,6 +389,9 @@ class StudyCard {
           pdfColumn: pdfColumn,
           pdfPaged: pdfPaged,
           collapsed: collapsed,
+          sectionId: sectionId,
+          sectionColor: sectionColor,
+          portal: portal,
           positionLocked: positionLocked,
           expandedH: expandedH,
           quarterTurns: quarterTurns,
@@ -440,6 +456,9 @@ class StudyCard {
       if (pdfColumn.isNotEmpty) 'pdf_column': pdfColumn,
       if (pdfPaged) 'pdf_paged': true,
       'collapsed': collapsed,
+      if (sectionId.isNotEmpty) 'section_id': sectionId,
+      if (isSection) 'section': {'color': sectionColor},
+      if (portal.isNotEmpty) 'portal': portal,
       if (positionLocked) 'position_locked': true,
       'expanded_h': expandedH,
       if (textPinnedAnswer && fitsAsideHeight) 'fit_content': true,

@@ -176,7 +176,7 @@ func (s *Server) deskCanvasMap(d board.StudyDocument, g deskGrant, offset int, q
 			excerpt = excerpt[:100]
 		}
 		page[c.ID] = true
-		cards = append(cards, map[string]any{"id": c.ID, "type": c.Type, "layer": c.Layer, "title": title, "summary": string(excerpt), "x": c.X, "y": c.Y, "w": c.W, "h": c.H, "rotation": c.Rotation, "anchored_ink": attached[c.ID], "locked": c.PositionLocked, "page": c.Page, "page_count": c.PageCount})
+		cards = append(cards, map[string]any{"id": c.ID, "type": c.Type, "layer": c.Layer, "title": title, "summary": string(excerpt), "x": c.X, "y": c.Y, "w": c.W, "h": c.H, "rotation": c.Rotation, "anchored_ink": attached[c.ID], "section": c.Section, "section_id": c.SectionID, "portal": c.Portal, "locked": c.PositionLocked, "page": c.Page, "page_count": c.PageCount})
 		if c.TermScope != "" {
 			cards[len(cards)-1]["term_scope"] = c.TermScope
 			cards[len(cards)-1]["term_slug"] = c.TermSlug

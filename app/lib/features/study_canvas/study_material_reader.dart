@@ -1,3 +1,4 @@
+import 'canvas_portal.dart';
 import 'study_media_reconnect.dart';
 import 'canvas_config.dart';
 import 'study_ui_fabric_bridge.dart';
@@ -85,6 +86,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
 
   @override
   Widget cardBody(StudyDocument d, StudyCard c) {
+    if(c.portal.isNotEmpty)return PortalCard(scope:canvasScope,card:c);
     if (c.type=='video' && c.mediaRef!=null){
       return Stack(fit:StackFit.expand,children:[
         _cardContent(d,c),

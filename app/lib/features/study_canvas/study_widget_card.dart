@@ -9,12 +9,11 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../../core/study_reference.dart';
-import '../../core/stylus_contact.dart';
+import 'canvas_pointer_policy.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import 'widget_cover.dart';
 
-import 'dart:ui' show PointerDeviceKind;
 
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
@@ -33,6 +32,8 @@ class _Lease {
 
 final _sessions = Expando<ValueNotifier<_Lease?>>();
 ValueNotifier<_Lease?> _session(CanvasScope owner) => _sessions[owner] ??= ValueNotifier<_Lease?>(null);
+
+bool widgetSessionActive(CanvasScope scope) => _sessions[scope]?.value != null;
 
 void openWidgetFocus(BuildContext context, CanvasScope owner, StudyCard card) {
   if (!canvasFabricEnabled(owner) || owner.document?.editable(card.layer) != true) return;
@@ -234,9 +235,6 @@ class WidgetScreenLayer extends StatelessWidget {
               child: Listener(
                 behavior: HitTestBehavior.opaque,
                 onPointerSignal: owner.viewport.scroll,
-                onPointerDown: (event) {
-                  if (isPen(event)) session.value = null;
-                },
                 child: ClipRRect(
                   borderRadius: BorderRadius.vertical(bottom: Radius.circular(10 * scale)),
                   child: ColoredBox(
@@ -289,7 +287,7 @@ class StudyWidgetCard extends StatelessWidget {
       builder: (_, lease, _) => GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapUp: (details) {
-          if (details.kind != PointerDeviceKind.stylus && details.kind != PointerDeviceKind.invertedStylus) {
+          if (CanvasPointerPolicy(owner.tools.activeTool).activates(details.kind)) {
             _run(owner, card);
           }
         },
@@ -326,6 +324,7 @@ class _LiveDemoState extends State<_LiveDemo> {
   Timer? _throttle;
   double? _height;
   final _jumps = Stopwatch();
+  String? _diagnostic;
   late final _doc = widget.owner.document!;
   late final _card = widget.card;
   late final _source = widget.source;
@@ -444,6 +443,13 @@ class _LiveDemoState extends State<_LiveDemo> {
     try {
       final packet = jsonDecode(raw);
       if (packet is! Map || packet.length != 1) return;
+      if (packet['diagnostic'] case String code) {
+        if (_diagnostic != 'script' && const {'script','overflow','fit'}.contains(code)) {
+          final next = code == 'fit' ? null : code;
+          if (next != _diagnostic) setState(() => _diagnostic = next);
+        }
+        return;
+      }
       if (packet['jump'] case String link) {
         if (link.length <= 256 && (!_jumps.isRunning || _jumps.elapsedMilliseconds >= 500)) {
           _jump(link);
@@ -564,6 +570,16 @@ class _LiveDemoState extends State<_LiveDemo> {
         unsupported: !Platform.isAndroid && !Platform.isMacOS && !Platform.isIOS,
       );
     }
-    return WebViewWidget(controller: controller);
+    return Stack(fit: StackFit.expand, children: [
+      WebViewWidget(controller: controller),
+      if (_diagnostic case final issue?)
+        PositionedDirectional(
+          top: Space.xs, end: Space.xs,
+          child: Tooltip(
+            message: issue == 'script' ? l10n.widgetScriptError : l10n.widgetOverflow,
+            child: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+    ]);
   }
 }

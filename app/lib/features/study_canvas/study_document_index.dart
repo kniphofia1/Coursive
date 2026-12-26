@@ -54,6 +54,36 @@ class IndexedStrokes extends SpatialList<StudyStroke> {
 class CardIndex extends SpatialList<StudyCard> {
   CardIndex() : super((c) => c.id, (c) => rotatedFrameBounds(c.rect, c.rotation));
   final derived = <String>{};
+  final sections = <String>{};
+  final _hidden = <String>{};
+
+  // Membership is an explicit, single-level relation. Geometry follows the
+  // visible bounds even after a member is resized or a proposal is accepted.
+  void syncSections() {
+    if (sections.isEmpty && _hidden.isEmpty) return;
+    for (final id in _hidden) { byId(id)?.hiddenBySection=false; }
+    _hidden.clear();
+    if (sections.isEmpty) return;
+    final bounds=<String,Rect>{};
+    for (final c in this) {
+      if (c.sectionId.isEmpty || c.isSection || !sections.contains(c.sectionId)) continue;
+      if (byId(c.sectionId)!.collapsed) {
+        c.hiddenBySection=true;
+        _hidden.add(c.id);
+      }
+      final r=c.visualBounds;
+      bounds[c.sectionId]=bounds[c.sectionId]?.expandToInclude(r)??r;
+    }
+    for (final id in sections) {
+      final frame=byId(id)!;
+      final r=bounds[id];
+      if(r==null) continue;
+      final box=Rect.fromLTRB(r.left-28,r.top-68,r.right+28,r.bottom+28);
+      if(box.width>100000||box.height>100000)continue;
+      frame.rect=frame.collapsed?box.topLeft&const Size(280,48):box;
+    }
+  }
+
   void _track(StudyCard value) {
     if (value.derivedAsideCard) {
       derived.add(value.id);
@@ -69,6 +99,7 @@ class CardIndex extends SpatialList<StudyCard> {
 
   @override
   void attached(StudyCard value) {
+    if(value.isSection)sections.add(value.id);
     _track(value);
     value.observeGeometry(moved);
   }
@@ -76,6 +107,7 @@ class CardIndex extends SpatialList<StudyCard> {
   @override
   void detached(StudyCard value) {
     derived.remove(value.id);
+    sections.remove(value.id);
     value.stopObservingGeometry(moved);
   }
 

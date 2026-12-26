@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 
 import 'anchor_graph.dart';
 import 'canvas_ports.dart';
+import 'canvas_pointer_policy.dart';
 import 'study_document.dart';
 
 /// Observe taps without entering the selection, scroll or ink gesture arenas.
@@ -61,7 +62,7 @@ class _AnchorHotspotState extends State<AnchorHotspot> {
         if (_down != null ||
             widget.owner.canvasScope.input.contacts.active ||
             e.buttons != kPrimaryButton ||
-            e.kind != PointerDeviceKind.touch && e.kind != PointerDeviceKind.mouse) {
+            !CanvasPointerPolicy(widget.owner.canvasScope.tools.activeTool).followsLinks(e.kind)) {
           _cancel();
           return;
         }
@@ -116,6 +117,7 @@ class LinkedPlainText extends StatelessWidget {
           if (owner.anchorAt(edge.source, edge.id) case final anchor?) (edge: edge, anchor: anchor),
     ]..sort((a, b) => a.anchor.start.compareTo(b.anchor.start));
     if (ranges.isEmpty || owner.canvasScope.transfer.snapshotting) {
+      if (owner.canvasScope.tools.activeTool != StudyTool.select) return Text(card.text, style: style);
       return SelectableText(card.text, style: style, onSelectionChanged: onSelectionChanged);
     }
     Widget content(Map? flash, double alpha) {

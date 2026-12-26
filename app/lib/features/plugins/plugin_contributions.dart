@@ -34,9 +34,13 @@ class PluginViewPatchScope extends InheritedWidget {
     super.key,
     required this.onPatch,
     this.inkPreview,
+    this.current,
+    this.onFailure,
     required super.child,
   });
 
+  final bool Function()? current;
+  final VoidCallback? onFailure;
   final Future<Uint8List?> Function()? inkPreview;
   final Future<void> Function(String pluginId, PluginViewPatch patch) onPatch;
 
@@ -90,6 +94,7 @@ class PluginContributionBinder {
     skipped.clear();
     for (final plugin in store.active) {
       final id = '${plugin['id']}';
+      try {
       final ownPages = [
         for (final e in _entries(plugin, 'pages'))
           if (e.raw['document'] is Map || e.renderer == 'web-ui')
@@ -107,6 +112,12 @@ class PluginContributionBinder {
         ...ownRoutes.where(routes.contains),
         ...ownKeys.where(keys.contains),
       ];
+      if (ownRoutes.length!=ownPages.length ||
+          ownKeys.length!=ownSlots.where((c)=>c.mode==UiSlotMode.keyed).length ||
+          ownSlots.map((c)=>'${c.target}/${c.id}').toSet().length!=ownSlots.length) {
+        skipped[id]='duplicate contribution';
+        continue;
+      }
       if (clash.isNotEmpty) {
         skipped[id] = clash.first;
         continue;
@@ -115,9 +126,12 @@ class PluginContributionBinder {
       keys.addAll(ownKeys);
       nextPages.addAll(ownPages);
       nextSlots.addAll(ownSlots);
+      } catch (_) {
+        skipped[id]='invalid contribution';
+      }
     }
     pages.replaceAll(nextPages);
-    slots.replaceAll(nextSlots);
+    slots.replaceAll(nextSlots,invalid:skipped.keys);
   }
 
   void dispose() => store.removeListener(sync);
@@ -233,6 +247,7 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
     super.initState();
     _client = PluginActionClient(
       call: widget.call ?? context.read<AppState>().api.call,
+      current: () => mounted && (PluginViewPatchScope.maybeOf(context)?.current?.call() ?? true),
       onStatePatch: (patch) {
         if (mounted) setState(() => _state = patch.state);
       },
@@ -334,9 +349,13 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
       );
       final failure = outcome.failure;
       if (failure == null) return;
+      if (!mounted) return;
+      if (failure.code == 'deadline_exceeded') PluginViewPatchScope.maybeOf(context)?.onFailure?.call();
       if (failure.code == 'revision_conflict') await _reload();
       _say(l10n.pluginActionFailed(_title(action), failure.message));
     } catch (e) {
+      if (!mounted) return;
+      PluginViewPatchScope.maybeOf(context)?.onFailure?.call();
       _say(l10n.pluginActionFailed(_title(action), '$e'));
     }
   }
@@ -365,6 +384,7 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
       ),
     );
     try {
+      if (!mounted || PluginViewPatchScope.maybeOf(context)?.current?.call() == false) return;
       final outcome = approved == true
           ? await _client.apply(proposal)
           : await _client.reject(proposal);

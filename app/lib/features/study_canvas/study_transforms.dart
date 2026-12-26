@@ -1,7 +1,5 @@
 import 'canvas_guides.dart';
 import 'package:flutter/foundation.dart';
-import 'study_arrangement.dart';
-import 'canvas_view_commands.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'canvas_pointer_contacts.dart';
@@ -32,19 +30,6 @@ mixin StudyTransforms on EditingBase {
 
   @override
   bool keyboardTransform(LogicalKeyboardKey key, HardwareKeyboard keys) {
-    if (canvasShortcut(canvasScope, key, keys)) {
-      document?.endNudge();
-      return true;
-    }
-    final zoom = switch (key) {
-      LogicalKeyboardKey.equal || LogicalKeyboardKey.add || LogicalKeyboardKey.numpadAdd => 1.2,
-      LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract => 1 / 1.2,
-      _ => null,
-    };
-    if (zoom != null) {
-      canvasScope.viewport.zoomBy(zoom);
-      return true;
-    }
     final direction = switch (key) {
       LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
       LogicalKeyboardKey.arrowRight => const Offset(1, 0),
@@ -398,10 +383,8 @@ mixin StudyTransforms on EditingBase {
     final bounds = selectionReady ? selectionBounds : boundsOfSelection();
     if (bounds == null) return const SizedBox.shrink();
     final single = singleFrameCard;
-    final showGrips = regionCanTransform && !(selectionReady && cropOnly);
-    final arrange = canvasScope.tools.activeTool == StudyTool.select && arrangementCount(this) >= 2;
-    if (arrange) actions = ArrangementBar(this);
-    if (!arrange && !selectionReady && !showGrips && single?.positionLocked != true) {
+    final showGrips = single?.isSection != true && regionCanTransform && !(selectionReady && cropOnly);
+    if (actions == null && !selectionReady && !showGrips && single?.positionLocked != true) {
       return const SizedBox.shrink();
     }
     final card =
@@ -564,12 +547,11 @@ mixin StudyTransforms on EditingBase {
         for (var i = 0; i < links.length; i++)
           _targetAt(studyLinkTarget(points, i, resize.isEmpty ? 0 : _hitRadius), links[i]),
         if (rotation != null) _targetAt(target(grip), rotation),
-        if (bar != null)
+        if (bar != null && (card == null || overviewActionRect(d,card)==null))
           SizedBox.expand(
             child: CustomSingleChildLayout(
               delegate: CanvasFloatingLayout(screenBounds, canvasScope.bars.topBarsBottom, [
                 ...selectionObstacles,
-                if (card != null) ?overviewActionRect(d, card),
                 if (rotation != null) target(grip),
                 if (resize.isNotEmpty) ...points.map(target),
               ], keepAbove: true),

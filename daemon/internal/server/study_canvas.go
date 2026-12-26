@@ -60,6 +60,11 @@ func (s *Server) studyCanvas(w http.ResponseWriter, r *http.Request) (any, error
 	if e != nil {
 		return nil, studyError(e)
 	}
+	kind := "lecture"
+	if standalone {
+		kind = "notebook"
+	}
+	s.Bus.Publish("canvas_changed", map[string]string{"canvas_id": s.canvasForDesk(kind, id), "reason": "save"})
 	return d, nil
 }
 func (s *Server) studyCanvasImport(w http.ResponseWriter, r *http.Request) (any, error) {

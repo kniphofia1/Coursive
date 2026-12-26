@@ -40,13 +40,53 @@ class StudyViewportCulling {
   StudyDocument? _document;
   VoidCallback? _unbind;
   final revision = ValueNotifier(0);
-  Timer? _settle, _detail;
+  Timer? _settle, _detail, _decelerating, _restore;
+  double? _lastScale;
+  final _coversOnly = <String>{};
+  String? _focus;
+  int _mounted = 0;
+
+  // Only a crowded, rapidly changing stage may temporarily substitute
+  // outer readers. Restore a few at a time, starting nearest the center.
+  void _restoreReaders() {
+    _decelerating?.cancel();
+    _decelerating = null;
+    if (_coversOnly.isEmpty || _restore != null) return;
+    _restore = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+      _coversOnly.removeAll(_coversOnly.take(4).toList());
+      if (_coversOnly.isEmpty) {
+        timer.cancel();
+        _restore = null;
+      }
+      revision.value++;
+    });
+  }
+
+  bool _updateDetail(Rect view, double zoom, bool pinching) {
+    final ratio = zoom / (_lastScale ?? _zoom);
+    _lastScale = zoom;
+    final doc = _document;
+    final fast = pinching && _mounted >= 24 && (doc?.cards.length ?? 0) >= 128 &&
+        (ratio > 1.08 || ratio < .92);
+    var changed = false;
+    if (fast) {
+      changed = _decelerating == null;
+      _restore?.cancel();
+      _restore = null;
+      _decelerating?.cancel();
+      _decelerating = Timer(const Duration(milliseconds: 64), _restoreReaders);
+    }
+    if (overview || _coversOnly.isNotEmpty) {
+      final focus = doc?.cardAt(view.center)?.id;
+      if (_focus != focus) changed = true;
+    }
+    return changed;
+  }
   Offset _ahead = Offset.zero;
   Offset? _lastCenter;
   bool _dense = false;
   Rect? _stage;
   double _stageZoom = 0;
-  double get stageZoom => _stageZoom;
   Rect _inner = Rect.zero;
   final _large = <String>{};
   Set<String> _previous = const {};
@@ -92,6 +132,14 @@ class StudyViewportCulling {
   void reset() {
     _settle?.cancel();
     _settle = null;
+    _decelerating?.cancel();
+    _decelerating = null;
+    _restore?.cancel();
+    _restore = null;
+    _coversOnly.clear();
+    _lastScale = null;
+    _focus = null;
+    _mounted = 0;
     _cancelDetail();
     _ahead = Offset.zero;
     _lastCenter = null;
@@ -131,6 +179,7 @@ class StudyViewportCulling {
   }
 
   void endPinch() {
+    _restoreReaders();
     if (_detail == null) return;
     _cancelDetail();
     // Keep the cheap overview for four frames after release, then rebuild
@@ -168,7 +217,7 @@ class StudyViewportCulling {
       final limit = math.min(768 / zoom, view.longestSide / 2);
       _ahead = delta * math.min(1.5, limit / delta.distance);
     }
-    if (!covered || overview != _overviewAt(zoom)) {
+    if (_updateDetail(view, zoom, pinching) || !covered || overview != _overviewAt(zoom)) {
       revision.value++;
     }
     _settle?.cancel();
@@ -263,6 +312,19 @@ class StudyViewportCulling {
       );
     }
     _inner = safe.deflate(lead);
+    _mounted = cards.length;
+    _focus = document.cardAt(view.center)?.id;
+    if (_decelerating != null || _coversOnly.isNotEmpty) {
+      final center = Rect.fromCenter(center: view.center, width: view.width * .64, height: view.height * .64);
+      final candidates = cards.where((c) =>
+        !retain.contains(c.id) && c.id != _searchHit &&
+        (c.markdownReader || c.generated || c.type == 'pdfdoc') &&
+        !c.visualBounds.overlaps(center) &&
+        (_decelerating != null || _coversOnly.contains(c.id))).toList();
+      double distance(StudyCard card) => (card.visualBounds.center - view.center).distanceSquared;
+      candidates.sort((a, b) => distance(a).compareTo(distance(b)));
+      _coversOnly..clear()..addAll(candidates.map((c) => c.id));
+    }
     if (_searchHit != null && document.cardById(_searchHit!) == null) _searchHit = null;
     if (_searchHit != null && capture == null) {
       final i = cards.indexWhere((c) => c.id == _searchHit);
@@ -275,7 +337,9 @@ class StudyViewportCulling {
   // The two sets hold only the current and previous mounted stage.
   bool showCard(StudyCard card) {
     final bounds = card.visualBounds;
-    if (!overview || (capture?.overlaps(bounds) ?? false)) return true;
+    if ((capture?.overlaps(bounds) ?? false) || _focus == card.id || _searchHit == card.id) return true;
+    if (_coversOnly.contains(card.id)) return false;
+    if (!overview) return true;
     final threshold = _previous.contains(card.id) ? 200 : 240;
     if (card.contentRect.shortestSide * _zoom < threshold) return false;
     _large.add(card.id);
@@ -283,14 +347,12 @@ class StudyViewportCulling {
   }
 
   bool showsDetail(StudyCard card) =>
-      !overview ||
-      _large.contains(card.id) ||
-      (capture?.overlaps(card.visualBounds) ?? false);
+      _focus == card.id || _searchHit == card.id ||
+      (capture?.overlaps(card.visualBounds) ?? false) ||
+      (!_coversOnly.contains(card.id) && (!overview || _large.contains(card.id)));
 }
 
-/// Pixel budgets are per mounted world, not per card. At most 6 Mi pixels
-/// for navigation, 4 Mi for history and 2 Mi for a live stroke prefix.
-/// Only a temporary navigation preview may run below display resolution.
+/// Only stored ink can use a bounded, full-resolution raster cache.
 class CanvasRasterBudget {
   CanvasRasterBudget(TargetPlatform platform, this.pixelRatio)
     : enabled = const {
@@ -301,7 +363,6 @@ class CanvasRasterBudget {
   final bool enabled;
   final double pixelRatio;
   static const _mi = 1024 * 1024;
-  int _remaining = 6 * _mi;
 
   int? _pixels(Size size, double ratio) {
     if (!enabled ||
@@ -315,23 +376,9 @@ class CanvasRasterBudget {
     return (size.width * ratio).ceil() * (size.height * ratio).ceil();
   }
 
-  bool reserveCard(Size size, double ratio) {
-    final cost = _pixels(size, ratio);
-    if (cost == null || cost > _remaining) return false;
-    _remaining -= cost;
-    return true;
-  }
-
   bool fullResolutionInk(Size size, double zoom, {required bool preview}) {
     final cost = _pixels(size, pixelRatio * zoom);
     return cost != null && cost <= (preview ? 2 : 4) * _mi;
   }
 
-  double previewRatio(Size stage, double zoom) => math.min(
-    pixelRatio * zoom,
-    math.min(
-      3072 / stage.longestSide,
-      math.sqrt(1.25 * _mi / stage.width / stage.height),
-    ),
-  );
 }

@@ -270,6 +270,14 @@ func (s *Server) Handler() http.Handler {
 		v, e := s.Lib.Boards.CanvasSummaryOf(r.Context(), r.PathValue("id"))
 		return v, studyError(e)
 	})
+	h("POST /api/canvases/{id}/layout", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var req canvaspkg.LayoutRequest
+		if e := decode(r, &req); e != nil {
+			return nil, e
+		}
+		result, e := canvaspkg.SolveLayout(req)
+		return result, studyError(e)
+	})
 	h("GET /api/canvases/{id}/drafts", s.canvasRequest(false, s.deskDraftList))
 	h("GET /api/canvases/{id}/folder", s.canvasFolder)
 	h("POST /api/canvases/{id}/folder", s.canvasFolder)
@@ -287,6 +295,11 @@ func (s *Server) Handler() http.Handler {
 	h("DELETE /api/canvases/{id}", s.deleteCanvas)
 	mux.HandleFunc("GET /api/canvases/{id}/bundle", s.canvasBundle)
 	h("POST /api/canvases/import-bundle", s.importCanvasBundle)
+	h("GET /api/canvases/{id}/reference", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		p, e := s.Lib.Boards.PreviewPortal(r.Context(), r.URL.Query().Get("link"))
+		return p, studyError(e)
+	})
+	h("POST /api/canvases/{id}/transfer", s.transferSelection)
 	h("POST /api/canvases/{id}/fork-card", s.forkCard)
 	mux.Handle("POST /api/canvases/{id}/signals", s.Agent)
 	mux.Handle("GET /api/canvases/{id}/signals/{receipt}", s.Agent)

@@ -42,7 +42,7 @@ class UiSlotRegistry extends ChangeNotifier {
         _byTarget[target]?.values.toList() ?? const <UiSlotContribution>[];
     final out =
         all
-            .where((c) => scope == null || c.scope == null || c.scope == scope)
+            .where((c) => !_failures.contains(c.pluginId) && (scope == null || c.scope == null || c.scope == scope))
             .toList()
           ..sort((a, b) {
             final byOrder = a.order.compareTo(b.order);
@@ -78,36 +78,56 @@ class UiSlotRegistry extends ChangeNotifier {
     };
   }
 
-  /// Replaces every contribution in one transaction. Duplicate registration
-  /// keys or duplicate keyed slot keys reject the whole batch.
-  void replaceAll(Iterable<UiSlotContribution> contributions) {
+  final _failures = <String>{};
+  Set<String> get failures => Set.unmodifiable(_failures);
+  bool current(UiSlotContribution c) =>
+      !_failures.contains(c.pluginId) && identical(_byTarget[c.target]?[c.registrationKey], c);
+
+  void builderFailed(UiSlotContribution slot) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (current(slot)) fail(slot.pluginId);
+    });
+  }
+
+  void fail(String id) {
+    if (_failures.add(id)) notifyListeners();
+  }
+
+  void retry(String id) {
+    if (_failures.remove(id)) notifyListeners();
+  }
+
+  /// Validate a plugin before publishing any of its slots. A conflict never
+  /// removes a previously accepted provider with the same keyed outlet.
+  void replaceAll(Iterable<UiSlotContribution> contributions,{Iterable<String> invalid=const []}) {
     final next = <String, Map<String, UiSlotContribution>>{};
-    final keyed = <String, Set<String>>{};
+    final claimed = <String>{};
+    final plugins = <String,List<UiSlotContribution>>{};
     for (final c in contributions) {
-      final target = next.putIfAbsent(c.target, () => {});
-      if (target.containsKey(c.registrationKey)) {
-        throw ArgumentError(
-          'duplicate slot contribution: ${c.registrationKey}',
-        );
-      }
-      if (c.mode == UiSlotMode.keyed) {
-        final keys = keyed.putIfAbsent(c.target, () => {});
-        if (!keys.add(c.slotKey)) {
-          throw ArgumentError(
-            'duplicate keyed slot key: ${c.target}/${c.slotKey}',
-          );
-        }
-      }
-      target[c.registrationKey] = c;
+      (plugins[c.pluginId] ??= []).add(c);
     }
-    _byTarget
-      ..clear()
-      ..addAll(next);
+    _failures..clear()..addAll(invalid);
+    for (final entry in plugins.entries) {
+      final keys = <String>{};
+      final valid = entry.key.isNotEmpty && entry.key != 'canvas' && !RegExp(r'[/\s]').hasMatch(entry.key) && entry.value.every((c) =>
+          c.id.isNotEmpty && !RegExp(r'[/\s]').hasMatch(c.id) &&
+          keys.add('id/${c.target.startsWith("canvas.") ? "canvas" : c.target}/${c.registrationKey}') &&
+          (c.mode != UiSlotMode.keyed || keys.add('key/${c.target}/${c.slotKey}')));
+      if (!valid || keys.any(claimed.contains) || _failures.contains(entry.key)) {
+        _failures.add(entry.key);
+        continue;
+      }
+      claimed.addAll(keys);
+      for (final c in entry.value) {
+        (next[c.target] ??= {})[c.registrationKey] = c;
+      }
+    }
+    _byTarget..clear()..addAll(next);
     notifyListeners();
   }
 
   void removePlugin(String pluginId) {
-    var changed = false;
+    var changed = _failures.remove(pluginId);
     for (final target in _byTarget.values) {
       final before = target.length;
       target.removeWhere((_, c) => c.pluginId == pluginId);
@@ -217,6 +237,7 @@ class _SlotHost extends StatelessWidget {
         Map<String, dynamic>.unmodifiable(context_),
       );
     } catch (_) {
+      _maybeRegistry(context)?.builderFailed(contribution);
       return fallback ?? const SizedBox.shrink();
     }
   }
@@ -239,6 +260,7 @@ class _ChainSlot extends StatelessWidget {
       try {
         return c.builder(context, Map<String, dynamic>.unmodifiable(context_));
       } catch (_) {
+        _maybeRegistry(context)?.builderFailed(c);
         continue;
       }
     }

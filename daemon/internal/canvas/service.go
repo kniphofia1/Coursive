@@ -22,6 +22,7 @@ type CourseQueries interface {
 }
 
 type Service struct {
+	transfers       transferHistory
 	Root            string
 	Store           *store.Store
 	Native          *spaces.Catalog

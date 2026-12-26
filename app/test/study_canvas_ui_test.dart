@@ -566,7 +566,7 @@ void main() {
     );
     expect(current.cards.single.title, '课程视频');
     await menu();
-    await t.tap(find.text('删除模块'));
+    await t.tap(find.text('删除'));
     await t.pumpAndSettle();
     expect(current.cards, isEmpty);
     expect(player.pausedAfterCitation, isTrue);

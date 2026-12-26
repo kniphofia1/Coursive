@@ -1,5 +1,4 @@
 import 'package:coursive/features/study_canvas/canvas_ink_pictures.dart';
-import 'package:coursive/features/study_canvas/study_canvas_paint.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/features/study_canvas/study_viewport_culling.dart';
 import 'package:flutter/foundation.dart' show describeIdentity;
@@ -29,6 +28,27 @@ StudyDocument _notes(int count) {
 }
 
 void main() {
+  testWidgets('rapid zoom preserves focus and restores edge readers in batches', (t) async {
+    final v = StudyViewportCulling();
+    final doc = _notes(128);
+    addTearDown(v.dispose);
+    addTearDown(doc.dispose);
+    const view = Rect.fromLTWH(0, 0, 1400, 45000);
+    final cards = v.layout(view, doc..zoom = .8);
+    expect(cards.every(v.showCard), isTrue);
+    v.cameraMoved(view, .6, pinching: true);
+    v.layout(view, doc..zoom = .6);
+    expect(v.showCard(cards.first), isFalse);
+    expect(v.showCard(cards[64]), isTrue);
+    final before = cards.where(v.showCard).length;
+    v.endPinch();
+    await t.pump(const Duration(milliseconds: 16));
+    expect(cards.where(v.showCard).length, before + 4);
+    await t.pump(const Duration(milliseconds: 800));
+    expect(cards.every(v.showCard), isTrue);
+    v.reset();
+  });
+
   testWidgets('dense overview defers a short reversal only inside coverage', (
     t,
   ) async {
@@ -84,7 +104,7 @@ void main() {
           )) {
         readers++;
       }
-      if (w is CanvasPinchWorldPreview) worlds++;
+      if (w.key == const ValueKey('study-world')) worlds++;
       if (w is KeyedSubtree && w.key == const ValueKey('study-card/md1')) {
         siblings++;
       }

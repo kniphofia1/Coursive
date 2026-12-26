@@ -1,4 +1,7 @@
 import 'canvas_config.dart';
+import '../../core/study_reference.dart';
+import 'canvas_graph_actions.dart';
+import 'canvas_portal.dart';
 import 'canvas_ports.dart';
 import 'study_export.dart';
 import 'study_link_import.dart';
@@ -55,6 +58,7 @@ class ImportExportService extends ImportExportBase with StudySelectionExport, Ca
     try {
       final files = dropped.map(StudyImportFile.local).toList();
       if (fromClipboard) {
+        final edit=d.edit;
         final paths = Platform.isMacOS ? await widget.readClipboardFiles() : <String>[];
         for (final path in paths.toSet()) {
           if (await FileSystemEntity.type(path) == FileSystemEntityType.file) {
@@ -102,11 +106,45 @@ class ImportExportService extends ImportExportBase with StudySelectionExport, Ca
             );
           } else {
             final data = await Clipboard.getData(Clipboard.kTextPlain);
-            final uri = webAddress(data?.text);
-            if (mounted && document == d && uri != null) {
-              await importMediaLink(pasted: uri, at: at);
+            if(!mounted||document!=d||d.edit!=edit)return;
+            final text=data?.text??'';
+            if(await pasteGraph(canvasScope,text,at))return;
+            if(!mounted||document!=d||d.edit!=edit)return;
+            final raw=text.trim();
+            if(raw.isEmpty){toast(l10n.canvasPasteEmpty);return;}
+            final ref=CoursiveRef.parse(raw);
+            if(ref is CanvasRef&&!ref.ink){
+              CanvasRef target=ref;
+              if(ref.notebook){
+                final resolved=await widget.api.resolveLibraryLink(ref.external);
+                if(!mounted||document!=d||d.edit!=edit)return;
+                target=CoursiveRef.parse(resolved['uri'] as String) as CanvasRef;
+              }
+              insertPortal(canvasScope,target,at:at);
+              return;
             }
-            return;
+            final uri=webAddress(raw);
+            if(uri!=null){await importMediaLink(pasted:uri,at:at);return;}
+            final local=Uri.tryParse(raw);
+            final path=local?.scheme=='file'&&local!.host.isEmpty?local.toFilePath():raw;
+            if(!Platform.isAndroid&&!Platform.isIOS&&path.length<4096&&!path.contains('\n')&&
+                file_path.isAbsolute(path)&&await File(path).exists()){
+              files.add(StudyImportFile.local(XFile(path)));
+            }else{
+              if(!mounted||document!=d||d.edit!=edit)return;
+              if(!d.canAddObjects()||utf8.encode(text).length>800000)throw _ImportIssue(l10n.studyCardLimit);
+              final center=at??canvasScope.viewport.visibleWorld.center;
+              final markdown=RegExp(r'(^|\n)(#{1,6} |[-*] |[0-9]+[.] |> |~~~|```)|\*\*|\]\(|\$\$').hasMatch(text);
+              final card=StudyCard(id:studyId(),layer:d.activeLayer,type:'text',title:raw.split('\n').first.characters.take(48).toString(),
+                  format:markdown?'markdown':'text',text:text,
+                  rect:Rect.fromCenter(center:center,width:500,height:text.length>300?520:240));
+              d.checkpoint();
+              d.cards.add(card);
+              canvasScope.edits.clearSelection();
+              canvasScope.edits.selection.add(card.id);
+              d.changed();
+              return;
+            }
           }
         }
       } else if (courseware == null && dropped.isEmpty) {

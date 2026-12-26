@@ -131,7 +131,11 @@ func (l *Service) createNotebookID(ctx context.Context, id, title string, packs 
 		return n, err
 	}
 	n.SchemaVersion = canvasfiles.SchemaVersion
-	return n, l.Native.PublishCanvas(r, c, dir)
+	err = l.Native.PublishCanvas(r, c, dir)
+	if err == nil {
+		l.published(r, c.ID, &d)
+	}
+	return n, err
 }
 
 func (l *Service) Notebooks(courseID string) ([]Notebook, error) {

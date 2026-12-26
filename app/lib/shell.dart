@@ -55,6 +55,21 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
+  bool _restored = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final app = context.watch<AppState>();
+    if (_restored || !app.connected) return;
+    _restored = true;
+    final tab = Tabs.names.indexOf(app.home?.page ?? 'home');
+    if (tab > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _index == Tabs.home) _select(tab);
+      });
+    }
+  }
   final _navKeys = List.generate(
     _dests.length,
     (_) => GlobalKey<NavigatorState>(),
@@ -161,6 +176,7 @@ class _AppShellState extends State<AppShell> {
       _built.add(i);
       _dockSmall = false;
     });
+    unawaited(context.read<AppState>().home?.save(tab: Tabs.names[i]));
     context.read<TaskInbox>().viewing = i == Tabs.tasks;
     context.read<ScreenContext>().set({'screen': _dests[i].screen});
   }

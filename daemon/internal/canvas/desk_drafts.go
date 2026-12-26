@@ -35,20 +35,22 @@ type DeskPoint struct {
 }
 
 type DeskOperation struct {
-	Source          *Locator `json:"source,omitempty"`
-	Target          *Locator `json:"target,omitempty"`
-	Relation        string   `json:"relation,omitempty"`
-	Preview         string   `json:"preview,omitempty"`
-	Scope           string   `json:"scope,omitempty"`
-	Slug            string   `json:"slug,omitempty"`
-	QuizID          string   `json:"quiz_id,omitempty"`
-	Fields          []string `json:"fields,omitempty"`
-	Format          string   `json:"format,omitempty"`
-	Path            string   `json:"path,omitempty"`
-	LectureID       string   `json:"lecture_id,omitempty"`
-	SourceTokens    []string `json:"sources,omitempty"`
-	RequestedWidth  *float64 `json:"width,omitempty"`
-	RequestedHeight *float64 `json:"height,omitempty"`
+	Layout          *LayoutHint   `json:"layout,omitempty"`
+	TeachingPlan    *TeachingPlan `json:"teaching_plan,omitempty"`
+	Source          *Locator      `json:"source,omitempty"`
+	Target          *Locator      `json:"target,omitempty"`
+	Relation        string        `json:"relation,omitempty"`
+	Preview         string        `json:"preview,omitempty"`
+	Scope           string        `json:"scope,omitempty"`
+	Slug            string        `json:"slug,omitempty"`
+	QuizID          string        `json:"quiz_id,omitempty"`
+	Fields          []string      `json:"fields,omitempty"`
+	Format          string        `json:"format,omitempty"`
+	Path            string        `json:"path,omitempty"`
+	LectureID       string        `json:"lecture_id,omitempty"`
+	SourceTokens    []string      `json:"sources,omitempty"`
+	RequestedWidth  *float64      `json:"width,omitempty"`
+	RequestedHeight *float64      `json:"height,omitempty"`
 	// These fields are set only by the host and are rejected on the wire.
 	Verified     []DeskSource `json:"verified,omitempty"`
 	MaterialSHA  string       `json:"material_sha256,omitempty"`
@@ -171,6 +173,9 @@ func DeskNote(op DeskOperation) StudyObject {
 	if op.Materialized == nil && op.Op == "add_quiz_card" {
 		c.Generation = "desk-quiz"
 		c.DocumentID = op.QuizID
+	}
+	if op.Layout != nil {
+		c.SectionID = op.Layout.Section
 	}
 	c.ID, c.Layer, c.X, c.Y = op.ID, op.Layer, *op.X, *op.Y
 	if op.Width > 0 && op.Height > 0 {
@@ -432,6 +437,9 @@ func (l *Service) StageDeskDraft(ctx context.Context, id, task string, proposal 
 		same := slices.Clone(old.Operations)
 		for i := range same {
 			same[i].Materialized = nil
+			if same[i].Layout != nil {
+				same[i].X, same[i].Y = nil, nil
+			}
 		}
 		if old.Title != proposal.Title || old.Base != proposal.Base || !reflect.DeepEqual(same, proposal.Operations) {
 			return old, DeskError("这个任务已提交其他草稿")
@@ -445,7 +453,16 @@ func (l *Service) StageDeskDraft(ctx context.Context, id, task string, proposal 
 	if d.BaseHash != proposal.Base {
 		return DeskDraft{}, DeskError("请重新读取画布后提交草稿")
 	}
+	// Existing drafts preserve their original validation and review receipts.
+	for _, op := range proposal.Operations {
+		if err := validateTeachingPlan(op); err != nil {
+			return DeskDraft{}, err
+		}
+	}
 	if err := NormalizeDeskOperations(&proposal, 2); err != nil {
+		return DeskDraft{}, err
+	}
+	if err := layoutDraft(d, proposal.Operations); err != nil {
 		return DeskDraft{}, err
 	}
 	proposal.ID = task
@@ -510,6 +527,15 @@ func (l *Service) StageDeskDraft(ctx context.Context, id, task string, proposal 
 	e = filecommit.Create(r, dir+"/study-drafts/"+task+".json", bytes.NewReader(b), 0600)
 	if errors.Is(e, os.ErrExist) {
 		return DeskDraft{}, ErrStudyConflict
+	}
+	if e == nil {
+		board := id
+		if !IsStandalone(ctx, id) {
+			if b, ok := l.Native.Snapshot().Lecture(id); ok {
+				board = b.ID
+			}
+		}
+		l.published(r, board, nil)
 	}
 	return proposal, e
 }

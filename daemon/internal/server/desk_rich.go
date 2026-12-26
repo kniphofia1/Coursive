@@ -146,6 +146,10 @@ func (s *Server) describeRichOperations(ctx context.Context, g deskGrant, ops []
 			if op.Title == "" {
 				op.Title = q.Title
 			}
+			if op.Layout != nil {
+				card := deskPracticeCard(q)
+				op.Width, op.Height = card.W, card.H
+			}
 		case "add_lecture_card":
 			lec, e := s.St.Lecture(ctx, op.LectureID)
 			if e != nil {

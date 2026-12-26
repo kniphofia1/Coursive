@@ -1,4 +1,5 @@
 import 'canvas_config.dart';
+import 'canvas_plugin_actions.dart';
 import 'canvas_ports.dart';
 import '../../core/api.dart';
 import '../../core/plugin_navigation.dart';
@@ -29,11 +30,7 @@ import 'package:provider/provider.dart';
 import 'study_document.dart';
 import 'study_learning.dart';
 
-/// The slot target plugin canvas tools render in (`uiSlotCatalog`).
-const _canvasTools = 'canvas.toolbar.tools';
-
 const _canvasSlotWidth = 240.0;
-
 const _pluginActionExtent = 40.0;
 
 mixin StudyPlugins on SceneBase {
@@ -97,7 +94,8 @@ mixin StudyPlugins on SceneBase {
 
   // Repaint only the visible strokes within the selected card. No source
   // image, plugin content, adjacent card or desktop enters the preview.
-  Future<Uint8List?> _inkPreview(Rect rect) async {
+  @override
+  Future<Uint8List?> inkPreview(Rect rect) async {
     final d = document;
     if (d == null || rect.isEmpty) return null;
     final strokes = d.inkIn(rect).where(d.strokeVisible).toList();
@@ -139,60 +137,10 @@ mixin StudyPlugins on SceneBase {
   }
 
   // Matches the daemon's workspace digest on card-ink events.
-  String get _studyScope {
+  @override
+  String get studyScope {
     final ref = widget.canvasId;
     return sha256.convert(utf8.encode(ref)).toString();
-  }
-
-  @override
-  Iterable<Widget> cardSlotItems(StudyCard card) sync* {
-    final registry = context.read<UiSlotRegistry?>();
-    if (registry == null) return;
-    for (final c in registry.contributions('canvas.card.actions')) {
-      yield PluginViewPatchScope(
-        inkPreview: () => _inkPreview(card.rect),
-        onPatch: pluginPatch,
-        child: SizedBox(
-          width: _canvasSlotWidth,
-          child: CanvasSlot(c, {
-            'card_id': card.id,
-            'scope': _studyScope,
-            'type': card.type,
-            'title': cardHeader(card),
-            'text': card.contentText.characters.take(2000).toString(),
-            'edit': document!.edit,
-            'srs': card.srs?.json(),
-            'sources': [for (final a in card.sources.take(32)) a.json()],
-            'canvas_revision': document!.pluginRevision,
-          }),
-        ),
-      );
-    }
-  }
-
-  Iterable<Widget> _pluginCardActions(StudyPluginObject card) sync* {
-    final registry = context.read<UiSlotRegistry?>();
-    if (registry == null) return;
-    for (final slot in registry.contributions('canvas.card.actions')) {
-      yield PluginViewPatchScope(
-        inkPreview: () => _inkPreview(card.rect),
-        onPatch: pluginPatch,
-        child: SizedBox(
-          width: 240,
-          child: CanvasSlot(slot, {
-            'card_id': card.id,
-            'scope': _studyScope,
-            'type': card.type,
-            'title': card.title,
-            'text': card.text.characters.take(2000).toString(),
-            'edit': document!.edit,
-            'srs': card.srs?.json(),
-            'sources': card.anchors,
-            'canvas_revision': document!.pluginRevision,
-          }),
-        ),
-      );
-    }
   }
 
   @override
@@ -245,22 +193,7 @@ mixin StudyPlugins on SceneBase {
                   child: PopupMenuButton<String>(
                     tooltip: l10n.commonMore,
                     icon: const Icon(Icons.more_horiz, size: 16),
-                    onSelected: (value) async {
-                      final d = document!;
-                      if (value == 'delete') {
-                        d.removePluginObject(o.id);
-                        return;
-                      }
-                      final title = await askCardTitle(o.title);
-                      if (mounted && document == d && title != null) {
-                        d.renamePluginObject(o, title);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      for (final item in _pluginCardActions(o)) PopupMenuItem<String>(child: item),
-                      if (o.mode == 'edit') PopupMenuItem(value: 'rename', child: Text(l10n.commonRename)),
-                      PopupMenuItem(value: 'delete', child: Text(l10n.studyCardDelete)),
-                    ],
+                    itemBuilder: (_) => pluginObjectMenu(canvasScope,o),
                   ),
                 ),
               ],
@@ -286,6 +219,9 @@ mixin StudyPlugins on SceneBase {
       return _StudyPluginCard(object: object, plugin: _pluginTitle(object.pluginId));
     }
     if (matches.length != 1) return fallback;
+    final d=document!, edit=d.edit, rev=d.revision;
+    bool current()=>mounted && document==d && edit==d.edit && rev==d.revision &&
+        registry!.current(matches.single) && d.pluginById(object.id)==object;
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: PluginRenderFallback(
@@ -293,7 +229,9 @@ mixin StudyPlugins on SceneBase {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(Space.md, _pluginActionExtent, Space.md, Space.md),
           child: PluginViewPatchScope(
-            inkPreview: () => _inkPreview(object.rect),
+            current: current,
+            onFailure: () { if (current()) registry!.fail(object.pluginId); },
+            inkPreview: () => inkPreview(object.rect),
             onPatch: (id, patch) async {
               if (id != object.pluginId || document?.pluginById(object.id) != object) {
                 return;
@@ -301,7 +239,7 @@ mixin StudyPlugins on SceneBase {
               if (patch.patch['canvas'] != null && object.mode != 'edit') {
                 return;
               }
-              await pluginPatch(id, patch);
+              if(current()) await d.runAction(()=>pluginPatch(id, patch,current:current));
             },
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -372,11 +310,12 @@ mixin StudyPlugins on SceneBase {
   /// What a canvas tool may read as `context.*`: this lecture, the revision a
   /// batch is checked against, the centre of the view in canvas units and the
   /// plugin's own objects. Nothing of another plugin is passed.
-  Map<String, dynamic> _pluginContext(String pluginId) {
+  @override
+  Map<String, dynamic> pluginContext(String pluginId) {
     final d = document!, centre = canvasScope.viewport.toWorld(canvasScope.viewport.size.center(Offset.zero));
     return {
       'lecture_id': widget.player?.lectureId ?? '',
-      'scope': _studyScope,
+      'scope': studyScope,
       'canvas_revision': d.pluginRevision,
       'canvas_x': centre.dx,
       'canvas_y': centre.dy,
@@ -388,100 +327,17 @@ mixin StudyPlugins on SceneBase {
   }
 
   @override
-  void plugins() {
-    final d = document!;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheet) => PluginViewPatchScope(
-        onPatch: pluginPatch,
-        child: ListenableBuilder(
-          listenable: d,
-          builder: (sheet, _) {
-            final slots = sheet.watch<UiSlotRegistry?>();
-            final tools = slots?.contributions(_canvasTools) ?? const <UiSlotContribution>[];
-            final overlays = slots?.contributions('canvas.overlay') ?? const <UiSlotContribution>[];
-            return SafeArea(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * .75),
-                child: ListView(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.only(bottom: Space.md),
-                  children: [
-                    ListTile(
-                      title: Text(l10n.studyPlugins),
-                      trailing: CloseButton(onPressed: () => Navigator.pop(sheet)),
-                    ),
-                    for (final overlay in overlays)
-                      ListTile(
-                        key: ValueKey('study-overlay/${overlay.registrationKey}'),
-                        leading: const Icon(Icons.picture_in_picture_alt),
-                        title: Text(l10n.studyOverlay(_pluginTitle(overlay.pluginId))),
-                        subtitle: Text(overlay.id),
-                        onTap: () {
-                          Navigator.pop(sheet);
-                          update(() => canvasScope.bars.openOverlay = overlay.registrationKey);
-                        },
-                      ),
-                    for (final c in tools)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
-                        child: c.builder(sheet, _pluginContext(c.pluginId)),
-                      ),
-                    if (tools.isEmpty && overlays.isEmpty)
-                      ListTile(dense: true, title: Text(l10n.studyPluginsNoTools)),
-                    if (d.pluginObjects.isNotEmpty) ListTile(title: Text(l10n.studyPluginObjects)),
-                    for (final o in d.pluginObjects)
-                      ListTile(
-                        key: ValueKey('study-plugin-entry/${o.id}'),
-                        leading: const Icon(Icons.extension_outlined),
-                        title: Text(o.title),
-                        subtitle: Text(
-                          [_pluginTitle(o.pluginId), if (o.source.isNotEmpty) o.source].join(' · '),
-                        ),
-                        onTap: () {
-                          Navigator.pop(sheet);
-                          canvasScope.viewport.flyTo(
-                            canvasScope.viewport.size.center(Offset.zero) - o.rect.center * d.zoom,
-                            d.zoom,
-                          );
-                        },
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: l10n.studyPluginObjectExport,
-                              icon: const Icon(Icons.download_rounded),
-                              onPressed: () => _exportPluginObject(o),
-                            ),
-                            IconButton(
-                              tooltip: l10n.studyPluginObjectRemove,
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () => d.removePluginObject(o.id),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  @override
   /// Commits a tool's `canvas` batch: checked whole against the current plugin
   /// objects, shown for approval when it overwrites or deletes, and refused
   /// whole when the canvas changed in between.
-  Future<void> pluginPatch(String pluginId, PluginViewPatch patch) async {
+  Future<void> pluginPatch(String pluginId, PluginViewPatch patch, {bool Function()? current}) async {
     final d = document, raw = patch.patch['canvas'];
+    final edit=d?.edit,revision=d?.revision;
+    if (current?.call()==false) return;
     if (!mounted || d == null || !enabledPlugins.contains(pluginId)) return;
     try {
       if (patch.patch['jump'] case final Map jump) {
-        if (jump['scope'] != _studyScope) {
+        if (jump['scope'] != studyScope) {
           toast(l10n.studyEvidenceMissing, kind: ToastKind.warning);
           return;
         }
@@ -520,7 +376,8 @@ mixin StudyPlugins on SceneBase {
       }
       if (batch == null || !mounted || document != d) return;
       if (batch.needsApproval && !await _approvePluginBatch(batch)) return;
-      if (!mounted || d != document || !enabledPlugins.contains(pluginId)) {
+      if (!mounted || d != document || !enabledPlugins.contains(pluginId) ||
+          d.edit!=edit || d.revision!=revision || current?.call()==false) {
         return;
       }
       d.commitPluginBatch(batch);
@@ -642,7 +499,8 @@ mixin StudyPlugins on SceneBase {
     return approved == true;
   }
 
-  Future<void> _exportPluginObject(StudyPluginObject o) async {
+  @override
+  Future<void> exportPluginObject(StudyPluginObject o) async {
     try {
       final saved = await canvasScope.transfer.saveCanvasText(
         const JsonEncoder.withIndent('  ').convert(o.json()),
@@ -724,6 +582,7 @@ class CanvasSlot extends StatelessWidget {
         child: slot.builder(context, Map.unmodifiable(data)),
       );
     } catch (_) {
+      context.read<UiSlotRegistry?>()?.builderFailed(slot);
       return fallback;
     }
   }

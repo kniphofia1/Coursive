@@ -145,6 +145,9 @@ func (s *Store) MergeLearningState(ctx context.Context, in UserState, activity [
 			return false, err
 		}
 		if n, _ := r.RowsAffected(); n > 0 {
+			if _, err := tx.ExecContext(ctx, playbackVisit, id, id); err != nil {
+				return false, err
+			}
 			changed = true
 		}
 	}

@@ -97,6 +97,8 @@ void main() {
           ),
         ]);
       final key = await fixture.open(t, fixture.FixtureApi(seed.json()));
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       final surface = find.byKey(const ValueKey('study-input'));
       final listener = t.widget(surface);
       final at = t.getTopLeft(surface);

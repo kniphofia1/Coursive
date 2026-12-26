@@ -41,6 +41,12 @@ class CameraController {
   void _rememberWheel(StudyDocument d) =>
       _trail(d).remember((d.camera, d.zoom), continuous: _clock.elapsed);
 
+  bool canVisit(StudyDocument d,bool forward) {
+    final pending=_visiting;
+    final current=pending!=null&&identical(pending.$1,d)?pending.$2:(d.camera,d.zoom);
+    return _trail(d).canVisit(current,forward);
+  }
+
   bool visit(
     StudyDocument d, {
     required bool forward,

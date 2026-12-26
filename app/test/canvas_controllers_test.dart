@@ -25,6 +25,8 @@ void main() {
     (t) async {
       final api = fixture.FixtureApi(sheet().json());
       final key = await fixture.open(t, api);
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       final d = key.currentState!.document!;
       final base = t.getTopLeft(find.byKey(const ValueKey('study-input')));
       final pen = await t.startGesture(
@@ -82,6 +84,8 @@ void main() {
     (t) async {
       final api = fixture.FixtureApi(sheet().json());
       final key = await fixture.open(t, api);
+      await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+      await t.pumpAndSettle();
       final d = key.currentState!.document!;
       final base = t.getTopLeft(find.byKey(const ValueKey('study-input')));
       final pen = await t.startGesture(

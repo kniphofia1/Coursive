@@ -1210,6 +1210,95 @@ class AppLocalizationsEn extends AppLocalizations {
   String get studyCanvasHeight => 'Match height';
 
   @override
+  String get canvasEdit => 'Edit';
+
+  @override
+  String get canvasOrganize => 'Organize and arrange';
+
+  @override
+  String get canvasLearn => 'Study and references';
+
+  @override
+  String get canvasExtra => 'More and extensions';
+
+  @override
+  String get canvasFlow => 'Horizontal flow';
+
+  @override
+  String get canvasVertical => 'Vertical flow';
+
+  @override
+  String get canvasCompare => 'Compare side by side';
+
+  @override
+  String get canvasWorkbench => 'Teaching workbench';
+
+  @override
+  String get canvasLinkCopy => 'Copy card link';
+
+  @override
+  String get canvasCut => 'Cut';
+
+  @override
+  String get canvasCopyTo => 'Copy to another canvas…';
+
+  @override
+  String get canvasMoveTo => 'Move to another canvas…';
+
+  @override
+  String get canvasCreatePortal => 'Create reference card';
+
+  @override
+  String get canvasSection => 'Create section';
+
+  @override
+  String get canvasSplit => 'Split into a new canvas';
+
+  @override
+  String get canvasInvalidPortal =>
+      'Referenced card was removed or is unavailable';
+
+  @override
+  String get canvasCycle => 'Circular reference';
+
+  @override
+  String get canvasPluginError => 'This plugin is temporarily unavailable';
+
+  @override
+  String get canvasNeedGroup => 'Select at least two movable objects';
+
+  @override
+  String get canvasNewSection => 'New section';
+
+  @override
+  String get canvasJump => 'Go to canvas';
+
+  @override
+  String get canvasPasteEmpty => 'Nothing to paste';
+
+  @override
+  String get canvasCopyDone => 'Copied';
+
+  @override
+  String get canvasPendingCut => 'Source cards will be removed after pasting';
+
+  @override
+  String get canvasMovePartial =>
+      'Destination saved. Changes in the source prevented removal.';
+
+  @override
+  String get canvasBusy => 'Wait for the current operation to finish';
+
+  @override
+  String get canvasPluginMore => 'See all extensions';
+
+  @override
+  String get canvasSectionOpen => 'Expand section';
+
+  @override
+  String get canvasSectionClose => 'Collapse section';
+
+  @override
   String get studyCanvasGrid => 'Tidy into a grid';
 
   @override
@@ -11416,6 +11505,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get widgetStop => 'Stop demo';
+
+  @override
+  String get widgetScriptError => 'The demo script failed. Check the source.';
+
+  @override
+  String get widgetOverflow =>
+      'Content extends beyond the card. Widen the card to see it.';
 
   @override
   String get widgetInvalid => 'This card could not be displayed safely';

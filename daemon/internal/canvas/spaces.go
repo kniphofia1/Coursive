@@ -191,7 +191,11 @@ func (l *Service) changeSpace(ctx context.Context, id string, a SpaceAction) err
 				links = append(links, other.ID)
 			}
 		}
-		return l.Native.MoveCanvas(ctx, root, ref.id, id, links)
+		err = l.Native.MoveCanvas(ctx, root, ref.id, id, links)
+		if err == nil {
+			l.published(root, ref.id, nil)
+		}
+		return err
 	case "archive", "restore", "trash", "dissolve":
 		if id == home || ((a.Action == "trash" || a.Action == "dissolve") && !a.Confirm) {
 			return ErrStudyInvalid

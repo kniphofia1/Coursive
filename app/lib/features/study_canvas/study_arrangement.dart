@@ -5,10 +5,8 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n.dart';
 import 'canvas_arrangement.dart';
 import 'canvas_ports.dart';
-import 'canvas_tool_widgets.dart';
 import 'study_document.dart';
 import 'study_history.dart' show captureTransform;
-import 'study_interaction_widgets.dart' show actionBarButtonStyle;
 import 'study_transform.dart';
 
 /// Resize the dominant local dimension to match a rotated visual extent.
@@ -47,9 +45,14 @@ Map<String, List<StudyStroke>> _gestures(StudyDocument d, Set<String> ids) {
 
 int arrangementCount(EditingBase owner) {
   final d = owner.document!;
-  final cards = d.cardsById(owner.selection).where((c) => _movable(d, c)).length;
-  final strokes = _gestures(d, owner.detail.strokeIds).values
-      .where((group) => group.every((s) => d.editable(s.layer)));
+  final cards = d
+      .cardsById(owner.selection)
+      .where((c) => _movable(d, c))
+      .length;
+  final strokes = _gestures(
+    d,
+    owner.detail.strokeIds,
+  ).values.where((group) => group.every((s) => d.editable(s.layer)));
   return cards + strokes.length;
 }
 
@@ -57,8 +60,6 @@ bool _movable(StudyDocument d, StudyCard c) =>
     c.onCanvas &&
     d.canTransformCard(c) &&
     d.inkOnCard(c.id).every((s) => d.editable(s.layer));
-
-bool _canArrange(EditingBase owner) => !owner.selectionBusy && arrangementCount(owner) >= 2;
 
 bool arrangeSelection(
   StudyDocument d,
@@ -78,6 +79,17 @@ bool arrangeSelection(
       group.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b)),
   ];
   final frames = arrangeBounds(source, action);
+  return _place(d, cards, groups, source, frames, action);
+}
+
+bool _place(
+  StudyDocument d,
+  List<StudyCard> cards,
+  List<List<StudyStroke>> groups,
+  List<Rect> source,
+  List<Rect> frames,
+  Arrangement action,
+) {
   final changes = <StudyCard, Rect>{};
   for (final (i, card) in cards.indexed) {
     final r = _frame(card, frames[i], action);
@@ -139,7 +151,85 @@ bool arrangeSelection(
   return true;
 }
 
-void _apply(EditingBase owner, StudyDocument d, Arrangement action) {
+/// Geometry includes pending edits. Ignore responses after a reload, local
+/// mutation or selection change. The daemon never saves this preview.
+Future<void> tidySelection(EditingBase owner, String mode) async {
+  final d = owner.document!;
+  final selected = {...owner.selection};
+  final revision = d.revision, edit = d.edit, canvas = owner.canvasId;
+  final sections = {
+    for (final c in d.cardsById(selected))
+      if (c.isSection) c.id,
+  };
+  final cards = [
+    for (final c in d.cards)
+      if (!c.isSection &&
+          (selected.contains(c.id) || sections.contains(c.sectionId)) &&
+          _movable(d, c))
+        c,
+  ];
+  if (cards.isEmpty) return;
+  final moving = {for (final c in cards) c.id};
+  final parents = {for (final c in cards) c.sectionId};
+  final frames = [for (final c in cards) c.visualBounds];
+  final origin = frames.reduce((a, b) => a.expandToInclude(b)).topLeft;
+  Map<String, dynamic> box(Rect r) => {
+    'x': r.left,
+    'y': r.top,
+    'w': r.width,
+    'h': r.height,
+  };
+  final result = await owner.widget.api.layoutCanvas(canvas, {
+    'mode': mode,
+    'origin': {'x': origin.dx, 'y': origin.dy},
+    'items': [
+      for (final c in cards) {'id': c.id, ...box(c.visualBounds)},
+    ],
+    'obstacles': [
+      for (final c in d.cards)
+        if (c.onCanvas &&
+            d.visible(c.layer) &&
+            !moving.contains(c.id) &&
+            !parents.contains(c.id))
+          box(c.visualBounds),
+      for (final o in d.pluginObjects) box(o.rect),
+      for (final s in d.strokes)
+        if (s.anchor.isEmpty && d.strokeVisible(s) && !s.bounds.isEmpty)
+          box(s.bounds),
+    ],
+  });
+  if (!owner.mounted ||
+      d != owner.document ||
+      owner.canvasId != canvas ||
+      d.edit != edit ||
+      d.revision != revision ||
+      owner.selection.length != selected.length ||
+      !owner.selection.containsAll(selected)) {
+    return;
+  }
+  Rect resolve(StudyCard c) {
+    final item = result[c.id] as Map;
+    final p = Offset(
+      (item['x'] as num).toDouble(),
+      (item['y'] as num).toDouble(),
+    );
+    if (!p.isFinite) throw FormatException(l10n.studySelectionChanged);
+    return p & c.visualBounds.size;
+  }
+
+  if (_place(
+    d,
+    cards,
+    const [],
+    frames,
+    cards.map(resolve).toList(),
+    Arrangement.left,
+  )) {
+    _refresh(owner);
+  }
+}
+
+void applyArrangement(EditingBase owner, StudyDocument d, Arrangement action) {
   if (!owner.mounted ||
       d != owner.document ||
       owner.selectionBusy ||
@@ -151,6 +241,10 @@ void _apply(EditingBase owner, StudyDocument d, Arrangement action) {
       )) {
     return;
   }
+  _refresh(owner);
+}
+
+void _refresh(EditingBase owner) {
   owner.selectionBounds = owner.boundsOfSelection();
   if (owner.selectionReady && owner.selectionBounds != null) {
     owner.setSelectionCrop(
@@ -161,7 +255,7 @@ void _apply(EditingBase owner, StudyDocument d, Arrangement action) {
   owner.refreshSelection();
 }
 
-(String, IconData) _button(Arrangement item) => switch (item) {
+(String, IconData) arrangementLabel(Arrangement item) => switch (item) {
   Arrangement.left => (l10n.studyCanvasLeft, Icons.align_horizontal_left),
   Arrangement.centerX => (
     l10n.studyCanvasCenterX,
@@ -181,87 +275,4 @@ void _apply(EditingBase owner, StudyDocument d, Arrangement action) {
   ),
   Arrangement.equalWidth => (l10n.studyCanvasWidth, Icons.swap_horiz),
   Arrangement.equalHeight => (l10n.studyCanvasHeight, Icons.swap_vert),
-  Arrangement.grid => (l10n.studyCanvasGrid, Icons.grid_view_rounded),
 };
-
-Widget arrangementMenu(EditingBase owner) {
-  final d = owner.document!;
-  return PopupMenuButton<Arrangement>(
-    key: const ValueKey('canvas-arrange-menu'),
-    tooltip: l10n.studyCanvasArrange,
-    enabled: _canArrange(owner),
-    style: actionBarButtonStyle(owner.context),
-    icon: const Icon(Icons.dashboard_customize_outlined, size: 16),
-    itemBuilder: (_) => [
-      for (final action in Arrangement.values)
-        PopupMenuItem(
-          value: action,
-          child: Row(
-            children: [
-              Icon(_button(action).$2, size: 18),
-              const SizedBox(width: 12),
-              Text(_button(action).$1),
-            ],
-          ),
-        ),
-    ],
-    onSelected: (action) => _apply(owner, d, action),
-  );
-}
-
-class ArrangementBar extends StatelessWidget {
-  const ArrangementBar(this.owner, {super.key});
-  final EditingBase owner;
-  @override
-  Widget build(BuildContext context) {
-    final d = owner.document!;
-    final count = arrangementCount(owner);
-    final enabled = !owner.selectionBusy && count >= 2;
-    final chrome = owner.chrome;
-    return Material(
-      key: owner.cardActionsKey,
-      color: chrome.paper,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: chrome.line),
-      ),
-      elevation: 2,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Text(
-                l10n.studyCanvasMovableCount(count),
-                style: TextStyle(
-                  color: chrome.accent,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            for (final action in Arrangement.values) ...[
-              if (const [
-                Arrangement.top,
-                Arrangement.distributeX,
-                Arrangement.equalWidth,
-                Arrangement.grid,
-              ].contains(action))
-                Container(width: 1, height: 16, color: chrome.line),
-              IconButton(
-                key: ValueKey('canvas-arrange-${action.name}'),
-                tooltip: _button(action).$1,
-                style: canvasToolFeedback(context, color: chrome.inkSoft),
-                iconSize: 17,
-                visualDensity: VisualDensity.compact,
-                icon: Icon(_button(action).$2),
-                onPressed: enabled ? () => _apply(owner, d, action) : null,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}

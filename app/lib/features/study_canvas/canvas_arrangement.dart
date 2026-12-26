@@ -12,7 +12,6 @@ enum Arrangement {
   distributeY,
   equalWidth,
   equalHeight,
-  grid,
 }
 
 /// Operate on visual bounds in painting order. Slot identity survives sorting.
@@ -29,38 +28,6 @@ List<Rect> arrangeBounds(List<Rect> frames, Arrangement action) {
     });
   }
 
-  if (action == Arrangement.grid) {
-    // Stable rows, fit each column to its widest member and each row to
-    // its tallest. Use a fixed world gutter so zoom cannot change layout.
-    final columns = math.sqrt(slots.length).ceil();
-    final rows = (slots.length / columns).ceil();
-    sort((r) => r.center.dy);
-    final widths = List.filled(columns, 0.0), heights = List.filled(rows, 0.0);
-    for (int i = 0; i < slots.length; i += columns) {
-      final end = math.min(i + columns, slots.length);
-      final row = slots.sublist(i, end)
-        ..sort((a, b) {
-          final c = frames[a].center.dx.compareTo(frames[b].center.dx);
-          return c == 0 ? a.compareTo(b) : c;
-        });
-      slots.setRange(i, end, row);
-    }
-    for (final (i, slot) in slots.indexed) {
-      final r = frames[slot];
-      widths[i % columns] = math.max(widths[i % columns], r.width);
-      heights[i ~/ columns] = math.max(heights[i ~/ columns], r.height);
-    }
-    double x = span.left, y = span.top;
-    for (final (i, slot) in slots.indexed) {
-      if (i > 0 && i % columns == 0) {
-        x = span.left;
-        y += heights[i ~/ columns - 1] + 32;
-      }
-      result[slot] = Offset(x, y) & frames[slot].size;
-      x += widths[i % columns] + 32;
-    }
-    return result;
-  }
   if (action == Arrangement.distributeX || action == Arrangement.distributeY) {
     final horizontal = action == Arrangement.distributeX;
     double start(Rect r) => horizontal ? r.left : r.top;

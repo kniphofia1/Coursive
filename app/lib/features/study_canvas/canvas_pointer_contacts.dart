@@ -38,8 +38,6 @@ class CanvasGestureArbiter implements GestureArenaMember {
   Iterable<int> get pointerIds => _pointers.keys;
   Offset? positionOf(int id) => _pointers[id];
   final pinching = ValueNotifier(false);
-  final holdCue = ValueNotifier<Offset?>(null);
-  final panning = ValueNotifier(false);
   final _arenas = <int, GestureArenaEntry>{};
 
   CanvasGesture _role = CanvasGesture.idle;
@@ -49,9 +47,21 @@ class CanvasGestureArbiter implements GestureArenaMember {
   Offset? _waiting;
   int? get drawingPointer =>
       role == CanvasGesture.inkDrawing ? _pointers.keys.firstOrNull : null;
-  Timer? _guard, _hold;
-  Offset? _holdOrigin;
-  bool get holding => _hold != null;
+  Timer? _guard;
+  ({int pointer, Set<Axis> axes})? _surface;
+  ({Offset origin, Set<Axis> axes})? _readerDrag;
+  bool get canPanReader => _readerDrag != null;
+
+  void readerAxes(PointerDownEvent event, Set<Axis> axes) {
+    _surface = (pointer: event.pointer, axes: axes);
+  }
+
+  void beginReading(PointerDownEvent event, {required bool allowPan}) {
+    final axes = _surface?.pointer == event.pointer ? _surface!.axes : const <Axis>{};
+    _readerDrag = allowPan ? (origin: event.localPosition, axes: axes) : null;
+    claim(CanvasGesture.contentReading);
+  }
+
   bool get active => _pointers.isNotEmpty || _trackpad != null;
   bool owns(int id) => _pointers.containsKey(id) || _trackpad?.pointer == id;
   Offset? worldStart, last, blankTapStart;
@@ -85,7 +95,6 @@ class CanvasGestureArbiter implements GestureArenaMember {
   }
 
   ({Offset world, double zoom, double span})? _pinch;
-  double? get pinchZoom => _pinch?.zoom;
   (Offset, double)? initialView;
   VoidCallback? restoreSelection;
   (ScrollableState, double)? _scroll;
@@ -177,7 +186,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
       _waiting = null;
       _guard?.cancel();
       _guard = null;
-      cancelCardHold();
+      _readerDrag = null;
       _stopReader(rollback: false);
       _promote(camera, zoom);
       return ContactDecision.pinch;
@@ -244,24 +253,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
 
   void claim(CanvasGesture role) {
     _role = role;
-    if (role != CanvasGesture.cameraPan) panning.value = false;
     pinching.value = role == CanvasGesture.cameraPinch;
-  }
-
-  void watchHold(Offset at, Duration delay, VoidCallback action) {
-    _holdOrigin = holdCue.value = at;
-    _hold = Timer(delay, () {
-      cancelCardHold();
-      _capture(_pointers.keys.single);
-      _stopReader(rollback: false);
-      action();
-    });
-  }
-
-  void cancelCardHold() {
-    _hold?.cancel();
-    _hold = null;
-    _holdOrigin = holdCue.value = null;
   }
 
   bool move(PointerMoveEvent e) {
@@ -273,11 +265,19 @@ class CanvasGestureArbiter implements GestureArenaMember {
       return false;
     }
     if (_role == CanvasGesture.guardedTouch) return false;
-    if (_holdOrigin != null) {
-      if ((e.localPosition - _holdOrigin!).distance <= 8) return false;
-      cancelCardHold();
+    if (_role == CanvasGesture.contentReading && _readerDrag != null) {
+      final drag = _readerDrag!;
+      final delta = e.localPosition - drag.origin;
+      if (delta.distance < 6) return false;
+      _readerDrag = null;
+      final axis = delta.dx.abs() > delta.dy.abs() ? Axis.horizontal : Axis.vertical;
+      if (!drag.axes.contains(axis)) {
+        _capture(e.pointer);
+        _stopReader(rollback: true);
+        _panOffset = initialView!.$1 - drag.origin;
+        claim(CanvasGesture.cameraPan);
+      }
     }
-    panning.value = role == CanvasGesture.cameraPan;
     return true;
   }
 
@@ -324,7 +324,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
     if (isPenKind(_device)) _protect();
     if (_pointers.isEmpty) _device = null;
     _arenas.remove(e.pointer)?.resolve(GestureDisposition.rejected);
-    cancelCardHold();
+    _readerDrag = null;
     if (_role != CanvasGesture.cameraPinch || _pointers.length != 1) {
       return false;
     }
@@ -352,7 +352,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
     if (isPenKind(_device)) _protect();
     _device = null;
     _waiting = null;
-    cancelCardHold();
+    _readerDrag = null;
     _pointers.clear();
     _panOffset = worldStart = last = blankTapStart = null;
     _pinch = null;
@@ -364,8 +364,6 @@ class CanvasGestureArbiter implements GestureArenaMember {
     initialView = null;
     reset();
     _guard?.cancel();
-    holdCue.dispose();
     pinching.dispose();
-    panning.dispose();
   }
 }

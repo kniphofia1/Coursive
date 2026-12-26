@@ -198,6 +198,9 @@ func (l *Service) UndoDeskCreation(ctx context.Context, kind, id, hash, operatio
 	if errors.Is(e, store.ErrDeskCreationInUse) {
 		return false, nil
 	}
+	if e == nil && kind == "canvas" {
+		e = l.DropSummary(context.WithoutCancel(ctx), id)
+	}
 	return e == nil, e
 }
 

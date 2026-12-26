@@ -364,18 +364,28 @@ void main() {
       );
       final d = key.currentState!.document!;
 
+      Future<void> tools() async {
       await t.tap(find.byKey(const ValueKey('study-menu')));
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('study-menu-plugins')));
       await t.pumpAndSettle();
+      }
+      Future<void> pin() async {
+        await t.tap(find.byKey(const ValueKey('review-lab/pin')));
+        await t.pumpAndSettle();
+      }
+      await tools();
+      await pin();
       await t.tap(find.text('钉到画布 fixture'));
       await t.pumpAndSettle();
       expect(d.pluginObjects.single.id, 'deck-1');
+      await tools();
       expect(
-        find.byKey(const ValueKey('study-plugin-entry/deck-1')),
+        find.byKey(const ValueKey('canvas/locate-deck-1')),
         findsOneWidget,
       );
 
+      await pin();
       // Overwriting asks first; declining changes nothing.
       await t.tap(find.text('钉到画布 fixture'));
       await t.pumpAndSettle();
@@ -390,7 +400,8 @@ void main() {
       await t.pumpAndSettle();
       expect(d.pluginObjects.single.title, '换一组');
 
-      await t.tap(find.byTooltip('移除对象'));
+      await tools();
+      await t.tap(find.byKey(const ValueKey('canvas/remove-deck-1')));
       await t.pumpAndSettle();
       expect(d.pluginObjects, isEmpty);
       d.undo();

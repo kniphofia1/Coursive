@@ -2282,6 +2282,180 @@ abstract class AppLocalizations {
   /// **'统一高度'**
   String get studyCanvasHeight;
 
+  /// No description provided for @canvasEdit.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑'**
+  String get canvasEdit;
+
+  /// No description provided for @canvasOrganize.
+  ///
+  /// In zh, this message translates to:
+  /// **'组织与排版'**
+  String get canvasOrganize;
+
+  /// No description provided for @canvasLearn.
+  ///
+  /// In zh, this message translates to:
+  /// **'学习与引用'**
+  String get canvasLearn;
+
+  /// No description provided for @canvasExtra.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多与扩展'**
+  String get canvasExtra;
+
+  /// No description provided for @canvasFlow.
+  ///
+  /// In zh, this message translates to:
+  /// **'横向流程'**
+  String get canvasFlow;
+
+  /// No description provided for @canvasVertical.
+  ///
+  /// In zh, this message translates to:
+  /// **'纵向流程'**
+  String get canvasVertical;
+
+  /// No description provided for @canvasCompare.
+  ///
+  /// In zh, this message translates to:
+  /// **'左右对照'**
+  String get canvasCompare;
+
+  /// No description provided for @canvasWorkbench.
+  ///
+  /// In zh, this message translates to:
+  /// **'教学工作台'**
+  String get canvasWorkbench;
+
+  /// No description provided for @canvasLinkCopy.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制卡片链接'**
+  String get canvasLinkCopy;
+
+  /// No description provided for @canvasCut.
+  ///
+  /// In zh, this message translates to:
+  /// **'剪切'**
+  String get canvasCut;
+
+  /// No description provided for @canvasCopyTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制到其他画布…'**
+  String get canvasCopyTo;
+
+  /// No description provided for @canvasMoveTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'移动到其他画布…'**
+  String get canvasMoveTo;
+
+  /// No description provided for @canvasCreatePortal.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建引用卡'**
+  String get canvasCreatePortal;
+
+  /// No description provided for @canvasSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'创建分区'**
+  String get canvasSection;
+
+  /// No description provided for @canvasSplit.
+  ///
+  /// In zh, this message translates to:
+  /// **'拆分为子画布'**
+  String get canvasSplit;
+
+  /// No description provided for @canvasInvalidPortal.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用的卡片已删除或不可用'**
+  String get canvasInvalidPortal;
+
+  /// No description provided for @canvasCycle.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用形成循环'**
+  String get canvasCycle;
+
+  /// No description provided for @canvasPluginError.
+  ///
+  /// In zh, this message translates to:
+  /// **'该插件暂时不可用'**
+  String get canvasPluginError;
+
+  /// No description provided for @canvasNeedGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'至少选择两个可移动对象'**
+  String get canvasNeedGroup;
+
+  /// No description provided for @canvasNewSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'新分区'**
+  String get canvasNewSection;
+
+  /// No description provided for @canvasJump.
+  ///
+  /// In zh, this message translates to:
+  /// **'前往画布'**
+  String get canvasJump;
+
+  /// No description provided for @canvasPasteEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'剪贴板没有可粘贴的内容'**
+  String get canvasPasteEmpty;
+
+  /// No description provided for @canvasCopyDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已复制'**
+  String get canvasCopyDone;
+
+  /// No description provided for @canvasPendingCut.
+  ///
+  /// In zh, this message translates to:
+  /// **'粘贴成功后将移除源卡片'**
+  String get canvasPendingCut;
+
+  /// No description provided for @canvasMovePartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标已保存，源画布有变化，已保留原件'**
+  String get canvasMovePartial;
+
+  /// No description provided for @canvasBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'请等待当前操作完成'**
+  String get canvasBusy;
+
+  /// No description provided for @canvasPluginMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看全部扩展'**
+  String get canvasPluginMore;
+
+  /// No description provided for @canvasSectionOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开分区'**
+  String get canvasSectionOpen;
+
+  /// No description provided for @canvasSectionClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'折叠分区'**
+  String get canvasSectionClose;
+
   /// No description provided for @studyCanvasGrid.
   ///
   /// In zh, this message translates to:
@@ -20094,6 +20268,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'停止演示'**
   String get widgetStop;
+
+  /// No description provided for @widgetScriptError.
+  ///
+  /// In zh, this message translates to:
+  /// **'演示脚本出错。可打开源码检查。'**
+  String get widgetScriptError;
+
+  /// No description provided for @widgetOverflow.
+  ///
+  /// In zh, this message translates to:
+  /// **'内容超出卡片宽度。请拉宽卡片。'**
+  String get widgetOverflow;
 
   /// No description provided for @widgetInvalid.
   ///

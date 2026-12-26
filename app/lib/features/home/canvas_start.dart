@@ -76,16 +76,23 @@ class CanvasGrid extends StatefulWidget {
 class _CanvasGridState extends State<CanvasGrid> {
   var working = false;
   var hovering = false;
-  late Future<List> canvases;
+  Future<List>? canvases;
+  bool _preview = false;
   StreamSubscription? events;
 
-  Future<List> load() async =>
-      (await context.read<AppState>().api.listCanvases() as List?) ?? [];
+  Future<List> load() => context.read<AppState>().dashboardCanvases();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final app = context.watch<AppState>();
+    if (!app.previewing && (canvases == null || _preview)) canvases = load();
+    _preview = app.previewing;
+  }
 
   @override
   void initState() {
     super.initState();
-    canvases = load();
     events = context.read<AppState>().events.listen((e) {
       if ([
         'canvas_changed',
@@ -108,7 +115,7 @@ class _CanvasGridState extends State<CanvasGrid> {
   }
 
   Future<void> _importFiles(List<XFile> files) async {
-    if (working || files.isEmpty) return;
+    if (working || files.isEmpty || context.read<AppState>().previewing) return;
     setState(() => working = true);
     try {
       await importCanvasFiles(context, files);
@@ -274,6 +281,7 @@ class _CanvasGridState extends State<CanvasGrid> {
           final first = dense ? 176.0 : w;
           return FutureBuilder<List>(
             future: canvases,
+            initialData: app.home?.valid == true ? app.home!.canvases : null,
             builder: (context, snap) {
               final loading =
                   snap.connectionState != ConnectionState.done && !snap.hasData;

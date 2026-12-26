@@ -100,7 +100,7 @@ class RootGate extends StatelessWidget {
     Widget child;
     if (daemon.state == DaemonState.setup) {
       child = const WorkspaceSetupPage(key: ValueKey('setup'));
-    } else if (daemon.state == DaemonState.failed) {
+    } else if (daemon.state == DaemonState.failed && app.home?.valid != true) {
       child = Scaffold(
         key: const ValueKey('failed'),
         body: EmptyState(
@@ -113,19 +113,31 @@ class RootGate extends StatelessWidget {
           ),
         ),
       );
-    } else if (!app.connected) {
-      // daemon starts in about a second; pages need its connection.
-      child = Scaffold(
-        key: const ValueKey('starting'),
-        body: CenteredLoader(label: l10n.commonStarting),
-      );
     } else if(app.migrating){
       child=const LibraryProgress();
     } else {
       final libraryId=app.session.libraryId,epoch=app.session.epoch;
-      child = AppShell(key: ValueKey('$libraryId:$epoch'));
+      final offline = !app.connected || daemon.state == DaemonState.failed;
+      child = Stack(key: ValueKey(app.shellGeneration), fit: StackFit.expand, children: [
+        ExcludeFocus(excluding: offline, child: IgnorePointer(
+          ignoring: offline, child: const AppShell(),
+        )),
+        if (offline) ...[
+          const ModalBarrier(dismissible: false, color: Colors.transparent),
+          SafeArea(child: Align(alignment: Alignment.topRight, child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Material(elevation: 2, borderRadius: BorderRadius.circular(20),
+              child: daemon.state == DaemonState.failed
+                ? TextButton.icon(onPressed: daemon.restart, icon: const Icon(Icons.sync_problem),
+                    label: Text(l10n.appRestart))
+                : Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Text(l10n.commonConnecting)),
+            ),
+          ))),
+        ],
+      ]);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if(context.mounted&&!app.frozen&&!app.migrating&&app.session.key=='$libraryId:$epoch'){
+        if(context.mounted&&!offline&&!app.frozen&&!app.migrating&&app.session.key=='$libraryId:$epoch'){
           DeepLinks.ready();
           if(app.takeRepairNotice())showToast(context,l10n.upgradeRepairedToast((app.upgrade['repairs'] as List).length),kind:ToastKind.success,icon:Icons.auto_fix_high_rounded);
         }

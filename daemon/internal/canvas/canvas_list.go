@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -83,35 +82,20 @@ func PendingDeskDrafts(root *os.Root, dir string, d StudyDocument) (int, error) 
 	return n, nil
 }
 
-func (l *Service) canvasSummaryLocked(root *os.Root, ref canvasRef, visits map[string]int64) (CanvasSummary, error) {
-	s := CanvasSummary{ID: ref.id, Kind: ref.kind, Title: ref.title, PackIDs: []string{}, Pinned: ref.pinned, OpenedMillis: visits[ref.kind+"/"+ref.raw], LastOpenedAt: visits[ref.kind+"/"+ref.raw] / 1000}
+func summarize(root *os.Root, ref canvasRef, d StudyDocument) (CanvasSummary, error) {
+	s := CanvasSummary{ID: ref.id, Kind: ref.kind, Title: ref.title, PackIDs: []string{}, Pinned: ref.pinned}
 	s.SpaceID = ref.space
 	if ref.kind == "lecture" {
 		s.LectureID = ref.raw
 	}
 	s.PackIDs = append(s.PackIDs, ref.packs...)
-	d, err := ReadStudy(root, ref.Dir)
-	if err != nil {
-		return s, err
-	}
+	var err error
 	s.CardCount = len(d.Objects) + len(d.PluginObjects)
 	if s.PendingDrafts, err = PendingDeskDrafts(root, ref.Dir, d); err != nil {
 		return s, err
 	}
 	s.UpdatedAt = canvasUpdated(root, ref)
 	return s, nil
-}
-
-func (l *Service) canvasVisits(ctx context.Context) (map[string]int64, error) {
-	visits, err := l.Store.CanvasVisits(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]int64, len(visits))
-	for _, v := range visits {
-		out[v.Kind+"/"+v.ID] = v.OpenedAt
-	}
-	return out, nil
 }
 
 // skippedCanvas is a damaged or partly synced entry a listing leaves out.
@@ -158,71 +142,8 @@ func (l *Service) canvasRefsLocked(ctx context.Context, root *os.Root, ids []str
 	return refs, nil
 }
 
-// ListCanvases lists notebooks and lecture canvases with a saved canvas,
-// pinned first, then by latest visit and last change.
-func (l *Service) ListCanvases(ctx context.Context, pack, q string, limit int) ([]CanvasSummary, error) {
-	if limit < 0 {
-		return nil, ErrStudyInvalid
-	}
-	visits, err := l.canvasVisits(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := l.CanvasIDs(ctx, pack)
-	if err != nil {
-		return nil, err
-	}
-	l.Entities.Lock()
-	defer l.Entities.Unlock()
-	root, err := os.OpenRoot(l.Root)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	refs, err := l.canvasRefsLocked(ctx, root, ids)
-	if err != nil {
-		return nil, err
-	}
-	q = strings.ToLower(strings.TrimSpace(q))
-	out := []CanvasSummary{}
-	for _, ref := range refs {
-		if !strings.Contains(strings.ToLower(ref.title), q) {
-			continue
-		}
-		s, err := l.canvasSummaryLocked(root, ref, visits)
-		if skippedCanvas(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Pinned != b.Pinned {
-			return a.Pinned
-		}
-		if a.OpenedMillis != b.OpenedMillis {
-			return a.OpenedMillis > b.OpenedMillis
-		}
-		if a.UpdatedAt != b.UpdatedAt {
-			return a.UpdatedAt > b.UpdatedAt
-		}
-		return a.ID < b.ID
-	})
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
-}
-
 // CanvasSummaryOf returns the summary of one canvas.
 func (l *Service) CanvasSummaryOf(ctx context.Context, id string) (CanvasSummary, error) {
-	visits, err := l.canvasVisits(ctx)
-	if err != nil {
-		return CanvasSummary{}, err
-	}
 	defer l.Entities.Acquire(l.boardKey(id))()
 	root, err := os.OpenRoot(l.Root)
 	if err != nil {
@@ -233,7 +154,17 @@ func (l *Service) CanvasSummaryOf(ctx context.Context, id string) (CanvasSummary
 	if err != nil {
 		return CanvasSummary{}, err
 	}
-	return l.canvasSummaryLocked(root, ref, visits)
+	d, err := ReadStudy(root, ref.Dir)
+	if err != nil {
+		return CanvasSummary{}, err
+	}
+	s, err := summarize(root, ref, d)
+	if err != nil {
+		return s, err
+	}
+	err = l.Store.DB.QueryRowContext(ctx, "SELECT "+lastOpenedSQL, ref.kind, ref.raw, s.LectureID).Scan(&s.OpenedMillis)
+	s.LastOpenedAt = s.OpenedMillis / 1000
+	return s, err
 }
 
 func (l *Service) validateCanvasCourses(ctx context.Context, packs []string) error {
@@ -329,7 +260,11 @@ func (l *Service) patchCanvasMeta(ctx context.Context, id string, p CanvasPatch)
 	if err != nil {
 		return err
 	}
-	return l.writeCanvasMeta(ctx, root, ref, p, title, course)
+	err = l.writeCanvasMeta(ctx, root, ref, p, title, course)
+	if err == nil {
+		l.published(root, ref.id, nil)
+	}
+	return err
 }
 
 func (l *Service) writeCanvasMeta(ctx context.Context, root *os.Root, ref canvasRef, p CanvasPatch, title, course string) error {
@@ -439,6 +374,9 @@ func (l *Service) DeleteCanvas(ctx context.Context, id string, onlyEmpty bool) e
 	if onlyEmpty && ref.kind == "notebook" {
 		l.Native.ForgetCanvas(ref.id)
 	}
+	if err = l.DropSummary(context.WithoutCancel(ctx), ref.id); err != nil {
+		return err
+	}
 	_, err = l.Store.DB.ExecContext(ctx, "DELETE FROM canvas_visits WHERE canvas_id=?", ref.id)
 	return err
 }
@@ -470,5 +408,9 @@ func (l *Service) CompareCanvasCourses(ctx context.Context, id string, before, a
 	if ref.kind == "lecture" || !slices.Equal(ref.packs, before) {
 		return ErrStudyConflict
 	}
-	return l.writeCanvasMeta(ctx, root, ref, CanvasPatch{PackIDs: &after}, "", "")
+	err = l.writeCanvasMeta(ctx, root, ref, CanvasPatch{PackIDs: &after}, "", "")
+	if err == nil {
+		l.published(root, ref.id, nil)
+	}
+	return err
 }

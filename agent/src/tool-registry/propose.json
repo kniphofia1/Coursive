@@ -1,6 +1,6 @@
 {
   "name": "propose",
-  "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats.",
+  "description": "Apply a reversible batch under the configured trust policy. Use stage_only for a draft. Move: id,x,y. Add: new id,layer,title,text,x,y and optional width,height. Connect: new id,from,to and optional from_edge,to_edge. Use existing visible editable layers. New notes default to Markdown. Pass source_token strings from actual reads as sources. For native media use add_material_card with path, or add_lecture_card with lecture_id; both require id,layer,x,y. Update changes only named fields. Remove detaches a card and its edges. Disconnect removes an edge. add_quiz_card places a native practice card by quiz_id. add_widget_card uses id, layer, title, x, y, format (html or svg) and self-contained UTF-8 text up to 256 KiB. Use inline scripts with addEventListener, local styles and window.coursive. No network or navigation. Update text and format together to switch widget formats. For add_widget_card supply teaching_plan with one bottleneck, an interaction that explains it, a visual_mapping occupying 70% of the view and an initial_example already filled from the material. Link related elements with data-focus. Never start with a blank form. For notes, widgets or quiz cards replace x,y with layout to place by measured size. Use the same mode, anchor, side and section for a group. Workbench roles are main, notes, sandbox, quiz.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -118,6 +118,82 @@
                 "bottom",
                 "left"
               ]
+            },
+            "teaching_plan": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bottleneck": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "interaction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "visual_mapping": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "initial_example": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                }
+              },
+              "required": [
+                "bottleneck",
+                "interaction",
+                "visual_mapping",
+                "initial_example"
+              ]
+            },
+            "layout": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "grid",
+                    "flow",
+                    "vertical",
+                    "compare",
+                    "workbench"
+                  ]
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "main",
+                    "notes",
+                    "sandbox",
+                    "quiz"
+                  ]
+                },
+                "anchor": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right",
+                    "above",
+                    "below"
+                  ]
+                },
+                "section": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                }
+              }
             }
           },
           "required": [

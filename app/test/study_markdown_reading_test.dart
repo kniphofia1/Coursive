@@ -39,7 +39,7 @@ Future<void> selectWord(WidgetTester t, int from, int to) => selectRange(t,
         .first,
   ), from, to);
 
-Future<void> selectRange(WidgetTester t, RenderParagraph paragraph, int from, int to) async {
+Future<void> selectRange(WidgetTester t, RenderParagraph paragraph, int from, int to, {ui.PointerDeviceKind kind = ui.PointerDeviceKind.mouse}) async {
   final rect = paragraph.getBoxesForSelection(
     TextSelection(baseOffset: from, extentOffset: to),
   );
@@ -49,7 +49,7 @@ Future<void> selectRange(WidgetTester t, RenderParagraph paragraph, int from, in
   final end = paragraph.localToGlobal(
     rect.last.toRect().centerRight - const Offset(.2, 0),
   );
-  final pointer = await t.startGesture(start, kind: ui.PointerDeviceKind.mouse);
+  final pointer = await t.startGesture(start, kind: kind);
   await pointer.moveTo(Offset.lerp(start, end, .5)!);
   await t.pump();
   await pointer.moveTo(end);
@@ -353,6 +353,18 @@ void main() {
     expect((chip['object_id'],chip['quote']),('md','process'));
     expect(api.request?['context_scope'],'selected');
     expect(api.conversations.values.single['turns'].single['answer'],'旁问回答：这是什么意思？');
+    await fixture.close(t);
+  });
+
+  testWidgets('arrow pen selects a passage without long press or ink', (t) async {
+    final api = _NotebookAsideApi((sheet()..cards.add(imported())).json());
+    final state = (await fixture.open(t, api, notebookId: _NotebookAsideApi.id)).currentState!;
+    final paragraph = t.renderObject<RenderParagraph>(find.byWidgetPredicate(
+      (w) => w is RichText && w.text.toPlainText() == line).first);
+    await selectRange(t, paragraph, 0, 7, kind: ui.PointerDeviceKind.stylus);
+    expect(state.document!.strokes, isEmpty);
+    expect(find.text('旁问'), findsOneWidget);
+    expect(find.text(l10n.studyAddAnnotation), findsOneWidget);
     await fixture.close(t);
   });
 
@@ -1616,7 +1628,7 @@ void main() {
 
   for (final doc in ['markdown', 'pdf']) {
     testWidgets(
-      'hand pans across $doc and arrow returns ownership to the reader',
+      'horizontal $doc drag pans and vertical drags respect actual scroll range',
       (t) async {
         final card = doc == 'pdf' ? pdf.pdf() : imported();
         final key = await fixture.open(
@@ -1637,7 +1649,7 @@ void main() {
         final where = origin + original.center + d.camera;
         await t.dragFrom(where, const Offset(0, -55));
         await t.pumpAndSettle();
-        expect(d.camera, const Offset(65, 45));
+        expect(d.camera, Offset(65, doc == 'markdown' ? 45 : -10));
         if (doc == 'markdown') {
           final scroller = find
               .descendant(

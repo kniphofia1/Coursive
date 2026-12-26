@@ -68,7 +68,7 @@ void main() {
     await fixture.close(t);
   });
 
-  testWidgets('stylus updates active tools without replacing the bars', (
+  testWidgets('stylus respects arrow selection and retains explicit brush settings', (
     t,
   ) async {
     final key = await fixture.open(t, fixture.FixtureApi(sheet().json()));
@@ -88,12 +88,20 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(select);
     await t.pumpAndSettle();
-    final workspace = t.renderObject(find.byKey(key));
-    final top = t.widget(tools), palette = t.widget(dock);
     expect(t.widget<IconButton>(select).isSelected, isTrue);
     expect(t.widget<IconButton>(width).isSelected, isFalse);
     expect(mark, findsNothing);
 
+    final arrow = await t.startGesture(t.getCenter(control('study-input')), kind: PointerDeviceKind.stylus);
+    await arrow.moveBy(const Offset(28, 4));
+    await arrow.up();
+    await t.pumpAndSettle();
+    expect(t.widget<IconButton>(select).isSelected, isTrue);
+    expect(key.currentState!.document!.strokes, isEmpty);
+    await t.tap(control('study-tool-pen'));
+    await t.pumpAndSettle();
+    final workspace = t.renderObject(find.byKey(key));
+    final top = t.widget(tools), palette = t.widget(dock);
     final pen = await t.startGesture(
       t.getCenter(control('study-input')),
       kind: PointerDeviceKind.stylus,

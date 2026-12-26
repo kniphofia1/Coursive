@@ -90,6 +90,11 @@ func mergeHomeState(ctx context.Context, tx *sql.Tx, in UserState) (bool, error)
 		if err != nil {
 			return false, err
 		}
+		if n > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE canvas_summary SET last_opened_at=max(last_opened_at,?) WHERE kind=? AND (canvas_id=? OR (lecture_id<>'' AND lecture_id=?))`, v.OpenedAt, v.Kind, v.ID, v.ID); err != nil {
+				return false, err
+			}
+		}
 		changed = changed || n > 0
 	}
 	for id, p := range in.CoursePrefs {

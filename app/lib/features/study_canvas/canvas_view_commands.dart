@@ -1,37 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'canvas_ports.dart';
-
-/// Called after the canvas has excluded text fields, material focus and
-/// active gestures. Brackets without Command leave citation navigation intact.
-bool canvasShortcut(
-  CanvasScope scope,
-  LogicalKeyboardKey key,
-  HardwareKeyboard keys,
-) {
-  if (keys.isAltPressed || scope.edits.textCard != null) return false;
-  final modified = keys.isControlPressed || keys.isMetaPressed;
-  final shift = keys.isShiftPressed;
-  if (modified) return false;
-  final actions = CanvasViewActions(scope);
-  if (shift && key == LogicalKeyboardKey.digit1) {
-    scope.viewport.fit();
-  } else if (!shift && key == LogicalKeyboardKey.keyF ||
-      shift && key == LogicalKeyboardKey.digit2) {
-    return actions.fitSelection();
-  } else if (!shift &&
-      (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0)) {
-    actions.actual();
-  } else if (!shift &&
-      (key == LogicalKeyboardKey.bracketLeft ||
-          key == LogicalKeyboardKey.bracketRight)) {
-    return actions.visit(key == LogicalKeyboardKey.bracketRight);
-  } else {
-    return false;
-  }
-  return true;
-}
 
 class CanvasViewActions {
   CanvasViewActions(this.scope);

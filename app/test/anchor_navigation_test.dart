@@ -221,15 +221,19 @@ void main() {
     expect(controller().offset, closeTo(before, .1));
     await fixture.close(t);
   });
-  testWidgets('stylus, cancellation, pointer movement and a second finger never follow a link', (t) async {
+  testWidgets('ink, cancellation, pointer movement and a second finger never follow a link', (t) async {
     final doc = (await fixture.open(t, chain())).currentState!.document!;
     final at = hit(t, 'Read Seed here', 'Seed');
+    await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+    await t.pumpAndSettle();
     for (final kind in [ui.PointerDeviceKind.stylus, ui.PointerDeviceKind.invertedStylus]) {
       final pen = await t.startGesture(at, kind: kind);
       await pen.up();
       await t.pumpAndSettle();
       expect(find.byKey(preview), findsNothing);
     }
+    await t.tap(find.byKey(const ValueKey('study-tool-select')));
+    await t.pumpAndSettle();
     final cancelled = await t.startGesture(at);
     await cancelled.cancel();
     final drag = await t.startGesture(at, kind: ui.PointerDeviceKind.mouse);

@@ -222,10 +222,6 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           onTapUp: canvasScope.tools.activeTool != StudyTool.select
               ? null
               : (details) {
-                  if (details.kind == PointerDeviceKind.stylus ||
-                      details.kind == PointerDeviceKind.invertedStylus) {
-                    return;
-                  }
                   update(() {
                     canvasScope.edits.selection
                       ..clear()
@@ -281,40 +277,18 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
       pinching: canvasScope.input.pdfPinching,
     );
 
-    // Hardware video stays on its own texture while playing.
-    final cachedInkScene = denseScene && d.inkPointCount >= 200000;
-    // Overview thumbnails are already lighter than an additional stage bitmap.
-    final worldPreview =
-        denseScene &&
-        widget.player?.playing != true &&
-        !canvasScope.media.localVideoKeys.values.any((k) => k.currentState?.isPlaying == true);
-    final freezeWorld = worldPreview && !canvasScope.viewport.visibility.overview;
-    final previewRatio = budget.previewRatio(stage.size, canvasScope.viewport.visibility.stageZoom);
     return _cameraTransform(
       d,
       stage,
-      CanvasPinchWorldPreview(
-        enabled: freezeWorld,
-        pinching: canvasScope.input.pinching,
-        panning: canvasScope.tools.activeTool == StudyTool.pan ? canvasScope.input.contacts.panning : null,
-        ratio: previewRatio,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            ..._worldLinks(d, stage),
-            for (final c in mounted)
-              _placedCard(
-                c,
-                stage,
-                overviewCard,
-                richCard,
-                freezeWorld || cachedInkScene ? null : budget,
-                retainReader: !worldPreview,
-              ),
-            for (final o in d.pluginsIn(stage)) pluginObject(o, stage, enabledPlugins.contains(o.pluginId)),
-            for (final preview in [false, true]) _worldInk(d, stage, budget, preview: preview),
-          ],
-        ),
+      Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (final c in mounted) if(c.isSection) _placedCard(c,stage,overviewCard,richCard),
+          ..._worldLinks(d, stage),
+          for (final c in mounted) if(!c.isSection) _placedCard(c, stage, overviewCard, richCard),
+          for (final o in d.pluginsIn(stage)) pluginObject(o, stage, enabledPlugins.contains(o.pluginId)),
+          for (final preview in [false, true]) _worldInk(d, stage, budget, preview: preview),
+        ],
       ),
     );
   }
@@ -351,44 +325,18 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     return cards;
   }
 
-  Widget _cardPreview(StudyCard c, Widget child, CanvasRasterBudget budget) {
-    if (!budget.enabled || !(const {'text', 'pdf', 'pdfdoc', 'conversation'}.contains(c.type))) {
-      return child;
-    }
-    final size = c.contentRect.size / c.contentScale;
-    // A zoomed-out card needs only its on-screen resolution. Freeze the
-    // raster scale for the gesture so each pointer sample can reuse it.
-    final ratio =
-        budget.pixelRatio *
-        math.min(1.0, (canvasScope.input.contacts.pinchZoom ?? document!.zoom) * c.contentScale);
-    final capture =
-        canvasScope.viewport.visibility.showsDetail(c) &&
-        c.visualBounds.overlaps(canvasScope.viewport.visibleWorld) &&
-        budget.reserveCard(size, ratio);
-    return ValueListenableBuilder<bool>(
-      valueListenable: canvasScope.input.pinching,
-      child: child,
-      builder: (_, pinching, body) =>
-          CanvasPinchCardPreview(active: capture && pinching, pixelRatio: ratio, child: body!),
-    );
-  }
-
   Widget _placedCard(
     StudyCard c,
     Rect stage,
     Widget Function(StudyCard) overviewCard,
     Widget Function(StudyCard) richCard,
-    CanvasRasterBudget? budget, {
-    required bool retainReader,
-  }) {
+  ) {
     final overview =
         !canvasScope.viewport.visibility.showCard(c) &&
         !runningAside(c) &&
         c.id != canvasScope.media.activeLocalVideo &&
         c != canvasScope.edits.textCard;
-    // Whole-world previews change parents at the overview boundary.
-    // Moving live readers through that transition stalls dense scenes.
-    final paper = retainReader && (c.type == 'pdfdoc' ? canvasScope.reader.inlinePDF : pdfPageCard(c));
+    final paper = c.type == 'pdfdoc' ? canvasScope.reader.inlinePDF : pdfPageCard(c);
     // Only keep readers already open on this stage. Crossing back during
     // the same gesture should not reopen each file or reset its scroll.
     final retain =
@@ -400,8 +348,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     if (overview && !retain) {
       child = overviewCard(c);
     } else {
-      final body = richCard(c);
-      child = _rotatedCard(c, budget == null ? body : _cardPreview(c, body, budget));
+      child = _rotatedCard(c, richCard(c));
       if (paper) {
         child = Stack(
           fit: StackFit.expand,
@@ -628,7 +575,6 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           canvasScope.bars.dropOutline(),
           if (canvasScope.desk.activeDeskDraft case final draft?) canvasScope.desk.deskOverlay(draft, d),
           if (canvasScope.desk.deskReading.isNotEmpty) canvasScope.desk.deskReadingOverlay(d),
-          CanvasHoldCue(at: canvasScope.input.contacts.holdCue),
           _isolateUpdates(_editingControls(d)),
           if (!canvasScope.transfer.snapshotting) _isolateUpdates(WidgetScreenLayer(canvasScope)),
           if (!canvasScope.edits.selectionToolbarDocked) canvasScope.edits.selectionToolbar(),
@@ -664,7 +610,15 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           actions = null;
         }
         if (card != null && canvasScope.edits.transformSession == null) {
-          actions ??= canvasScope.edits.cardSelectionBar(card);
+          actions ??= KeyedSubtree(key:canvasScope.edits.cardActionsKey,
+            child:canvasScope.edits.selectionBar(directCard:card));
+        }
+        if (card == null && direct && !canvasScope.edits.selectionReady &&
+            canvasScope.edits.transformSession == null &&
+            (canvasScope.edits.selection.isNotEmpty || canvasScope.edits.detail.strokeIds.isNotEmpty)) {
+          actions = KeyedSubtree(key:canvasScope.edits.cardActionsKey,child:canvasScope.edits.selectionBar());
+        } else if (card == null) {
+          actions = null;
         }
         return Stack(
           fit: StackFit.expand,
@@ -761,6 +715,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     }
 
     return ValueListenableBuilder<int>(
+      key: const ValueKey('study-world'),
       valueListenable: canvasScope.viewport.visibility.revision,
       builder: buildWorld,
     );

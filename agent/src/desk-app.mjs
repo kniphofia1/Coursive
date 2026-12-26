@@ -1,3 +1,4 @@
+import {validateWidgetProposal} from "./widget-proposal.mjs";
 import {randomUUID,createHash} from "node:crypto";
 import {policy} from "./tool-registry/index.mjs";
 import {setTimeout as delay} from "node:timers/promises";
@@ -45,11 +46,7 @@ export function appDeskClient(directory=join(process.env.XDG_DATA_HOME||join(hom
  }
  async function invoke(name,args,signal){
   if(name==="propose" && Array.isArray(args.operations)){
-   for(const op of args.operations){
-    if((op?.op==="add_widget_card" || op?.op==="update" && ["html","svg"].includes(op.format) && op.text!==undefined) && (!["html","svg"].includes(op.format) || typeof op.text!=="string" || !op.text.trim() || Buffer.byteLength(op.text)>256*1024)){
-     throw Error("图卡需要 HTML 或 SVG 源码，最多 256 KiB");
-    }
-   }
+   for(const op of args.operations)validateWidgetProposal(op);
   }
   const old=deskTools.some(t=>t.name===name);
   if(!old&&!appTools.some(t=>t.name===name))throw Error("未知的本机工具");

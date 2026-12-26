@@ -172,7 +172,7 @@ void main() {
               find.byType(PopupMenuItem<String>),
             )
             .where((item) => item.value != null)
-            .map((item) => item.value!)
+            .map((item) => item.value!.replaceFirst('canvas/', ''))
             .toList(),
       );
       await t.tap(find.text('新建空白画布'));

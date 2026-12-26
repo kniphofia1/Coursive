@@ -1,4 +1,5 @@
 import 'canvas_config.dart';
+import 'canvas_actions.dart';
 import 'canvas_ports.dart';
 import '../../l10n/l10n.dart';
 
@@ -12,18 +13,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'study_document.dart';
-import 'study_interaction_widgets.dart';
 import 'study_selection_geometry.dart';
 import 'study_transform.dart';
 
 mixin StudyCardActions on EditingBase {
   static const _overviewTarget = 44.0;
-  static const _overviewSize = Size(_overviewTarget * 2 + 1, _overviewTarget);
+  static const _overviewSize = Size(_overviewTarget * 2, _overviewTarget);
 
   @override
   Rect? overviewActionRect(StudyDocument d, StudyCard card) {
     final bounds = card.visualBounds;
-    if (canvasScope.viewport.visibility.showsDetail(card) ||
+    if (card.isSection || canvasScope.viewport.visibility.showsDetail(card) ||
         canvasScope.scene.runningAside(card) ||
         card == textCard ||
         !card.onCanvas ||
@@ -51,15 +51,9 @@ mixin StudyCardActions on EditingBase {
 
   @override
   Widget overviewActions(StudyDocument d, StudyCard card) {
-    Widget action(IconData icon, String label, VoidCallback run) => SizedBox.square(
-      dimension: _overviewTarget,
-      child: IconButton(
-        tooltip: label,
-        padding: EdgeInsets.zero,
-        icon: Icon(icon, size: 19, color: chrome.paperInk),
-        onPressed: run,
-      ),
-    );
+    final r=canvasActions(canvasScope);
+    final controls=[for(final a in r.actions) if(a.id=='canvas/center'||a.id=='canvas/read') a];
+    if(controls.isEmpty)return const SizedBox.shrink();
     return AnimatedBuilder(
       animation: canvasScope.viewport.cameraRevision,
       builder: (_, child) {
@@ -78,17 +72,11 @@ mixin StudyCardActions on EditingBase {
           shadowColor: chrome.shadow,
           child: Row(
             children: [
-              action(
-                Icons.center_focus_strong_rounded,
-                l10n.studyCenterCard,
-                () => canvasScope.viewport.centerCard(card),
-              ),
-              SizedBox(width: 1, height: 18, child: ColoredBox(color: chrome.line)),
-              action(
-                Icons.open_in_full_rounded,
-                l10n.studyOpenMaterial,
-                () => canvasScope.reader.openMaterialReader(card),
-              ),
+              for(final a in controls)
+                SizedBox.square(dimension:_overviewTarget,child:IconButton(
+                  tooltip:a.label,padding:EdgeInsets.zero,icon:Icon(a.icon,size:19,color:chrome.paperInk),
+                  onPressed:()=>unawaited(r.execute(a.id)),
+                )),
             ],
           ),
         ),
@@ -96,67 +84,10 @@ mixin StudyCardActions on EditingBase {
     );
   }
 
-  @override
-  List<Widget> cardSelectionActions(StudyCard card) {
-    final d = document!;
-    final busy = selectionBusy || canvasScope.repository.importing;
-    final destination = !busy && d.editable(d.activeLayer);
-    final editable = !busy && d.canTransformCard(card);
-    final recordingId = (card.type == 'video' || card.type == 'lecture')
-        ? canvasScope.media.lectureLinks.recordingId(card)
-        : '';
-    final handouts = recordingId.isEmpty
-        ? const <StudyCard>[]
-        : canvasScope.media.lectureLinks.relatedDocuments(recordingId);
-    final removable = !busy && d.canRemoveCard(card);
-    return [
-      if (handouts.isNotEmpty)
-        CanvasBarAction(
-          icon: Icons.menu_book_outlined,
-          tooltip: l10n.handoutRelated,
-          onPressed: () => canvasScope.media.locateDocument(handouts),
-        ),
-      if (editable && destination && card.type == 'image' && card.path.isNotEmpty)
-        CanvasBarAction(
-          icon: Icons.crop_rounded,
-          tooltip: l10n.studyCropRectangle,
-          onPressed: () => selectionJob(() => _cropCardImage(card, free: false)),
-        ),
-      if (editable && destination && card.type == 'image' && card.path.isNotEmpty)
-        CanvasBarAction(
-          icon: Icons.gesture_rounded,
-          tooltip: l10n.studyCropFreehand,
-          onPressed: () => selectionJob(() => _cropCardImage(card, free: true)),
-        ),
-      if (!busy && d.editable(card.layer))
-        CanvasBarAction(
-          icon: card.positionLocked ? Icons.lock_open_outlined : Icons.lock_outline,
-          tooltip: card.positionLocked ? l10n.studyUnlockPosition : l10n.studyLockPosition,
-          onPressed: () {
-            d.checkpoint();
-            card.positionLocked = !card.positionLocked;
-            d.changed();
-          },
-        ),
-      if (removable)
-        CanvasBarAction(
-          icon: Icons.delete_outline_rounded,
-          tooltip: l10n.commonDelete,
-          color: chrome.danger,
-          onPressed: deleteSelection,
-        ),
-    ];
-  }
-
-  @override
-  Widget cardSelectionBar(StudyCard card) => KeyedSubtree(
-    key: cardActionsKey,
-    child: selectionBar(directCard: card),
-  );
-
   // Crop original image pixels independently of the card's canvas transform.
   // A new asset preserves the source image and ink that references its frame.
-  Future<void> _cropCardImage(StudyCard card, {required bool free}) async {
+  @override
+  Future<void> cropCardImage(StudyCard card, {required bool free}) async {
     final d = document!, edit = d.edit;
     checkSelectionEdit(d, edit);
     final bytes = await widget.api.studyImageBytes(card.path);

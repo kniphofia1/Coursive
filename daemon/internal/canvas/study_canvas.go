@@ -42,8 +42,15 @@ type StudyCamera struct {
 	Z float64 `json:"z"`
 }
 
+type StudySection struct {
+	Color uint32 `json:"color"`
+}
+
 type StudyObject struct {
-	MediaRef *MediaRef `json:"media_ref,omitempty"`
+	Section   *StudySection `json:"section,omitempty"`
+	SectionID string        `json:"section_id,omitempty"`
+	Portal    string        `json:"portal,omitempty"`
+	MediaRef  *MediaRef     `json:"media_ref,omitempty"`
 	// Store extension records verbatim, including fields from newer peers.
 	AnchorLinks     []json.RawMessage        `json:"anchor_links,omitempty"`
 	TermScope       string                   `json:"term_scope,omitempty"`
@@ -252,6 +259,9 @@ func ValidateStudyMaterials(d StudyDocument, root *os.Root, dir string, standalo
 		return errors.Is(err, os.ErrNotExist) || err == nil && st.Mode().IsRegular()
 	}
 	for _, a := range d.Objects {
+		if a.Section != nil && (a.Type != "text" || a.SectionID != "" || a.Portal != "") || a.SectionID != "" && !ValidStudyID(a.SectionID) || a.Portal != "" && (a.Type != "text" || len(a.Portal) > 4096 || !strings.HasPrefix(a.Portal, "coursive://canvas/")) {
+			return invalid("分区或引用卡")
+		}
 		if a.Type != "widget" && a.Format != "" && (a.Type != "text" || (a.Format != "text" && a.Format != "markdown")) {
 			return invalid("卡片文字格式")
 		}
@@ -628,6 +638,7 @@ func (l *Service) saveStudyDecision(ctx context.Context, r *os.Root, dir, id str
 		return d, e
 	}
 	d.BaseHash = v.Token
+	l.published(r, boardMeta.ID, &d)
 	if l.PublishInk != nil {
 		scope := boardMeta.ID
 		if delta := InkChanges(old, d); len(delta) > 0 {

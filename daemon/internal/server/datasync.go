@@ -96,6 +96,9 @@ func (s *Server) DataArrived(ctx context.Context, scope datasync.RefreshScope) d
 			if r, err = os.OpenRoot(s.Lib.Root); err == nil {
 				err = s.Lib.Native.Refresh(r)
 				r.Close()
+				if err == nil {
+					err = s.Lib.ReconcileSummaries(ctx, false, nil)
+				}
 			}
 		}
 		if err != nil {

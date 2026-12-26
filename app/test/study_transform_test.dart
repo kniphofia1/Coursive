@@ -7,7 +7,7 @@ import 'package:coursive/features/study_canvas/canvas_arrangement.dart';
 import 'package:coursive/features/study_canvas/study_arrangement.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/features/study_canvas/study_transform.dart';
-import 'package:coursive/features/study_canvas/study_input_router.dart';
+import 'package:coursive/features/study_canvas/canvas_pointer_policy.dart';
 
 void main() {
   double rad(double n) => n * math.pi / 180;
@@ -351,47 +351,31 @@ void main() {
     final read = StudyDocument.fromJson(json);
     expect(read.cards.single.contentScale, 1);
   });
-  test('pen contact writes on card titles and content', () {
-    StudyContactOwner route(
-      PointerDeviceKind k, {
-      bool header = false,
-      bool reading = false,
-      bool paper = false,
-      bool lasso = false,
-    }) => studyContactOwner(
-      kind: k,
-      header: header,
-      reading: reading,
-      paper: paper,
-      inkTool: false,
-      lasso: lasso,
-    );
-    for (final kind in [
-      PointerDeviceKind.stylus,
-      PointerDeviceKind.invertedStylus,
-    ]) {
-      expect(route(kind, header: true), StudyContactOwner.ink);
-    }
-    expect(
-      route(PointerDeviceKind.stylus, reading: true),
-      StudyContactOwner.ink,
-    );
-    expect(
-      route(PointerDeviceKind.stylus, paper: true),
-      StudyContactOwner.paper,
-    );
-    expect(
-      route(PointerDeviceKind.touch, header: true),
-      StudyContactOwner.card,
-    );
-    expect(
-      route(PointerDeviceKind.touch, reading: true),
-      StudyContactOwner.reading,
-    );
-    expect(route(PointerDeviceKind.touch), StudyContactOwner.camera);
-    expect(
-      route(PointerDeviceKind.stylus, lasso: true),
-      StudyContactOwner.selection,
-    );
-  });
+  for (final tool in StudyTool.values) {
+    test('canvas contact ownership for $tool', () {
+      final policy = CanvasPointerPolicy(tool);
+      expect(policy.resolve(kind:PointerDeviceKind.touch),StudyContactOwner.camera);
+      expect(policy.resolve(kind:PointerDeviceKind.touch, reading:true),StudyContactOwner.reading);
+      expect(policy.resolve(kind:PointerDeviceKind.touch, header:true),
+        tool==StudyTool.select?StudyContactOwner.card:StudyContactOwner.camera);
+      for(final kind in CanvasPointerPolicy.pens){
+        final blank = switch(tool){
+          StudyTool.pan || StudyTool.select => StudyContactOwner.camera,
+          StudyTool.region => StudyContactOwner.selection,
+          _ => StudyContactOwner.ink,
+        };
+        expect(policy.resolve(kind:kind),blank);
+        expect(policy.resolve(kind:kind,reading:true),switch(tool){
+          StudyTool.pan || StudyTool.select=>StudyContactOwner.reading,
+          _=>blank,
+        });
+        expect(policy.resolve(kind:kind,paper:true),switch(tool){
+          StudyTool.pan || StudyTool.select=>StudyContactOwner.reading,
+          StudyTool.region=>StudyContactOwner.selection,
+          _=>StudyContactOwner.paper,
+        });
+        expect(policy.resolve(kind:kind,header:true),tool==StudyTool.select?StudyContactOwner.card:blank);
+      }
+    });
+  }
 }

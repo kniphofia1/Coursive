@@ -8,6 +8,11 @@ class MainFlutterWindow: NSWindow {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    FlutterMethodChannel(name: "coursive/clipboard", binaryMessenger: flutterViewController.engine.binaryMessenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "hasClipboardContent" else { result(FlutterMethodNotImplemented); return }
+        result(!(NSPasteboard.general.types ?? []).isEmpty)
+      }
     registerCovers(flutterViewController.engine.binaryMessenger)
     CanvasLinks.register(flutterViewController.engine.binaryMessenger)
     RegisterGeneratedPlugins(registry: flutterViewController)

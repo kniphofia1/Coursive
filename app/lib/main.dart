@@ -9,6 +9,8 @@ import 'core/desktop_window.dart';
 import 'app.dart';
 import 'core/activity_tracker.dart';
 import 'core/app_state.dart';
+import 'core/home_snapshot.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/deep_links.dart';
 import 'core/background_work.dart';
 import 'core/daemon_service.dart';
@@ -28,12 +30,13 @@ import 'theme/prefs.dart';
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
-  await DesktopWindow.initialize();
-  final prefs = await UiPrefs.load();
-  final profile = await UserProfile.load();
   final daemon = DaemonService();
   unawaited(daemon.start());
-  final app = AppState(daemon);
+  final (prefs, profile, store, _) = await (
+    UiPrefs.load(), UserProfile.load(), SharedPreferences.getInstance(),
+    DesktopWindow.initialize(),
+  ).wait;
+  final app = AppState(daemon, home: HomeSnapshot(store));
   profile.bind(app);
   unawaited(app.init());
   ActivityTracker.bind(app);

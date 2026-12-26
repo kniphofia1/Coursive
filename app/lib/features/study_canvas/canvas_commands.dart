@@ -7,67 +7,26 @@ import '../../l10n/l10n.dart';
 import 'canvas_card_search.dart';
 import 'canvas_dynamics.dart' show centeredCardView;
 import 'canvas_ports.dart';
-import 'canvas_view_commands.dart';
+import 'canvas_actions.dart';
+import '../../core/reference_navigation.dart';
+import '../../core/study_reference.dart';
+import '../../core/ui_slots.dart';
+
+import 'package:provider/provider.dart';
 
 typedef _Command = ({
+  String id,
   String name,
   String shortcut,
+  String? reason,
   IconData icon,
   VoidCallback run,
 });
 
-extension _CommandList on CanvasViewActions {
-  List<_Command> get commands => [
-    (
-      name: l10n.studyFit,
-      shortcut: 'Shift + 1',
-      icon: Icons.fit_screen_outlined,
-      run: viewport.fit,
-    ),
-    if (scope.edits.boundsOfSelection() != null ||
-        scope.edits.regionSelection != null)
-      (
-        name: l10n.studyCanvasFocus,
-        shortcut: 'F / Shift + 2',
-        icon: Icons.center_focus_strong,
-        run: fitSelection,
-      ),
-    (
-      name: l10n.studyCanvasActual,
-      shortcut: '0',
-      icon: Icons.zoom_in_map,
-      run: actual,
-    ),
-    (
-      name: l10n.studyCanvasPrevious,
-      shortcut: '[',
-      icon: Icons.arrow_back,
-      run: () => visit(false),
-    ),
-    (
-      name: l10n.studyCanvasNext,
-      shortcut: ']',
-      icon: Icons.arrow_forward,
-      run: () => visit(true),
-    ),
-    (
-      name: l10n.studyZoomIn,
-      shortcut: '+',
-      icon: Icons.add,
-      run: () => viewport.zoomBy(1.2),
-    ),
-    (
-      name: l10n.studyZoomOut,
-      shortcut: '−',
-      icon: Icons.remove,
-      run: () => viewport.zoomBy(1 / 1.2),
-    ),
-  ];
-}
-
 Future<void> openCanvasCommands(
   CanvasScope scope, {
   bool cardsOnly = false,
+  bool extensionsOnly = false,
 }) async {
   final d = scope.document;
   if (d == null ||
@@ -84,34 +43,94 @@ Future<void> openCanvasCommands(
       scope.viewport.size.height;
   final choice = await showDialog<VoidCallback>(
     context: context,
-    builder: (_) => _Palette(
-      cardsOnly ? const [] : CanvasViewActions(scope).commands,
-      (query) => scope.mounted && identical(scope.document, d)
-          ? search.find(query)
-          : const [],
-      (id) {
-        final card = d.cardById(id);
-        if (card != null && card.onCanvas && d.visible(card.layer)) {
-          scope.viewport.visibility.revealSearchHit(d, card);
-          // A dialog can pop before the software keyboard retracts. Restore
-          // only height actually lost to that keyboard, never a resized window.
-          final height = view.physicalSize.height / view.devicePixelRatio;
-          final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
-          final lost = (height - chromeHeight - scope.viewport.size.height)
-              .clamp(0.0, keyboard);
-          if (lost == 0) {
-            scope.viewport.centerCard(card);
-            return;
+    builder: (ctx) {
+      ctx.watch<UiSlotRegistry?>();
+      final registry = canvasActions(scope);
+      return _Palette(
+        [
+          if (!cardsOnly)
+            for (final a in registry.actions)
+              if (!extensionsOnly ||
+                  a.extension ||
+                  a.id.startsWith('canvas/locate-') ||
+                  a.id.startsWith('canvas/download-') ||
+                  a.id.startsWith('canvas/remove-'))
+                (
+                  id: a.id,
+                  name: a.label,
+                  shortcut: a.shortcut,
+                  reason: a.disabled,
+                  icon: a.icon,
+                  run: () {
+                    unawaited(registry.execute(a.id));
+                  },
+                ),
+        ],
+        cardsOnly,
+        extensionsOnly,
+        (query) async {
+          final rows = await scope.widget.api.listCanvases(
+            query: query,
+            limit: 24,
+          ) as List;
+          return [
+            for (final row in rows.whereType<Map>())
+              if (row['id'] is String && row['id'] != scope.widget.canvasId)
+                (
+                  id: 'canvas/jump-${row['id']}',
+                  name: '${l10n.canvasJump} · ${row['title']}',
+                  shortcut: '',
+                  reason: null,
+                  icon: Icons.dashboard_outlined,
+                  run: () {
+                    if (scope.mounted) {
+                      openRef(
+                        scope.context,
+                        LibraryRef(
+                          Uri(
+                            scheme: 'coursive',
+                            host: 'canvas',
+                            pathSegments: [row['id']],
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                ),
+          ];
+        },
+        (query) => scope.mounted && identical(scope.document, d)
+            ? search.find(query)
+            : const [],
+        (id) {
+          final card = d.cardById(id);
+          if (card != null && card.onCanvas && d.visible(card.layer)) {
+            scope.viewport.visibility.revealSearchHit(d, card);
+            // A dialog can pop before the software keyboard retracts. Restore
+            // only height actually lost to that keyboard, never a resized window.
+            final height = view.physicalSize.height / view.devicePixelRatio;
+            final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+            final lost = (height - chromeHeight - scope.viewport.size.height)
+                .clamp(0.0, keyboard);
+            if (lost == 0) {
+              scope.viewport.centerCard(card);
+              return;
+            }
+            final area = scope.evidence.openArea();
+            final target = centeredCardView(
+              card.visualBounds,
+              Rect.fromLTRB(
+                area.left,
+                area.top,
+                area.right,
+                area.bottom + lost,
+              ),
+            );
+            if (target != null) scope.viewport.flyTo(target.$1, target.$2);
           }
-          final area = scope.evidence.openArea();
-          final target = centeredCardView(
-            card.visualBounds,
-            Rect.fromLTRB(area.left, area.top, area.right, area.bottom + lost),
-          );
-          if (target != null) scope.viewport.flyTo(target.$1, target.$2);
-        }
-      },
-    ),
+        },
+      );
+    },
   );
   if (scope.mounted &&
       identical(scope.document, d) &&
@@ -123,7 +142,16 @@ Future<void> openCanvasCommands(
 }
 
 class _Palette extends StatefulWidget {
-  const _Palette(this.commands, this.search, this.center);
+  const _Palette(
+    this.commands,
+    this.cardsOnly,
+    this.extensionsOnly,
+    this.canvases,
+    this.search,
+    this.center,
+  );
+  final bool cardsOnly, extensionsOnly;
+  final Future<List<_Command>> Function(String) canvases;
   final List<_Command> commands;
   final List<CanvasCardHit> Function(String) search;
   final ValueChanged<String> center;
@@ -138,7 +166,14 @@ class _PaletteState extends State<_Palette> {
   late List<CanvasCardHit> cards;
   int index = 0;
   int get count => commands.length + cards.length;
-  bool get cardsOnly => widget.commands.isEmpty;
+  bool get cardsOnly => widget.cardsOnly;
+  Timer? _debounce;
+  int _version = 0;
+  @override
+  void didUpdateWidget(_Palette oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _filter(_query.text);
+  }
 
   @override
   void initState() {
@@ -148,6 +183,7 @@ class _PaletteState extends State<_Palette> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     _scroll.dispose();
     super.dispose();
@@ -165,7 +201,23 @@ class _PaletteState extends State<_Palette> {
               item.shortcut.split('/').any((key) => _compact(key) == needle),
         )
         .toList();
-    cards = cardsOnly || needle.isNotEmpty ? widget.search(input) : const [];
+    cards = !widget.extensionsOnly && (cardsOnly || needle.isNotEmpty)
+        ? widget.search(input)
+        : const [];
+    final token = ++_version;
+    _debounce?.cancel();
+    if (!cardsOnly && !widget.extensionsOnly && needle.isNotEmpty) {
+      _debounce = Timer(const Duration(milliseconds: 140), () async {
+        try {
+          final rows = await widget.canvases(input);
+          if (mounted && token == _version) {
+            setState(() => commands = [...commands, ...rows]);
+          }
+        } catch (_) {
+          /* Local matches remain usable offline. */
+        }
+      });
+    }
     index = 0;
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
@@ -173,7 +225,7 @@ class _PaletteState extends State<_Palette> {
   void _pick(int i) {
     if (i < 0 || i >= count) return;
     if (i < commands.length) {
-      Navigator.pop(context, commands[i].run);
+      if (commands[i].reason == null) Navigator.pop(context, commands[i].run);
     } else {
       final id = cards[i - commands.length].id;
       final center = widget.center;
@@ -271,6 +323,8 @@ class _PaletteState extends State<_Palette> {
                             : null;
                         final title = item?.name ?? hit!.title;
                         return ListTile(
+                          key: item == null ? null : ValueKey(item.id),
+                          enabled: item?.reason == null,
                           dense: true,
                           selected: i == index,
                           selectedTileColor: Theme.of(context)
@@ -285,7 +339,13 @@ class _PaletteState extends State<_Palette> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: hit == null || hit.snippet.isEmpty
+                          subtitle: item?.reason != null
+                              ? Text(
+                                  item!.reason!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              : hit == null || hit.snippet.isEmpty
                               ? null
                               : Text(
                                   hit.snippet,

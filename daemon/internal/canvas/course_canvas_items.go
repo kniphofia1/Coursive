@@ -152,6 +152,8 @@ func (l *Service) PlaceCourseItems(ctx context.Context, id string, items CourseC
 			}
 			return nil, err
 		}
+	} else if previous != nil {
+		l.published(root, ref.id, &doc)
 	}
 	return ids, nil
 }

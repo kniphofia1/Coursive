@@ -1129,6 +1129,93 @@ class AppLocalizationsZh extends AppLocalizations {
   String get studyCanvasHeight => '统一高度';
 
   @override
+  String get canvasEdit => '编辑';
+
+  @override
+  String get canvasOrganize => '组织与排版';
+
+  @override
+  String get canvasLearn => '学习与引用';
+
+  @override
+  String get canvasExtra => '更多与扩展';
+
+  @override
+  String get canvasFlow => '横向流程';
+
+  @override
+  String get canvasVertical => '纵向流程';
+
+  @override
+  String get canvasCompare => '左右对照';
+
+  @override
+  String get canvasWorkbench => '教学工作台';
+
+  @override
+  String get canvasLinkCopy => '复制卡片链接';
+
+  @override
+  String get canvasCut => '剪切';
+
+  @override
+  String get canvasCopyTo => '复制到其他画布…';
+
+  @override
+  String get canvasMoveTo => '移动到其他画布…';
+
+  @override
+  String get canvasCreatePortal => '创建引用卡';
+
+  @override
+  String get canvasSection => '创建分区';
+
+  @override
+  String get canvasSplit => '拆分为子画布';
+
+  @override
+  String get canvasInvalidPortal => '引用的卡片已删除或不可用';
+
+  @override
+  String get canvasCycle => '引用形成循环';
+
+  @override
+  String get canvasPluginError => '该插件暂时不可用';
+
+  @override
+  String get canvasNeedGroup => '至少选择两个可移动对象';
+
+  @override
+  String get canvasNewSection => '新分区';
+
+  @override
+  String get canvasJump => '前往画布';
+
+  @override
+  String get canvasPasteEmpty => '剪贴板没有可粘贴的内容';
+
+  @override
+  String get canvasCopyDone => '已复制';
+
+  @override
+  String get canvasPendingCut => '粘贴成功后将移除源卡片';
+
+  @override
+  String get canvasMovePartial => '目标已保存，源画布有变化，已保留原件';
+
+  @override
+  String get canvasBusy => '请等待当前操作完成';
+
+  @override
+  String get canvasPluginMore => '查看全部扩展';
+
+  @override
+  String get canvasSectionOpen => '展开分区';
+
+  @override
+  String get canvasSectionClose => '折叠分区';
+
+  @override
   String get studyCanvasGrid => '整理为网格';
 
   @override
@@ -11217,6 +11304,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get widgetStop => '停止演示';
+
+  @override
+  String get widgetScriptError => '演示脚本出错。可打开源码检查。';
+
+  @override
+  String get widgetOverflow => '内容超出卡片宽度。请拉宽卡片。';
 
   @override
   String get widgetInvalid => '无法安全显示此图卡';

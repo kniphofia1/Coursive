@@ -1,5 +1,5 @@
 import 'package:coursive/features/study_canvas/study_document.dart';
-import 'package:coursive/features/study_canvas/study_input_router.dart';
+import 'package:coursive/features/study_canvas/canvas_pointer_policy.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +31,39 @@ ScrollPosition scroll(WidgetTester t) => t
     .position;
 
 void main() {
+  for (final tool in ['pan', 'select', 'pen', 'eraser']) {
+    testWidgets('$tool routes short reader drags to the canvas', (t) async {
+      final card = reader()..text = 'short';
+      final key = await fixture.open(t, fixture.FixtureApi((sheet()..cards.add(card)).json()));
+      await t.tap(find.byKey(ValueKey('study-tool-$tool')));
+      await t.pumpAndSettle();
+      final d = key.currentState!.document!;
+      final at = origin(t) + card.rect.center;
+      await t.dragFrom(at, const Offset(0, -68));
+      await t.pumpAndSettle();
+      expect(d.camera.dy, lessThan(-40));
+      expect(d.cards.single.rect, card.rect);
+      expect(d.strokes, isEmpty);
+      await fixture.close(t);
+    });
+  }
+
+  testWidgets('pan lets fingers scroll a long reader and moves the canvas horizontally', (t) async {
+    final key = await fixture.open(t, fixture.FixtureApi((sheet()..cards.add(reader())).json()));
+    await t.tap(find.byKey(const ValueKey('study-tool-pan')));
+    await t.pumpAndSettle();
+    final d = key.currentState!.document!;
+    final at = origin(t) + reader().rect.center;
+    await t.dragFrom(at, const Offset(0, -108));
+    await t.pumpAndSettle();
+    expect(scroll(t).pixels, greaterThan(0));
+    expect(d.camera, Offset.zero);
+    await t.dragFrom(at, const Offset(90, 0));
+    await t.pumpAndSettle();
+    expect(d.camera.dx, greaterThan(60));
+    await fixture.close(t);
+  });
+
   testWidgets('pinch restores the visible selection after a blank touch', (
     t,
   ) async {
@@ -140,6 +173,8 @@ void main() {
           fixture.FixtureApi((sheet()..cards.add(reader())).json()),
         );
         final d = key.currentState!.document!, base = origin(t);
+        await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+        await t.pumpAndSettle();
         final old = d.cards.single.rect;
         final start = switch (surface) {
           'header' => old.topLeft + const Offset(120, 18),
@@ -218,6 +253,8 @@ void main() {
       fixture.FixtureApi((sheet()..cards.add(reader())).json()),
     );
     final d = key.currentState!.document!, base = origin(t);
+    await t.tap(find.byKey(const ValueKey('study-tool-pen')));
+    await t.pumpAndSettle();
     final at = base + reader().rect.center;
     scroll(t).jumpTo(18);
     final a = await t.startGesture(at);
@@ -416,7 +453,7 @@ void main() {
         const Offset(0, -52),
       );
       await t.pumpAndSettle();
-      expect(d.camera, camera);
+      expect(d.camera, scale < .3 ? camera - const Offset(0, 52) : camera);
       expect(
         (d.cards.single.rect.topLeft -
                 old.topLeft -

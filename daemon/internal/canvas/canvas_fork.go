@@ -73,21 +73,35 @@ func (l *Service) ForkCard(ctx context.Context, dstID, srcID, cardID string) (Fo
 	if err != nil {
 		return out, err
 	}
+	if err = l.finishFork(ctx, root, dstID, srcID, dst, &card, files, map[string]string{}); err != nil {
+		return out, err
+	}
+	card.SectionID = ""
+	out.Objects, out.Strokes = []StudyObject{card}, strokes
+	return out, nil
+}
+
+func (l *Service) finishFork(ctx context.Context, root *os.Root, dstID, srcID, dst string, card *StudyObject, files []forkFile, copied map[string]string) error {
 	g := l.Native.Snapshot()
 	from, to := g.Canvases[srcID], g.Canvases[dstID]
-	copied := map[string]string{}
+
 	for _, p := range []*string{&card.Path, &card.Source} {
 		if !strings.HasPrefix(*p, "materials/") {
 			continue
 		}
 		m, e := g.ResolveMaterial(from.ID, *p)
 		if e != nil {
-			return out, e
+			return e
 		}
 		if from.SpaceID == to.SpaceID {
 			continue
 		}
 		if next, ok := copied[*p]; ok {
+			file, e := l.Native.Snapshot().ResolveMaterial(to.ID, next)
+			if e != nil {
+				return e
+			}
+			card.DocumentID = file.ID
 			*p = next
 			continue
 		}
@@ -95,23 +109,22 @@ func (l *Service) ForkCard(ctx context.Context, dstID, srcID, cardID string) (Fo
 		stage := space.Dir() + "/.incoming/" + StudyID()
 		defer vault.At(root).RemoveAll(stage)
 		if e = vault.Stage(ctx, root, g.Spaces[from.SpaceID].Dir()+"/"+m.Path, root, stage+"/source", portable.IsVideoFile(m.Path)); e != nil {
-			return out, e
+			return e
 		}
 		next, e := l.Native.AdoptMaterial(ctx, root, to.SpaceID, stage+"/source", path.Base(m.Path), m.Hash)
 		if e != nil {
-			return out, e
+			return e
 		}
 		copied[*p] = next.Path
 		*p = next.Path
 		card.DocumentID = next.ID
 	}
 	if len(files) > 0 {
-		if err = copyForkFiles(ctx, root, dst, files); err != nil {
-			return out, err
+		if err := copyForkFiles(ctx, root, dst, files); err != nil {
+			return err
 		}
 	}
-	out.Objects, out.Strokes = []StudyObject{card}, strokes
-	return out, nil
+	return nil
 }
 
 func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, cardID string) (StudyObject, []StudyStroke, []forkFile, string, error) {
@@ -139,10 +152,33 @@ func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, 
 	if i < 0 {
 		return fail(os.ErrNotExist)
 	}
-	card = d.Objects[i]
+	card, files, err := l.prepareCard(ctx, root, src, dst, d.Objects[i], d.Revision)
+	if err != nil {
+		return fail(err)
+	}
+	var strokes []StudyStroke
+	gestures := map[string]string{}
+	for _, s := range d.Strokes {
+		if s.Anchor != cardID {
+			continue
+		}
+		s.ID, s.Anchor, s.Points = StudyID(), card.ID, slices.Clone(s.Points)
+		if s.Gesture != "" {
+			if gestures[s.Gesture] == "" {
+				gestures[s.Gesture] = StudyID()
+			}
+			s.Gesture = gestures[s.Gesture]
+		}
+		strokes = append(strokes, s)
+	}
+	return card, strokes, files, dst.Dir, nil
+}
+
+func (l *Service) prepareCard(ctx context.Context, root *os.Root, src, dst canvasRef, card StudyObject, revision int64) (StudyObject, []forkFile, error) {
+	cardID := card.ID
 	notebook := dst.kind == "notebook"
 	card.ID, card.PositionLocked = StudyID(), false
-	card.Origin = &StudyOrigin{CanvasID: src.id, CardID: cardID, Revision: d.Revision, ForkedAt: time.Now().Unix()}
+	card.Origin = &StudyOrigin{CanvasID: src.id, CardID: cardID, Revision: revision, ForkedAt: time.Now().Unix()}
 	if card.Generation == "linked-note" && notebook || card.Generation == "lesson-note" {
 		if card.DocumentID != "" {
 			if n, err := l.Store.Note(ctx, card.DocumentID); err == nil {
@@ -162,11 +198,11 @@ func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, 
 	case "conversation":
 		_, dir, err := l.Native.Snapshot().Conversation(src.id, card.ConversationID)
 		if err != nil {
-			return fail(err)
+			return card, nil, err
 		}
 		conv, err := ReadStudyConversation(root, dir+"/tree.json", card.ConversationID)
 		if err != nil {
-			return fail(err)
+			return card, nil, err
 		}
 		var text strings.Builder
 		for _, turn := range conv.Turns {
@@ -175,7 +211,7 @@ func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, 
 		card.Text, card.ConversationID, card.Generation = strings.TrimSpace(text.String()), "", ""
 		FlattenCard(&card)
 	case "note", "explanation", "knowledge", "practice":
-		if notebook {
+		if notebook && !(card.Type == "practice" && card.Generation == "desk-quiz") {
 			FlattenCard(&card)
 		}
 	}
@@ -230,22 +266,7 @@ func (l *Service) prepareFork(ctx context.Context, root *os.Root, dstID, srcID, 
 		FlattenCard(&card)
 	}
 	card.PDFColumn, card.SourceLectureID, card.OriginalPath, card.Sources = "", "", "", nil
-	var strokes []StudyStroke
-	gestures := map[string]string{}
-	for _, s := range d.Strokes {
-		if s.Anchor != cardID {
-			continue
-		}
-		s.ID, s.Anchor, s.Points = StudyID(), card.ID, slices.Clone(s.Points)
-		if s.Gesture != "" {
-			if gestures[s.Gesture] == "" {
-				gestures[s.Gesture] = StudyID()
-			}
-			s.Gesture = gestures[s.Gesture]
-		}
-		strokes = append(strokes, s)
-	}
-	return card, strokes, files, dst.Dir, nil
+	return card, files, nil
 }
 
 // copyForkFiles publishes the copied files together.

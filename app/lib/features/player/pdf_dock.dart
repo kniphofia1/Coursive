@@ -8,7 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:path/path.dart' as path;
 
 import '../../l10n/l10n.dart';
-import '../../core/stylus_contact.dart';
+import '../study_canvas/canvas_pointer_policy.dart';
 import '../study_canvas/study_brush.dart';
 import 'dock_document.dart';
 import 'dock_sheet.dart';
@@ -118,13 +118,8 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   // Resolve the page above that boundary so a pen can always take over.
   void _down(PointerDownEvent e) {
     if (writing) return;
-    if (isPen(e)) {
-      widget.onPenDown?.call();
-    } else if (!_mouseInk ||
-        e.kind != PointerDeviceKind.mouse ||
-        e.buttons != kPrimaryButton) {
-      return;
-    }
+    if (!CanvasPointerPolicy.inkContact(e, _mouseInk)) return;
+    widget.onPenDown?.call();
     for (final sheet in _sheets) {
       final box = sheet.context.findRenderObject() as RenderBox?;
       if (box == null || !box.attached || !box.hasSize) continue;
@@ -138,11 +133,8 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   }
 
   Widget _inkSurface(Widget child) {
-    final devices = {
-      PointerDeviceKind.stylus,
-      PointerDeviceKind.invertedStylus,
-      if (_mouseInk) PointerDeviceKind.mouse,
-    };
+    final devices = CanvasPointerPolicy.inkDevices(_mouseInk);
+    if (devices.isEmpty) return child;
     return RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: {

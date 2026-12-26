@@ -46,6 +46,17 @@ StudyDocument scene({bool rotated = false}) {
     );
 }
 
+class _GridApi extends fixture.FixtureApi {
+  _GridApi(super.doc);
+  @override
+  Future<Map> layoutCanvas(String id, Map<String,dynamic> body) async {
+    expect(body['mode'],'grid');
+    expect((body['items'] as List).map((c)=>c['id']),['c0','c1']);
+    expect((body['obstacles'] as List).length,2);
+    return {'c0':{'x':190,'y':190},'c1':{'x':502,'y':190}};
+  }
+}
+
 void main() {
   test(
     'free stroke chunks share one transform and one reversible history step',
@@ -110,8 +121,10 @@ void main() {
     await t.pump();
     await region.up();
     await t.pumpAndSettle();
-    final menu = find.byKey(const ValueKey('canvas-arrange-menu'));
+    final menu = find.byKey(const ValueKey('study-selection-actions'));
     await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('顶对齐'));
     await t.pumpAndSettle();
     await t.tap(find.text('顶对齐'));
     await t.pumpAndSettle();
@@ -226,10 +239,6 @@ void main() {
             closeTo(frames[2].top - frames[1].bottom, 1e-6),
           );
         }
-        if (action == Arrangement.grid) {
-          expect(frames[0].top, closeTo(frames[1].top, 1e-6));
-          expect(frames[0].left, closeTo(frames[2].left, 1e-6));
-        }
         expect(d.debugUndoDepth, 1);
         await d.undo();
         expect(d.cards.map((c) => c.rect), original);
@@ -244,7 +253,7 @@ void main() {
     'desktop box preview is local, Shift toggles, grid tap commits once',
     (t) async {
       final source = scene();
-      final key = await fixture.open(t, fixture.FixtureApi(source.json()));
+      final key = await fixture.open(t, _GridApi(source.json()));
       final d = key.currentState!.document!;
       final origin = t.getTopLeft(find.byKey(const ValueKey('study-input')));
       await t.tap(find.byKey(const ValueKey('study-tool-select')));

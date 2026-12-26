@@ -91,6 +91,9 @@ class MainActivity : FlutterActivity() {
 
     private fun onAndroid(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "hasClipboardContent" -> result.success(
+                getSystemService(android.content.ClipboardManager::class.java)?.hasPrimaryClip() == true
+            )
             "pickBackup" -> materials.pick(call, result, backup = true)
             "pickCanvasMaterials" -> materials.pick(call, result)
             "nextMaterialChunk" -> materials.next(call.argument<String>("id")!!, result)

@@ -100,10 +100,20 @@ class StudyCardTransform {
   }
 }
 
+Set<String> sectionGraph(StudyDocument d,Set<String> ids) {
+  if(!d.hasSections || !ids.any((id)=>d.cardById(id)?.isSection==true))return ids;
+  return {...ids,for(final c in d.cards)if(ids.contains(c.sectionId))c.id};
+}
+
 /// Selected geometry is previewed from one snapshot. No edit or history entry
 /// is published until commit; PDF-native annotations are not part of this data.
 class StudyTransformSession extends ChangeNotifier {
-  StudyTransformSession(
+  factory StudyTransformSession(StudyDocument document, Set<String> cards, Set<String> ink,
+      {required Offset pivot, bool nudge=false}) {
+    final group=sectionGraph(document,cards);
+    return StudyTransformSession._(document,group,ink,pivot:pivot,nudge:nudge);
+  }
+  StudyTransformSession._(
     this.document,
     Set<String> cards,
     Set<String> ink, {
