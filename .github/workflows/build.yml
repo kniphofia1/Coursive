@@ -363,8 +363,8 @@ jobs:
       - name: Native programs
         run: python3 app/android/workspace/prepare.py --abi arm64-v8a,x86_64 --version "$VERSION"
 
-      # Without the secrets the APKs carry a throwaway debug signature, and
-      # installing the next release needs an uninstall (which deletes data).
+      # This fork ships updates to existing installations. A different key
+      # would require erasing the installed app and its private data.
       - name: Signing key
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -372,13 +372,15 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE" ]; then
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; the APKs are signed with a debug key."
-            exit 0
+          set -euo pipefail
+          umask 077
+          if [[ -z "$KEYSTORE" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Android release signing requires all four Actions secrets."
+            exit 1
           fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-            "$RUNNER_TEMP/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "${KEY_PASSWORD:-$STORE_PASSWORD}" > app/android/key.properties
+            "$RUNNER_TEMP/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
 
       - name: Build
         run: |
@@ -391,7 +393,21 @@ jobs:
           for abi in arm64-v8a x86_64; do
             cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../dist/coursive-$VERSION-android-$abi.apk"
           done
-          rm -f android/key.properties
+      - name: Verify the Android release certificate
+        run: |
+          set -euo pipefail
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          for apk in dist/*.apk; do
+            actual=$("$signer" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
+            if [[ "$actual" != "1079d41a118f0960ba93d9677e8681ae03e81d503d9aed24da7e1a0dfb0b8154" ]]; then
+              echo "::error::Unexpected Android release signing certificate."
+              exit 1
+            fi
+            echo "Verified $(basename "$apk") certificate SHA-256 $actual"
+          done
+      - name: Remove signing files
+        if: always()
+        run: rm -f app/android/key.properties "$RUNNER_TEMP/release.jks"
 
       - uses: actions/upload-artifact@v7
         with:
