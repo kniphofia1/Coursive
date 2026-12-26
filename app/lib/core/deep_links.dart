@@ -10,7 +10,7 @@ import '../features/player/player_page.dart';
 import 'reference_navigation.dart';
 import 'study_reference.dart';
 
-/// Receives `coursive-app://` links that the operating system hands to the app
+/// Receives copied canvas addresses and historical `coursive-app://` links
 /// (the Linux runner and the Android activity, over the `coursive/links`
 /// channel), for example a timestamp clicked in an exported Obsidian note.
 /// Links wait until the main screen is up, then open.
@@ -19,7 +19,7 @@ class DeepLinks {
   static final _pending = <Uri>[];
 
   static Future<void> start([List<String> arguments = const []]) async {
-    if (Platform.isWindows) arguments.where((s) => s.length <= 16384).forEach(_receive);
+    if (Platform.isWindows) arguments.forEach(_receive);
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'open' && call.arguments is String) _receive(call.arguments as String);
     });
@@ -41,8 +41,15 @@ class DeepLinks {
   }
 
   static void _receive(String raw) {
+    if (raw.length > 16384) return;
     final uri = Uri.tryParse(raw);
-    if (uri == null || uri.scheme != 'coursive-app') return;
+    if (uri == null || uri.hasPort || uri.userInfo.isNotEmpty) return;
+    // Only public canvas addresses can enter through the internal scheme.
+    // Other targets, including material files, remain in-app references.
+    if (uri.scheme != 'coursive-app' &&
+        !(uri.scheme == 'coursive' && uri.host == 'canvas')) {
+      return;
+    }
     _pending.add(uri);
     _flush();
   }

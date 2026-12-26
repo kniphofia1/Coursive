@@ -114,8 +114,8 @@ class _ObsidianPageState extends State<ObsidianPage> {
           'Name=Coursive\n'
           'Exec="$exe" %u\n'
           'NoDisplay=true\n'
-          'MimeType=x-scheme-handler/coursive-app;\n');
-      final r = await Process.run('xdg-mime', ['default', name, 'x-scheme-handler/coursive-app']);
+          'MimeType=x-scheme-handler/coursive-app;x-scheme-handler/coursive;\n');
+      final r = await Process.run('xdg-mime', ['default', name, 'x-scheme-handler/coursive-app', 'x-scheme-handler/coursive']);
       try {
         await Process.run('update-desktop-database', [dir.path]);
       } on ProcessException {

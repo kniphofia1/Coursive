@@ -13,6 +13,7 @@ import 'package:coursive/l10n/l10n.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/widgets/coursive_markdown.dart';
 import 'package:coursive/widgets/md_reader.dart';
+import 'package:coursive/widgets/toast.dart';
 import 'package:coursive/features/study_canvas/study_drawer_view.dart';
 import 'package:coursive/widgets/ui_fabric/components/plot.dart';
 import 'package:coursive/widgets/ui_fabric/fabric_context.dart';
@@ -513,7 +514,7 @@ void main() {
       final frame = find.byKey(const ValueKey('study-card/md'));
       await t.tap(find.descendant(of: frame, matching: find.byTooltip(l10n.studyCardMore)));
       await t.pumpAndSettle();
-      await t.tap(find.text('编辑 Markdown'));
+      await t.tap(find.text('编辑 Markdown').hitTestable());
       await t.pumpAndSettle();
     }
     await edit();
@@ -553,6 +554,12 @@ void main() {
     expect(t.widget<TextField>(editor).controller!.text, '我的草稿');
     await t.tap(find.byTooltip(l10n.commonCancel));
     await t.pumpAndSettle();
+    // The recovery pill can temporarily cover the first menu item on Linux.
+    final recovery = Toast.of(key.currentContext!).current!;
+    expect(recovery.action, l10n.studyCanvasRecoverDraft);
+    await t.pump(recovery.lifetime);
+    await t.pumpAndSettle();
+    expect(find.text(l10n.studyCanvasRecoverDraft), findsNothing);
     await edit();
     expect(t.widget<TextField>(editor).controller!.text, '外部修改');
     await fixture.close(t);

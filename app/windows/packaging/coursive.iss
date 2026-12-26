@@ -53,6 +53,9 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Root: HKCU; Subkey: "Software\Classes\coursive-app"; ValueType: string; ValueName: ""; ValueData: "URL:Coursive"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\coursive-app"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\coursive-app\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\coursive.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\coursive"; ValueType: string; ValueName: ""; ValueData: "URL:Coursive"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\coursive"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\coursive\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\coursive.exe"" ""%1"""
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\coursive.exe"

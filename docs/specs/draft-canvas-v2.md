@@ -26,3 +26,7 @@ Exercise pages over 512 isolated notebooks, index repair, plugin replacement, de
 ## Evidence
 
 [Canvas HTTP page benchmark](../../daemon/internal/server/canvas_summary_test.go)
+
+[Graph transfer and inverse publication](../decisions/0139-canvas-transfer-publication.md), [keyboard, history and section tests](../../app/test/canvas_graph_test.dart), [registry projections](../../app/test/canvas_action_registry_test.dart), [offline dashboard](../../app/test/home_snapshot_test.dart), [reader continuity](../../app/benchmark/canvas_lod_test.dart) and [layout geometry](../../daemon/internal/canvas/layout_test.go).
+
+An installed application may start from a display-only snapshot. Only a verified daemon session may read active documents, restore a tab that needs live service data, or accept writes. An unrecognized cache schema is ignored. A clipboard from a different library is rejected. A stale cross-document undo must preserve the newer edit.

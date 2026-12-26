@@ -25,7 +25,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // Let an open canvas handle the link, keeping its reader and edits alive.
   if (command_line_arguments.size() == 1) {
     const auto& url = command_line_arguments.front();
-    if (url.size() <= 16384 && url.rfind("coursive-app://", 0) == 0) {
+    if (IsCoursiveLink(url)) {
       HWND prior = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Coursive");
       if (prior) {
         DWORD pid = 0;

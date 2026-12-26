@@ -11,7 +11,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
-  // "coursive/links" channel: coursive-app:// links handed to the app by the
+  // "coursive/links" channel: study links handed to the app by the
   // desktop (see app/lib/core/deep_links.dart).
   FlMethodChannel* links;
   // Links received before Dart asked for them with "initial".
@@ -140,12 +140,12 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name; coursive-app://
+  // Strip out the first argument as it is the binary name; study
   // links are opened rather than passed to Dart.
   g_autoptr(GPtrArray) args = g_ptr_array_new();
   g_autoptr(GPtrArray) links = g_ptr_array_new_with_free_func(g_object_unref);
   for (gchar** arg = *arguments + 1; *arg != nullptr; arg++) {
-    if (g_str_has_prefix(*arg, "coursive-app:")) {
+    if (g_str_has_prefix(*arg, "coursive-app:") || g_str_has_prefix(*arg, "coursive:")) {
       g_ptr_array_add(links, g_file_new_for_uri(*arg));
     } else {
       g_ptr_array_add(args, *arg);
@@ -175,7 +175,7 @@ static gboolean my_application_local_command_line(GApplication* application,
   return TRUE;
 }
 
-// Implements GApplication::open, for coursive-app:// links.
+// Implements GApplication::open, for study links.
 static void my_application_open(GApplication* application, GFile** files,
                                 gint n_files, const gchar* hint) {
   MyApplication* self = MY_APPLICATION(application);

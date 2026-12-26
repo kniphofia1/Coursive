@@ -65,6 +65,12 @@ void main() {
         'coursive-app://notebook/desk/card?ink=1',
         'coursive-app://note/reading',
         'coursive://lecture/L?t=30',
+        'coursive://canvas/desk/card%201?page=6&t=90',
+        'coursive://canvas/desk/line?ink=1',
+        'coursive://file/private.md',
+        'coursive://user@canvas/desk/card',
+        'coursive://canvas:1234/desk/card',
+        'https://canvas/desk/card',
       ],
     );
     messenger.setMockMethodCallHandler(
@@ -100,11 +106,15 @@ void main() {
     expect(opened, isEmpty);
     DeepLinks.ready();
     await t.pump();
-    expect(opened, hasLength(4));
+    expect(opened, hasLength(6));
     final time = opened[0] as TimeRef;
     expect((time.lectureId, time.seconds, time.quote), ('L', 0, null));
     expect((opened[1] as LibraryRef).uri.pathSegments.single, 'other.md');
     expect((opened[2] as CanvasRef).targetId, 'ink/card');
     expect((opened[3] as NoteRef).noteId, 'reading');
+    final copied = opened[4] as CanvasRef;
+    expect((copied.canvasId, copied.targetId, copied.page, copied.seconds),
+        ('desk', 'card 1', 6, 90));
+    expect((opened[5] as CanvasRef).targetId, 'ink/line');
   });
 }

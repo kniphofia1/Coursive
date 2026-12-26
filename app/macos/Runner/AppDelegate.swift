@@ -20,7 +20,7 @@ enum CanvasLinks {
   }
 
   static func receive(_ urls: [URL]) {
-    for url in urls where url.scheme?.lowercased() == "coursive-app" {
+    for url in urls where ["coursive-app", "coursive"].contains(url.scheme?.lowercased() ?? "") {
       let link = url.absoluteString
       guard link.utf8.count <= 16384 else { continue }
       if ready { channel?.invokeMethod("open", arguments: link) }

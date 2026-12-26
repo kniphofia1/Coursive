@@ -5,7 +5,7 @@
 	<key>CFBundleURLTypes</key>
 	<array><dict>
 		<key>CFBundleURLName</key><string>io.github.walkerkiller.coursive.canvas</string>
-		<key>CFBundleURLSchemes</key><array><string>coursive-app</string></array>
+		<key>CFBundleURLSchemes</key><array><string>coursive-app</string><string>coursive</string></array>
 	</dict></array>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>把你主动录制的声音保存为画布里的音频。</string>

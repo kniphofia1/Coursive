@@ -36,7 +36,7 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- coursive-app:// links go to the coursive/links channel only, not to
+            <!-- Study links go to the coursive/links channel only, not to
                  Flutter's route-based deep linking (the app has no routes). -->
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
             <!-- coursive-app:// links, e.g. timestamps in notes exported to Obsidian -->
@@ -45,6 +45,12 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="coursive-app"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="coursive" android:host="canvas"/>
             </intent-filter>
         </activity>
         <service

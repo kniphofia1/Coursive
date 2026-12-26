@@ -10,6 +10,6 @@ Icon=io.github.walkerkiller.coursive
 Terminal=false
 Categories=Education;
 Keywords=lecture;replay;transcript;notes;Canvas;课程;回放;笔记;
-MimeType=x-scheme-handler/coursive-app;
+MimeType=x-scheme-handler/coursive-app;x-scheme-handler/coursive;
 StartupWMClass=io.github.walkerkiller.coursive
 StartupNotify=true

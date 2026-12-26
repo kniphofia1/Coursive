@@ -53,7 +53,7 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    // "coursive/links": coursive-app:// links opened from other apps
+    // "coursive/links": Study links opened from other apps
     // (see app/lib/core/deep_links.dart).
     private var links: MethodChannel? = null
     // Links that arrived before Dart asked for them with "initial".
@@ -272,7 +272,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun linkOf(intent: Intent?): String? =
-        intent?.data?.takeIf { it.scheme == "coursive-app" }?.toString()
+        intent?.data?.takeIf { it.scheme == "coursive-app" || it.scheme == "coursive" }?.toString()
 
     companion object {
         private const val SAVE_REQUEST = 4101
