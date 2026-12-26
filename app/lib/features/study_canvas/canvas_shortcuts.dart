@@ -54,7 +54,7 @@ bool canvasShortcut(
   if (modified &&
       (!shift && key == LogicalKeyboardKey.keyK ||
           shift && key == LogicalKeyboardKey.keyP)) {
-    unawaited(openCanvasCommands(scope));
+    unawaited(openCanvasCommands(scope, canvasActions));
     return true;
   }
   String? id;

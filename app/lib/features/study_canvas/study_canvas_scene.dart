@@ -1,4 +1,5 @@
 import 'canvas_commands.dart' show openCanvasCommands;
+import 'canvas_actions.dart' show canvasActions;
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
@@ -799,7 +800,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
             child: Tooltip(
               message: l10n.studyCanvasCommands,
               child: InkWell(
-                onTap: () => openCanvasCommands(canvasScope),
+                onTap: () => openCanvasCommands(canvasScope, canvasActions),
                 child: SizedBox(
                   width: kMinInteractiveDimension,
                   height: kMinInteractiveDimension,

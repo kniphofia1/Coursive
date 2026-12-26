@@ -7,7 +7,7 @@ import '../../l10n/l10n.dart';
 import 'canvas_card_search.dart';
 import 'canvas_dynamics.dart' show centeredCardView;
 import 'canvas_ports.dart';
-import 'canvas_actions.dart';
+import 'canvas_action_registry.dart';
 import '../../core/reference_navigation.dart';
 import '../../core/study_reference.dart';
 import '../../core/ui_slots.dart';
@@ -24,7 +24,7 @@ typedef _Command = ({
 });
 
 Future<void> openCanvasCommands(
-  CanvasScope scope, {
+  CanvasScope scope, CanvasActionRegistry Function(CanvasScope) registryFor, {
   bool cardsOnly = false,
   bool extensionsOnly = false,
 }) async {
@@ -45,7 +45,7 @@ Future<void> openCanvasCommands(
     context: context,
     builder: (ctx) {
       ctx.watch<UiSlotRegistry?>();
-      final registry = canvasActions(scope);
+      final registry = registryFor(scope);
       return _Palette(
         [
           if (!cardsOnly)

@@ -288,7 +288,9 @@ void main() {
       await _palette(t);
       await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await t.pumpAndSettle();
-      final last = find.byKey(const ValueKey('canvas/export'));
+      // Graph commands remain discoverable with their disabled reasons
+      // even when nothing is selected.
+      final last = find.byKey(const ValueKey('canvas/move-to'));
       expect(last.hitTestable(), findsOneWidget);
       expect(t.widget<ListTile>(last).selected, isTrue);
       await t.enterText(_search, 'shift+1');
