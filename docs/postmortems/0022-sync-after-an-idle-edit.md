@@ -27,3 +27,9 @@ The first request allowed the host to finish its twenty-second long poll, but a 
 A second reproduction involved a receiver that had just edited the same canvas. The next peer head contained both the receiver's original immutable parts and a new change. Rejecting the entire append on the first known path put a full reconciliation ahead of the visible edit. A device test reproduced the delay without the UI.
 
 [The writer handoff regression](../../daemon/internal/datasync/inline_test.go) checks that repeated parts match the baseline and the on-disk bytes before creating any new files. A missing, modified or deleted part sends the whole operation back to reconciliation. The original file remains in place and the cursor still waits for a verified round.
+
+## Third receiver
+
+Replaying the timing of twelve saves with three active replicas exposed a separate wait. The third replica ended its subscription as soon as the writer changed, even when the new writer returned every immutable part it had just displayed. It began full reconciliation before displaying the next edit. That receiver took 2.465 seconds to report the first new edit in an isolated replay. This accounts for a delay in the replay, but does not explain all of the time spent in the installed clients.
+
+[The three-replica test](../../daemon/internal/datasync/inline_test.go) checks a single handoff within a subscription. Verify the incoming writer against its own acknowledged head. Require every newly installed path in the incoming append, check its bytes on disk and require the same canvas owner. Only create the remaining files. Independent edits, a further change of writer or damage still require normal reconciliation. Neither the time limit nor the acknowledgement rules change.

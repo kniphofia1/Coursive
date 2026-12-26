@@ -29,7 +29,7 @@ func TestPinnedHeadHintRequiresCurrentRevisionAndTarget(t *testing.T) {
 	}
 }
 
-func newAppendPeers(t *testing.T, journal bool) (*device, *device, <-chan struct{}, *atomic.Int32) {
+func newAppendHost(t *testing.T) (Settings, <-chan struct{}, *atomic.Int32) {
 	t.Helper()
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
@@ -60,6 +60,12 @@ func newAppendPeers(t *testing.T, journal bool) (*device, *device, <-chan struct
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	settings := Settings{Kind: "cloud", URL: server.URL, TLSPin: pin, User: "owner", Pass: new(token), Folder: "Study", Auto: true}
+	return settings, waiting, &headGets
+}
+
+func newAppendPeers(t *testing.T, journal bool) (*device, *device, <-chan struct{}, *atomic.Int32) {
+	t.Helper()
+	settings, waiting, headGets := newAppendHost(t)
 	a, b := newDevice(t), newDevice(t)
 	if journal {
 		db, err := store.Open(filepath.Join(b.Roots.Library, "library.db"))
@@ -76,7 +82,7 @@ func newAppendPeers(t *testing.T, journal bool) (*device, *device, <-chan struct
 	b.sync(t)
 	a.sync(t)
 	b.sync(t)
-	return a, b, waiting, &headGets
+	return a, b, waiting, headGets
 }
 
 func TestConsecutiveCanvasAppendsRefreshBeforeOrdinaryChange(t *testing.T) {
@@ -325,5 +331,108 @@ func TestReturnedPartsOnWriterHandoff(t *testing.T) {
 	b.sync(t)
 	if b.cloudCursor <= before || b.read(fresh) != next || b.read(known) != prior {
 		t.Fatal("missing final reconciliation")
+	}
+}
+
+// A and C take turns editing. B is still following the first writer and
+// has not published a receipt for either of the two changes it displayed.
+func TestThirdReplicaFollowsVerifiedHandoff(t *testing.T) {
+	settings, _, _ := newAppendHost(t)
+	a, b, c := newDevice(t), newDevice(t), newDevice(t)
+	writeTestBoard(t, a.Roots.Library)
+	for _, d := range []*device{a, c, b} {
+		awaitSwitch(t, d.Service, settings)
+		d.sync(t)
+	}
+	a.sync(t)
+	c.sync(t)
+	b.sync(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	f, err := b.folderStorage(b.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	before := b.cloudCursor
+	seq := appendSequence{epoch: b.epoch, target: b.cfg.targetID(), cursor: before, after: before}
+	read := func() cloudDelta {
+		t.Helper()
+		d, err := f.Transport.(*CloudTransport).changes(ctx, seq.after, true)
+		if err != nil || d.Inline == nil {
+			t.Fatal("expected append", err)
+		}
+		return d
+	}
+	key := func(v string) string {
+		return "library/" + testBoard + "/study-parts/changes/" + sum([]byte(v)) + ".json"
+	}
+	first := `{"schemaVersion":1,"parents":[],"parts":{},"n":1}`
+	second := `{"schemaVersion":1,"parents":[],"parts":{},"n":2}`
+	next := `{"schemaVersion":1,"parents":[],"parts":{},"n":3}`
+	for _, body := range []string{first, second} {
+		a.write(t, key(body), body, 0)
+		a.sync(t)
+		if !b.receiveAppend(ctx, read(), &seq) || b.read(key(body)) != body {
+			t.Fatal("missing first writer edit")
+		}
+	}
+	// C returns A's two parts with its first new change in one head.
+	c.write(t, key(next), next, 0)
+	c.sync(t)
+	delta := read()
+	if len(delta.Inline.Added) != 3 {
+		t.Fatalf("handoff has %d parts", len(delta.Inline.Added))
+	}
+	after := seq.after
+	reject := func() {
+		t.Helper()
+		if b.receiveAppend(ctx, delta, &seq) || b.read(key(next)) != "<missing>" || seq.after != after || b.cloudCursor != before {
+			t.Fatal("accepted a damaged handoff or advanced its cursor")
+		}
+	}
+	// Even a verified head cannot continue an unrelated
+	// sequence or take over a second time within the same subscription.
+	prior := seq
+	seq.installed = append(seq.installed, testBoard+"/unrelated")
+	reject()
+	seq = prior
+	seq.singleWriter = true
+	reject()
+	seq = prior
+	path, ok := b.Roots.Abs(key(first))
+	if !ok {
+		t.Fatal("missing first part")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	if b.read(key(first)) != "<missing>" {
+		t.Fatal("resurrected deleted part")
+	}
+	b.write(t, key(first), second, 0)
+	reject()
+	b.write(t, key(first), first, 0)
+	if !b.receiveAppend(ctx, delta, &seq) || b.read(key(next)) != next || seq.after != delta.Cursor || b.cloudCursor != before {
+		t.Fatal("third replica waited for a full merge on a verified change of writer")
+	}
+	if !seq.singleWriter || len(seq.installed) != 0 {
+		t.Fatal("expected to follow only the new writer")
+	}
+	last := `{"schemaVersion":1,"parents":[],"parts":{},"n":4}`
+	c.write(t, key(last), last, 0)
+	c.sync(t)
+	if !b.receiveAppend(ctx, read(), &seq) || b.read(key(last)) != last || b.cloudCursor != before {
+		t.Fatal("lost new writer continuity")
+	}
+	b.sync(t)
+	if b.cloudCursor <= before {
+		t.Fatal("missing ordinary reconciliation")
+	}
+	for _, body := range []string{first, second, next, last} {
+		if b.read(key(body)) != body {
+			t.Fatal("lost an edit during reconciliation")
+		}
 	}
 }

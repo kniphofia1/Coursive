@@ -35,10 +35,12 @@ type canvasAppend struct {
 	stateChanged bool
 }
 
+const maxAppendParts = 48
+
 // Reconstitute the peer's exact v5 manifest from an acknowledged head.
 // Even a valid hash for a single object does not prove membership.
 func verifyAppend(previous []byte, tag, library string, patch *cloudsync.InlineAppend) *canvasAppend {
-	if len(previous) == 0 || patch.Prior != cloudTag(previous) || len(patch.Added) == 0 || len(patch.Added) > 48 {
+	if len(previous) == 0 || patch.Prior != cloudTag(previous) || len(patch.Added) == 0 || len(patch.Added) > maxAppendParts {
 		return nil
 	}
 	var m manifestFields
@@ -100,19 +102,33 @@ func verifyAppend(previous []byte, tag, library string, patch *cloudsync.InlineA
 	return out
 }
 
-// A sequence is private to a single watch. Its verified head can only prove
-// the next append from this same writer. The durable cursor stays put until
-// the normal round has checked all objects, merged clocks and saved its base.
+// A sequence is private to a single watch. The durable cursor stays put
+// until the normal round checks all objects and merges the clocks.
 type appendSequence struct {
 	epoch         uint64
 	target        string
 	cursor, after int64
 	prior         verifiedHead
+	installed     []string
+	singleWriter  bool
+}
+
+// A second writer may continue the sequence only by returning every part
+// created since the last receipt. A further handoff needs reconciliation:
+// we keep just one verified head, so cannot prove an earlier writer's next edit.
+func (seq *appendSequence) advance(cursor int64, edit *canvasAppend, handoff bool) {
+	seq.after, seq.prior = cursor, edit.head
+	if handoff || len(seq.installed)+len(edit.files) >= maxAppendParts {
+		seq.singleWriter = true
+		seq.installed = nil
+	} else if !seq.singleWriter {
+		seq.installed = append(seq.installed, edit.files...)
+	}
 }
 
 // During an edit burst, avoid making the next immutable change wait behind
 // a full round trip for every object in the library. A gap, a mutable edit,
-// a state change or any other writer returns immediately to reconciliation.
+// a state change or an independent writer returns immediately to reconciliation.
 // Never hold a local or transfer lock across the next long poll.
 func (s *Service) followAppends(ctx context.Context, transport *CloudTransport, d cloudDelta, seq appendSequence) {
 	burst, stop := context.WithTimeout(ctx, time.Minute)
@@ -134,7 +150,8 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 	if patch == nil || patch.Before != seq.after || d.Cursor <= seq.after || len(d.Heads) != 1 || !cloudHeadName.MatchString(patch.Name) {
 		return false
 	}
-	if seq.after != seq.cursor && seq.prior.name != patch.Name {
+	handoff := seq.after != seq.cursor && seq.prior.name != patch.Name
+	if handoff && (seq.singleWriter || len(seq.installed) == 0) {
 		return false
 	}
 	if !s.controlAvailable() {
@@ -152,7 +169,7 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 		return false
 	}
 	previous := s.cloudHeads[patch.Name]
-	if seq.after != seq.cursor {
+	if seq.after != seq.cursor && !handoff {
 		previous = seq.prior.body
 	}
 	s.mu.Unlock()
@@ -168,19 +185,30 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 	if changes == nil {
 		return false
 	}
+	// The hash in each path was verified against the incoming body above.
+	// Re-read each echo from disk under the local lock before creating files.
+	existing := map[string]string{}
+	if handoff {
+		if changes.stateChanged {
+			return false
+		}
+		for _, p := range seq.installed {
+			if _, repeated := patch.Added[p]; !repeated {
+				return false
+			}
+			existing[p] = strings.TrimSuffix(path.Base(p), path.Ext(p))
+		}
+	}
 	s.mu.Lock()
-	// A peer can publish our previous edit together with its first new
-	// change. Only skip an echo if the baseline and the actual file both
-	// match the verified immutable part. Never infer a missing file is safe.
-	existing := map[string]Entry{}
-	ok := current() && s.cfg.Base[localPath(changes.dir+"/canvas.json")].Hash == changes.owner
+	owner := s.cfg.Base[localPath(changes.dir+"/canvas.json")]
+	ok := current() && owner.Deleted == 0 && owner.Hash == changes.owner
 	for _, p := range changes.files {
 		if entry, known := s.cfg.Base[localPath(p)]; known {
 			hash := strings.TrimSuffix(path.Base(p), path.Ext(p))
 			if entry.Deleted != 0 || entry.Hash != hash || entry.Size != int64(len(patch.Objects[hash])) {
 				ok = false
 			}
-			existing[p] = entry
+			existing[p] = entry.Hash
 		}
 	}
 	if len(existing) == len(changes.files) {
@@ -218,11 +246,11 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 				return ErrChanged
 			}
 			st, statErr := root.Lstat(rel)
-			if old, known := existing[p]; known {
-				if statErr != nil || !st.Mode().IsRegular() || st.Size() != old.Size {
+			if hash, known := existing[p]; known {
+				if statErr != nil || !st.Mode().IsRegular() || st.Size() != int64(len(patch.Objects[hash])) {
 					return ErrChanged
 				}
-				if got, _, err := vault.Digest(ctx, root, rel); err != nil || got != old.Hash {
+				if got, _, err := vault.Digest(ctx, root, rel); err != nil || got != hash {
 					return ErrChanged
 				}
 				continue
@@ -265,6 +293,6 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 	if err != nil || len(arrived.paths) != len(changes.files) || pending != (RefreshScope{}) || changes.stateChanged {
 		return false
 	}
-	seq.after, seq.prior = d.Cursor, changes.head
+	seq.advance(d.Cursor, changes, handoff)
 	return true
 }
