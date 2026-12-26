@@ -121,9 +121,7 @@ func (s *Service) followAppends(ctx context.Context, transport *CloudTransport, 
 		if s.Cloud == nil || burst.Err() != nil {
 			return
 		}
-		wait, cancel := context.WithTimeout(burst, 8*time.Second)
-		next, err := transport.changes(wait, seq.after, true)
-		cancel()
+		next, err := transport.waitChanges(burst, seq.after)
 		if err != nil || next.Inline == nil {
 			return
 		}
