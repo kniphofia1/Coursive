@@ -169,11 +169,22 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 		return false
 	}
 	s.mu.Lock()
+	// A peer can publish our previous edit together with its first new
+	// change. Only skip an echo if the baseline and the actual file both
+	// match the verified immutable part. Never infer a missing file is safe.
+	existing := map[string]Entry{}
 	ok := current() && s.cfg.Base[localPath(changes.dir+"/canvas.json")].Hash == changes.owner
 	for _, p := range changes.files {
-		if _, known := s.cfg.Base[localPath(p)]; known {
-			ok = false
+		if entry, known := s.cfg.Base[localPath(p)]; known {
+			hash := strings.TrimSuffix(path.Base(p), path.Ext(p))
+			if entry.Deleted != 0 || entry.Hash != hash || entry.Size != int64(len(patch.Objects[hash])) {
+				ok = false
+			}
+			existing[p] = entry
 		}
+	}
+	if len(existing) == len(changes.files) {
+		ok = false
 	}
 	if ok {
 		s.cloudHint = changes.head
@@ -200,15 +211,28 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSe
 		if err != nil || got != changes.owner {
 			return ErrChanged
 		}
+		fresh := changes.files[:0]
 		for _, p := range changes.files {
 			rel := strings.TrimPrefix(p, changes.dir+"/")
-			if _, err := root.Lstat(rel); !errors.Is(err, os.ErrNotExist) {
-				return ErrChanged
-			}
 			if safeWorkingPath(filepath.Join(dir, filepath.FromSlash(rel)), s.Roots.Library) != nil {
 				return ErrChanged
 			}
+			st, statErr := root.Lstat(rel)
+			if old, known := existing[p]; known {
+				if statErr != nil || !st.Mode().IsRegular() || st.Size() != old.Size {
+					return ErrChanged
+				}
+				if got, _, err := vault.Digest(ctx, root, rel); err != nil || got != old.Hash {
+					return ErrChanged
+				}
+				continue
+			}
+			if !errors.Is(statErr, os.ErrNotExist) {
+				return ErrChanged
+			}
+			fresh = append(fresh, p)
 		}
+		changes.files = fresh
 		for _, p := range changes.files {
 			rel := strings.TrimPrefix(p, changes.dir+"/")
 			if err := vault.At(root).MkdirAll(path.Dir(rel), 0700); err != nil {

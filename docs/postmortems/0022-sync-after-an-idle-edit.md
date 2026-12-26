@@ -21,3 +21,9 @@ The first request allowed the host to finish its twenty-second long poll, but a 
 ## Guardrails
 
 [The follow-up poll test](../../daemon/internal/datasync/inline_test.go) checks that a held request has time to complete under the existing one-minute sequence limit. [The manifest race test](../../daemon/internal/datasync/head_advance_test.go) permits a pinned reader to extend its private round only if the body matches the returned tag and a fresh delta proves that exact manifest was the only change. A second writer, a different tag or an unchanged cursor still breaks the round. The journal advances only after ordinary validation and reconciliation succeed.
+
+## Switching writers
+
+A second reproduction involved a receiver that had just edited the same canvas. The next peer head contained both the receiver's original immutable parts and a new change. Rejecting the entire append on the first known path put a full reconciliation ahead of the visible edit. A device test reproduced the delay without the UI.
+
+[The writer handoff regression](../../daemon/internal/datasync/inline_test.go) checks that repeated parts match the baseline and the on-disk bytes before creating any new files. A missing, modified or deleted part sends the whole operation back to reconciliation. The original file remains in place and the cursor still waits for a verified round.
