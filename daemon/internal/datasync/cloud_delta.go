@@ -297,7 +297,7 @@ func (s *Service) waitCloud(ctx context.Context) bool {
 			return true
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	ctx, cancel := context.WithCancel(ctx)
 	s.watchCancel = cancel
 	s.mu.Unlock()
 	defer func() {
@@ -311,12 +311,15 @@ func (s *Service) waitCloud(ctx context.Context) bool {
 		return false
 	}
 	defer f.close()
-	delta, err := f.Transport.(*CloudTransport).changes(ctx, cursor, true)
+	transport := f.Transport.(*CloudTransport)
+	initial, finish := context.WithTimeout(ctx, 25*time.Second)
+	delta, err := transport.changes(initial, cursor, true)
+	finish()
 	if err != nil || delta.Cursor <= cursor {
 		return false
 	}
 	if delta.Inline != nil && c.TLSPin != "" {
-		s.receiveAppend(ctx, delta, epoch, cursor, c.targetID())
+		s.followAppends(ctx, transport, delta, appendSequence{epoch: epoch, target: c.targetID(), cursor: cursor, after: cursor})
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

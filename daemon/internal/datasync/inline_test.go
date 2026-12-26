@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
+	"github.com/walkerkiller/coursive/daemon/internal/store"
 )
 
 func TestPinnedHeadHintRequiresCurrentRevisionAndTarget(t *testing.T) {
@@ -27,12 +29,13 @@ func TestPinnedHeadHintRequiresCurrentRevisionAndTarget(t *testing.T) {
 	}
 }
 
-func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
+func newAppendPeers(t *testing.T, journal bool) (*device, *device, <-chan struct{}, *atomic.Int32) {
+	t.Helper()
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	t.Cleanup(func() { root.Close() })
 	tls, pin, err := cloudsync.Identity(root)
 	if err != nil {
 		t.Fatal(err)
@@ -55,9 +58,17 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	}))
 	server.TLS = tls
 	server.StartTLS()
-	defer server.Close()
+	t.Cleanup(server.Close)
 	settings := Settings{Kind: "cloud", URL: server.URL, TLSPin: pin, User: "owner", Pass: new(token), Folder: "Study", Auto: true}
 	a, b := newDevice(t), newDevice(t)
+	if journal {
+		db, err := store.Open(filepath.Join(b.Roots.Library, "library.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		b.Cloud = db
+	}
 	writeTestBoard(t, a.Roots.Library)
 	awaitSwitch(t, a.Service, settings)
 	a.sync(t)
@@ -65,6 +76,59 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	b.sync(t)
 	a.sync(t)
 	b.sync(t)
+	return a, b, waiting, &headGets
+}
+
+func TestConsecutiveCanvasAppendsRefreshBeforeOrdinaryChange(t *testing.T) {
+	a, b, waiting, _ := newAppendPeers(t, true)
+	before := b.cloudCursor
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	seen := make(chan struct{}, 3)
+	b.Changed = func(_ context.Context, scope RefreshScope) RefreshScope {
+		if scope.Canvases && !scope.Library {
+			seen <- struct{}{}
+		}
+		return RefreshScope{}
+	}
+	wake := make(chan bool, 1)
+	go func() { wake <- b.waitCloud(ctx) }()
+	for _, body := range []string{`{"schemaVersion":1,"parents":[],"parts":{}}`, `{"schemaVersion":1,"parents":[],"parts":{},"n":1}`} {
+		select {
+		case <-waiting:
+		case <-wake:
+			t.Fatal("reconciliation blocked the next append")
+		case <-ctx.Done():
+			t.Fatal("timeout waiting for subscription")
+		}
+		key := "library/" + testBoard + "/study-parts/changes/" + sum([]byte(body)) + ".json"
+		a.write(t, key, body, 0)
+		a.sync(t)
+		select {
+		case <-seen:
+		case <-ctx.Done():
+			t.Fatal("missing incremental refresh")
+		}
+		if b.read(key) != body {
+			t.Fatal("missing content")
+		}
+	}
+	a.write(t, "library/"+testContent+"notes/ordinary.md", "reconcile", 0)
+	a.sync(t)
+	if !<-wake || b.cloudCursor != before {
+		t.Fatal("acknowledged unmerged manifests")
+	}
+	if b.read("library/"+testContent+"notes/ordinary.md") != "<missing>" {
+		t.Fatal("premature mutable update")
+	}
+	b.sync(t)
+	if b.read("library/"+testContent+"notes/ordinary.md") != "reconcile" {
+		t.Fatal("lost ordinary update")
+	}
+}
+
+func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
+	a, b, waiting, headGets := newAppendPeers(t, false)
 	before := b.cloudCursor
 	body := `{"schemaVersion":1,"parents":[],"parts":{}}`
 	key := "library/" + testBoard + "/study-parts/changes/" + sum([]byte(body)) + ".json"
@@ -92,21 +156,29 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	if delta.Inline == nil {
 		t.Fatal("held request lost its append on wake")
 	}
+	seq := appendSequence{epoch: b.epoch, target: b.cfg.targetID(), cursor: before, after: before}
+	gap := seq
+	gap.after++
+	if b.receiveAppend(ctx, delta, &gap) || b.read(key) != "<missing>" {
+		t.Fatal("installed an append across a cursor gap")
+	}
 	patch := delta.Inline
 	h := sum([]byte(body))
 	patch.Objects[h][0] ^= 1
-	b.receiveAppend(ctx, delta, b.epoch, before, b.cfg.targetID())
+	b.receiveAppend(ctx, delta, &seq)
 	if b.read(key) != "<missing>" {
 		t.Fatal("corrupt body installed")
 	}
 	patch.Objects[h][0] ^= 1
-	b.receiveAppend(ctx, delta, b.epoch+1, before, b.cfg.targetID())
+	stale := seq
+	stale.epoch++
+	b.receiveAppend(ctx, delta, &stale)
 	if b.read(key) != "<missing>" {
 		t.Fatal("stale generation installed")
 	}
 	// A file committed after the last receipt must never be replaced.
 	b.write(t, key, "existing", 0)
-	b.receiveAppend(ctx, delta, b.epoch, before, b.cfg.targetID())
+	b.receiveAppend(ctx, delta, &seq)
 	if b.read(key) != "existing" {
 		t.Fatal("overwrote concurrent bytes")
 	}
@@ -116,7 +188,7 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 	}
 	old := delta.Heads[patch.Name]
 	delta.Heads[patch.Name] = "wrong"
-	b.receiveAppend(ctx, delta, b.epoch, before, b.cfg.targetID())
+	b.receiveAppend(ctx, delta, &seq)
 	if b.read(key) != "<missing>" {
 		t.Fatal("uncommitted body installed")
 	}
@@ -142,7 +214,7 @@ func TestPinnedWakeInstallsOnlyVerifiedAppendsBeforeReconcile(t *testing.T) {
 		t.Fatal("failed to reconcile append")
 	}
 	b.write(t, key, "local edit", 0)
-	b.receiveAppend(ctx, delta, b.epoch, before, b.cfg.targetID())
+	b.receiveAppend(ctx, delta, &seq)
 	if b.read(key) != "local edit" {
 		t.Fatal("overwrote concurrent change")
 	}

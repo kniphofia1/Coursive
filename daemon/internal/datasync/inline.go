@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
 	"github.com/walkerkiller/coursive/daemon/internal/vault"
@@ -28,9 +29,10 @@ type verifiedHead struct {
 }
 
 type canvasAppend struct {
-	head       verifiedHead
-	dir, owner string
-	files      []string
+	head         verifiedHead
+	dir, owner   string
+	files        []string
+	stateChanged bool
 }
 
 // Reconstitute the peer's exact v5 manifest from an acknowledged head.
@@ -84,6 +86,7 @@ func verifyAppend(previous []byte, tag, library string, patch *cloudsync.InlineA
 		return nil
 	}
 	out.owner = owner.Hash
+	out.stateChanged = !bytes.Equal(m.State, patch.State)
 	m.State = patch.State
 	encoded, err := json.Marshal(m)
 	if err != nil || cloudTag(encoded) != tag {
@@ -97,35 +100,75 @@ func verifyAppend(previous []byte, tag, library string, patch *cloudsync.InlineA
 	return out
 }
 
-func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, epoch uint64, cursor int64, target string) {
+// A sequence is private to a single watch. Its verified head can only prove
+// the next append from this same writer. The durable cursor stays put until
+// the normal round has checked all objects, merged clocks and saved its base.
+type appendSequence struct {
+	epoch         uint64
+	target        string
+	cursor, after int64
+	prior         verifiedHead
+}
+
+// During an edit burst, avoid making the next immutable change wait behind
+// a full round trip for every object in the library. A gap, a mutable edit,
+// a state change or any other writer returns immediately to reconciliation.
+// Never hold a local or transfer lock across the next long poll.
+func (s *Service) followAppends(ctx context.Context, transport *CloudTransport, d cloudDelta, seq appendSequence) {
+	burst, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	for s.receiveAppend(burst, d, &seq) {
+		if s.Cloud == nil || burst.Err() != nil {
+			return
+		}
+		wait, cancel := context.WithTimeout(burst, 8*time.Second)
+		next, err := transport.changes(wait, seq.after, true)
+		cancel()
+		if err != nil || next.Inline == nil {
+			return
+		}
+		d = next
+	}
+}
+
+func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, seq *appendSequence) bool {
 	patch := d.Inline
-	if patch == nil || patch.Before != cursor || len(d.Heads) != 1 || !cloudHeadName.MatchString(patch.Name) || !s.controlAvailable() {
-		return
+	if patch == nil || patch.Before != seq.after || d.Cursor <= seq.after || len(d.Heads) != 1 || !cloudHeadName.MatchString(patch.Name) {
+		return false
+	}
+	if seq.after != seq.cursor && seq.prior.name != patch.Name {
+		return false
+	}
+	if !s.controlAvailable() {
+		return false
 	}
 	defer s.control.Unlock()
 	current := func() bool {
-		return ctx.Err() == nil && s.epoch == epoch && s.cloudCursor == cursor &&
-			s.cloudTarget == target && s.cfg.targetID() == target && s.cfg.Auto &&
+		return ctx.Err() == nil && s.epoch == seq.epoch && s.cloudCursor == seq.cursor &&
+			s.cloudTarget == seq.target && s.cfg.targetID() == seq.target && s.cfg.Auto &&
 			!s.cfg.PendingSave && s.switchCancel == nil && s.pendingRefreshLocked() == (RefreshScope{})
 	}
 	s.mu.Lock()
 	if !current() || patch.Name == "devices/"+s.cfg.DeviceID+".json" {
 		s.mu.Unlock()
-		return
+		return false
 	}
 	previous := s.cloudHeads[patch.Name]
+	if seq.after != seq.cursor {
+		previous = seq.prior.body
+	}
 	s.mu.Unlock()
 	check, err := s.Roots.retainIdentity()
 	if err != nil {
-		return
+		return false
 	}
 	library, err := s.Roots.archiveLibraryID()
 	if err != nil || library == "" {
-		return
+		return false
 	}
 	changes := verifyAppend(previous, d.Heads[patch.Name], library, patch)
 	if changes == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
 	ok := current() && s.cfg.Base[localPath(changes.dir+"/canvas.json")].Hash == changes.owner
@@ -139,7 +182,7 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, epoch uint64,
 	}
 	s.mu.Unlock()
 	if !ok || !s.local.TryLock() {
-		return
+		return false
 	}
 	arrived := installedFiles{paths: map[string]bool{}}
 	apply := func() error {
@@ -183,18 +226,23 @@ func (s *Service) receiveAppend(ctx context.Context, d cloudDelta, epoch uint64,
 		return nil
 	}
 	if s.ApplyFiles == nil {
-		_ = apply()
+		err = apply()
 	} else {
-		_ = s.ApplyFiles(apply)
+		err = s.ApplyFiles(apply)
 	}
 	s.local.Unlock()
-	if len(arrived.paths) > 0 {
-		s.burst = nil
-		s.recordArrivals(arrived, check)
-		if check() == nil {
-			s.refreshFiles(ctx, RefreshScope{}, syncIndexTimeout)
-		}
+	if len(arrived.paths) == 0 {
+		return false
 	}
-	// Never acknowledge a cursor or advance a baseline here. Failure, including
-	// a partial append, falls through to the exact same verified round.
+	s.burst = nil
+	s.recordArrivals(arrived, check)
+	if check() != nil {
+		return false
+	}
+	pending := s.refreshFiles(ctx, RefreshScope{}, syncIndexTimeout)
+	if err != nil || len(arrived.paths) != len(changes.files) || pending != (RefreshScope{}) || changes.stateChanged {
+		return false
+	}
+	seq.after, seq.prior = d.Cursor, changes.head
+	return true
 }
