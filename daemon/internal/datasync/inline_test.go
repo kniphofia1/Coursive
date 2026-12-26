@@ -256,3 +256,74 @@ func TestAppendFollowAllowsAFullHostPoll(t *testing.T) {
 		t.Fatal("failed poll lost the edit or acknowledged it early")
 	}
 }
+
+func TestReturnedPartsOnWriterHandoff(t *testing.T) {
+	a, b, _, _ := newAppendPeers(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	prior := `{"schemaVersion":1,"parents":[],"parts":{},"n":1}`
+	next := `{"schemaVersion":1,"parents":[],"parts":{},"n":2}`
+	key := func(v string) string {
+		return "library/" + testBoard + "/study-parts/changes/" + sum([]byte(v)) + ".json"
+	}
+	known, fresh := key(prior), key(next)
+	b.write(t, known, prior, 0)
+	b.sync(t)
+	// Model a verified append received before A published its next head.
+	a.write(t, known, prior, 0)
+	before := b.cloudCursor
+	a.write(t, fresh, next, 0)
+	a.sync(t)
+	f, err := b.folderStorage(b.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.close()
+	d, err := f.Transport.(*CloudTransport).changes(ctx, before, true)
+
+	if err != nil || d.Inline == nil || len(d.Inline.Added) != 2 {
+		t.Fatal("expected returned edit mixed with new change", err)
+	}
+	receive := func() bool {
+		seq := appendSequence{epoch: b.epoch, target: b.cfg.targetID(), cursor: before, after: before}
+		return b.receiveAppend(ctx, d, &seq)
+	}
+	dest, ok := b.Roots.Abs(known)
+	if !ok {
+		t.Fatal("missing path")
+	}
+	if err := os.Remove(dest); err != nil {
+		t.Fatal(err)
+	}
+	if receive() || b.read(fresh) != "<missing>" || b.read(known) != "<missing>" {
+		t.Fatal("resurrected deletion")
+	}
+	b.write(t, known, next, 0)
+	if receive() || b.read(fresh) != "<missing>" || b.read(known) != next {
+		t.Fatal("ignored changed bytes")
+	}
+	b.write(t, known, prior, 0)
+	entry := b.cfg.Base[known]
+	deleted := entry
+	deleted.Deleted = 1
+	b.cfg.Base[known] = deleted
+	if receive() || b.read(fresh) != "<missing>" {
+		t.Fatal("accepted a tombstoned part")
+	}
+	b.cfg.Base[known] = entry
+	st, err := os.Stat(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receive() || b.read(fresh) != next || b.read(known) != prior || b.cloudCursor != before {
+		t.Fatal("writer handoff waited for full reconciliation")
+	}
+	now, err := os.Stat(dest)
+	if err != nil || !os.SameFile(st, now) {
+		t.Fatal("replaced the original file")
+	}
+	b.sync(t)
+	if b.cloudCursor <= before || b.read(fresh) != next || b.read(known) != prior {
+		t.Fatal("missing final reconciliation")
+	}
+}
