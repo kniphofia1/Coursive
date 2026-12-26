@@ -17,7 +17,8 @@ import (
 	"github.com/walkerkiller/coursive/daemon/internal/sources"
 )
 
-func TestImportLinkStartsOnlySelectedSourceAndDoesNotExposeStream(t *testing.T) {
+func linkProviderFixture(t *testing.T) (*sources.Registry, func(string, string)) {
+	t.Helper()
 	root := t.TempDir()
 	plugin := filepath.Join(root, "test")
 	if err := os.Mkdir(plugin, 0700); err != nil {
@@ -52,6 +53,11 @@ func TestImportLinkStartsOnlySelectedSourceAndDoesNotExposeStream(t *testing.T) 
 	}
 	put("mode", "links")
 	put("cue", "Turn the page.")
+	return reg, put
+}
+
+func TestImportLinkStartsOnlySelectedSourceAndDoesNotExposeStream(t *testing.T) {
+	reg, put := linkProviderFixture(t)
 	s := &Server{Sources: reg}
 	call := func() (string, error) {
 		r := httptest.NewRequest("POST", "/api/sources/links", strings.NewReader(`{"provider":"demo/main","url":"https://media.example/demo"}`))

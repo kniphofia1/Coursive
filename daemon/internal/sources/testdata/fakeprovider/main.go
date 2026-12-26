@@ -120,7 +120,11 @@ func main() {
 				fail(m.ID, "rate_limited", "untrusted plugin detail")
 				continue
 			}
-			reply(m.ID, map[string]any{"media_ref": "demo.1", "title": "Example", "audio": map[string]any{"url": "https://media.example/voice"}})
+			result := map[string]any{"media_ref": "demo.1", "title": "Example", "audio": map[string]any{"url": "https://media.example/voice"}}
+			if _, err := os.Stat("video"); err == nil {
+				result["video"] = map[string]any{"url": "https://media.example/video"}
+			}
+			reply(m.ID, result)
 		case "subtitles.list":
 			revision, _ := os.ReadFile("revision")
 			if string(revision) == "restricted" {
