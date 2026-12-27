@@ -70,5 +70,10 @@ void main() {
     d.finishErase(cancel: false);
     d.undo();
     expect(d.strokes.single.json(), s.json());
+    const region = Rect.fromLTWH(50, 200, 50, 50);
+    expect(d.inkIn(region).single.id, 's');
+    expect(d.inkIn(region, markdown: false), isEmpty);
+    d.redo();
+    expect(d.inkIn(region), isEmpty);
   });
 }

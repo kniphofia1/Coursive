@@ -138,16 +138,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
     ),
     'pdf' when canvasScope.scene.pdfPageCard(c) => _cardMaterial(c),
     'pdf' => _flatPaper(c),
-    'image' => ColoredBox(color: Colors.white, child: Image(
-      image: ResizeImage(
-        NetworkImage(widget.api.fileUrl(c.path)),
-        width: 1500,
-        height: 1500,
-        policy: ResizeImagePolicy.fit,
-      ),
-      fit: BoxFit.contain,
-      errorBuilder: (_, error, stack) => Center(child: Material(child: Text(l10n.studyImageFailed))),
-    )),
+    'image' => ColoredBox(color: Colors.white, child: _filePreview(c)),
     'text' => _textReadingBody(c),
     'note' || 'explanation' || 'knowledge' || 'practice' => KeyedSubtree(
       key: ValueKey('${c.id}:${canvasScope.scene.cardTextEpoch}'),
@@ -692,20 +683,28 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
     },
   );
 
+  Widget _filePreview(StudyCard card) {
+    Widget unavailable() => Center(child: Material(child: Text(l10n.studyImageFailed)));
+    // Unresolved attachments have no file to fetch. Avoid a request and a
+    // second build of every missing image as a column enters the viewport.
+    if (card.path.isEmpty) return unavailable();
+    return Image(
+      image: ResizeImage(
+        NetworkImage(widget.api.fileUrl(card.path)),
+        width: 1500,
+        height: 1500,
+        policy: ResizeImagePolicy.fit,
+      ),
+      fit: BoxFit.contain,
+      errorBuilder: (_, error, stack) => unavailable(),
+    );
+  }
+
   Widget _flatPaper(StudyCard card) => Stack(
     fit: StackFit.expand,
     children: [
       const ColoredBox(color: Colors.white),
-      Image(
-        image: ResizeImage(
-          NetworkImage(widget.api.fileUrl(card.path)),
-          width: 1500,
-          height: 1500,
-          policy: ResizeImagePolicy.fit,
-        ),
-        fit: BoxFit.contain,
-        errorBuilder: (_, error, stack) => Center(child: Material(child: Text(l10n.studyImageFailed))),
-      ),
+      _filePreview(card),
       if (card.pageAspect > 0 && canvasScope.tools.activeTool == StudyTool.select)
         Center(
           child: AspectRatio(aspectRatio: card.pageAspect, child: pdfTextLayer(card, math.max(1, card.page))),

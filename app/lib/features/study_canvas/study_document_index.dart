@@ -22,6 +22,8 @@ class IndexedStrokes extends SpatialList<StudyStroke> {
   final pictures = StrokePictures();
   void Function(StudyStroke)? retired;
   int pointCount = 0;
+  int _paperStrokes = 0;
+  bool get hasPaperInk => _paperStrokes != 0;
   Iterable<StudyStroke> anchored(String id) => ordered(anchors[id] ?? const []);
   Iterable<StudyStroke> gestures(Set<String> ids) => ordered([
     for (final id in ids) ...[if (byId(id)?.gesture == id) id, ...?_fragments[id]],
@@ -31,6 +33,7 @@ class IndexedStrokes extends SpatialList<StudyStroke> {
   void attached(StudyStroke value) {
     value.attachCache(pictures);
     pointCount += value.points.length;
+    if (value.space != InkSpace.world) _paperStrokes++;
     (anchors[value.anchor] ??= {}).add(value.id);
     if (value.gesture != value.id) {
       (_fragments[value.gesture] ??= {}).add(value.id);
@@ -42,6 +45,7 @@ class IndexedStrokes extends SpatialList<StudyStroke> {
     value.detachCache(pictures);
     retired?.call(value);
     pointCount -= value.points.length;
+    if (value.space != InkSpace.world) _paperStrokes--;
     anchors[value.anchor]?.remove(value.id);
     if (anchors[value.anchor]?.isEmpty == true) anchors.remove(value.anchor);
     if (value.gesture == value.id) return;

@@ -33,7 +33,9 @@ class StudyShape {
   }
 
   int? handleAt(Offset point, double zoom) {
-    var nearest = 11 / zoom;
+    // The dot has a four-pixel radius. Leave room for the outline and a
+    // little pen error without stealing the next stroke beside the dot.
+    var nearest = 6 / zoom;
     int? index;
     for (final (i, p) in handles.indexed) {
       final distance = (point - p).distance;

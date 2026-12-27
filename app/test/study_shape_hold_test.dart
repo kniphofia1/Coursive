@@ -45,6 +45,15 @@ Future<TestGesture> _drawLine(WidgetTester t) async {
 }
 
 void main() {
+  test('a new stroke beside a handle stays ink at any camera scale', () {
+    const line = StudyShape('line', [Offset.zero, Offset(800, 0)]);
+    for (final zoom in [.11, 1.0, 3.0]) {
+      expect(line.handleAt(Offset.zero, zoom), 0);
+      expect(line.handleAt(Offset(800, 5 / zoom), zoom), 1);
+      expect(line.handleAt(Offset(0, 7 / zoom), zoom), isNull);
+    }
+  });
+
   test('robust line, arc, small arrow, thin box and rotated flat ellipse', () {
     final line = [
       for (var i = 0; i < 80; i++) Offset(i * 2.0, i == 22 ? 4 : 0),

@@ -144,7 +144,14 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
 
   int get inkPointCount => _ink.pointCount;
   Iterable<StudyStroke> inkIn(Rect area, {Iterable<String> include = const [], bool markdown = true}) sync*{
-    yield* _ink.within(area,include:include).where((s)=>s.space==InkSpace.world);
+    final indexed = _ink.within(area, include: include);
+    // Anchored world strokes already have exact spatial bounds. Only local
+    // page coordinates need a second pass through the visible card owners.
+    if (!_ink.hasPaperInk) {
+      yield* indexed;
+      return;
+    }
+    yield* indexed.where((s) => s.space == InkSpace.world);
     final visited=<String>{};
     for(final c in cardsIn(area)){
       if (!markdown && c.markdownReader) continue;

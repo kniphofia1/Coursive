@@ -50,23 +50,40 @@ void main() {
       );
     }
   });
-  testWidgets('overview pan frame time', (t) async {
+  testWidgets('retained card pan frame time', (t) async {
     final doc = dense()..zoom = .25;
-    await fixture.open(t, fixture.FixtureApi(doc.json()));
+    final key = await fixture.open(t, fixture.FixtureApi(doc.json()));
+    final live = key.currentState!.document!;
+    final start = live.camera;
     await t.tap(find.byKey(const ValueKey('study-tool-pan')));
     await t.pumpAndSettle();
     final gesture = await t.createGesture(kind: ui.PointerDeviceKind.trackpad);
     const focus = Offset(800, 440);
     await gesture.panZoomStart(focus);
-    final frames = <int>[];
-    for (var i = 0; i < 38; i++) {
-      final clock = Stopwatch()..start();
-      await gesture.panZoomUpdate(focus, pan: Offset(-80.0 * i, -28.0 * i));
-      await t.pump();
-      if (i >= 6) frames.add(clock.elapsedMicroseconds);
+    // Keep the original 80 × 28 step and 37-step traverse. Measure the
+    // first pass separately, including the first encounter with every column.
+    final first = <int>[], repeated = <int>[];
+    for (var pass = 0; pass < 4; pass++) {
+      final samples = pass == 0 ? first : repeated;
+      for (var i = pass == 0 ? 0 : 1; i <= 37; i++) {
+        final step = pass.isEven ? i : 37 - i;
+        final delta = Offset(-80.0 * step, -28.0 * step);
+        final clock = Stopwatch()..start();
+        await gesture.panZoomUpdate(focus, pan: delta);
+        await t.pump();
+        samples.add(clock.elapsedMicroseconds);
+      }
+      expect(live.camera, start + (pass.isEven ? const Offset(-2960, -1036) : Offset.zero));
+      expect(
+        find.byKey(const ValueKey('study-frame/c0')),
+        pass.isEven ? findsNothing : findsOneWidget,
+      );
+      expect(live.zoom, .25);
     }
     await gesture.panZoomEnd();
-    expectWithinBudget('25% overview pan', frames, const Duration(milliseconds: 45));
+    const budget = Duration(milliseconds: 45);
+    expectWithinBudget('25% retained pan first traversal', first, budget);
+    expectWithinBudget('25% retained pan repeated traversals', repeated, budget);
     await fixture.close(t);
   });
   testWidgets('mixed media draw / camera', (t) async {
