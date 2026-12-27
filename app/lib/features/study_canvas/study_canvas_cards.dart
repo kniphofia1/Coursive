@@ -449,11 +449,13 @@ mixin CanvasCards on SceneBase {
         valueListenable: canvasScope.edits.selectionTransform.controls,
         builder: (_, _, body) {
           final selected = !canvasScope.transfer.snapshotting && canvasScope.edits.selection.contains(c.id);
+          // The paper transform spans the card's full width. A decoration
+          // border adds implicit padding to Container, so even a one-pixel
+          // stroke shifts ink further away as the reader scrolls.
+          final outline = RoundedSuperellipseBorder(borderRadius: BorderRadius.circular(Corners.lg));
           return Container(
-            decoration: ShapeDecoration(
-              color: chrome.paper,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(Corners.lg),
+            foregroundDecoration: ShapeDecoration(
+              shape: outline.copyWith(
                 side: BorderSide(
                   color: selected
                       ? chrome.accent
@@ -461,6 +463,10 @@ mixin CanvasCards on SceneBase {
                   width: selected ? 2 : 1,
                 ),
               ),
+            ),
+            decoration: ShapeDecoration(
+              color: chrome.paper,
+              shape: outline,
               shadows: canvasScope.bars.dark
                   ? null
                   : [

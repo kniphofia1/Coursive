@@ -1012,17 +1012,21 @@ void main() {
     'Android pen mode suspends backdrop sampling until browsing resumes',
     (t) async {
       await open(t, FixtureApi(StudyDocument().json()));
-      final filters = find.descendant(
-        of: find.byType(GlassBackdropScope),
-        matching: find.byType(BackdropFilter),
+      final filters = find.byType(BackdropFilter);
+      final drawer = find.descendant(
+        of: find.byKey(const ValueKey('drawer-capsule')),
+        matching: filters,
       );
+      expect(drawer, findsOneWidget);
       expect(filters, findsWidgets);
       await t.tap(find.byKey(const ValueKey('study-tool-pen')));
       await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('drawer-capsule')), findsOneWidget);
       expect(filters, findsNothing);
       await t.tap(find.byKey(const ValueKey('study-tool-select')));
       await t.pumpAndSettle();
       expect(filters, findsWidgets);
+      expect(drawer, findsOneWidget);
       await t.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),

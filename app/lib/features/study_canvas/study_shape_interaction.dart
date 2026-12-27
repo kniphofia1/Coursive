@@ -75,11 +75,10 @@ mixin StudyShapeInteraction on InkInputBase {
     final count = inkGesture.hold.fitCount(inkGesture.points.length);
     if (count < 3 || count > 20000) return false;
     final raw = [for (final p in inkGesture.points.take(count)) p.p];
-    if (inkGesture.hold.retryTip case final tip?) {
-      raw.last = canvasScope.viewport.toWorld(tip);
-    }
+    final tip = inkGesture.hold.settledTip;
+    if (tip != null) raw.last = canvasScope.viewport.toWorld(tip);
     final shape = recognizeStudyShape(raw, zoom: document!.zoom);
-    final local = inkGesture.hold.settledTip ?? contacts.positionOf(pointer);
+    final local = tip ?? contacts.positionOf(pointer);
     if (shape == null || local == null) return false;
     clearPrediction();
     pendingShape = _adjusted = shape;

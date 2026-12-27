@@ -43,6 +43,44 @@ class InkLasso {
     return hit;
   }
 
+  late final _edges = [
+    for (int i = 0, j = points.length - 1; i < points.length; j = i++)
+      (points[j], points[i], Rect.fromPoints(points[j], points[i])),
+  ];
+
+  // All centers are outside. A hit must reach a lasso edge. Preserve both
+  // endpoints of every potential contact. Only independent round segments
+  // can be trimmed this way: their pressure and caps are unchanged. Square
+  // caps and tapers depend on where the complete stroke starts and ends.
+  StudyStroke? _boundarySpan(StudyStroke s) {
+    if (s.square || s.brush?.tapered == true || s.points.length < 2) return s;
+    final stroke = s.bounds;
+    // Paths round both endpoints to floats (23 fraction bits). Allow eight
+    // rounding units and keep the full outline when that error is comparable
+    // with the narrowest pen. The floor covers nearly parallel intersections.
+    final extent = stroke.expandToInclude(bounds);
+    final magnitude = extent.center.distance + extent.longestSide;
+    final margin = math.max(.0001, magnitude / (1 << 20));
+    if (margin >= StudyStroke.minWidth / 4) return s;
+    final area = stroke.inflate(margin);
+    int start = s.points.length, end = 0;
+    for (final (a, b, edge) in _edges) {
+      if (!area.overlaps(edge)) continue;
+      for (var j = 1; j < s.points.length; j++) {
+        if (j > start && j <= end) continue;
+        final p = s.points[j - 1], q = s.points[j];
+        final width = s.marker ? s.width : sampleInkWidth(s.width, s.brush, p.pressure, q.pressure);
+        final reach = width / 2 + margin;
+        if (Rect.fromPoints(p.p, q.p).inflate(reach).overlaps(edge) && segmentsNear(a, b, p.p, q.p, reach)) {
+          start = math.min(start, j - 1);
+          end = math.max(end, j);
+        }
+      }
+    }
+    if (end == 0) return null;
+    return start == 0 && end == s.points.length - 1 ? s : s.withPoints(s.points.sublist(start, end + 1));
+  }
+
   bool _hits(StudyStroke s, {required bool preview}) {
     if (s.points.isEmpty) return false;
     if (_box && bounds.contains(s.bounds.topLeft) && bounds.contains(s.bounds.bottomRight)) {
@@ -55,8 +93,20 @@ class InkLasso {
       // Most boundary cuts still contain a sample. Only a graze or a
       // crossing between samples needs the full variable-width outline.
       if (s.width > 0 && s.points.skip(1).any((p) => loop.contains(p.p))) return true;
-      final intersection = Path.combine(PathOperation.intersect, loop, studyStrokeOutline(s));
-      return !intersection.getBounds().isEmpty;
+      final span = _boundarySpan(s);
+      if (span == null) return false;
+      bool intersects(Path region, StudyStroke stroke) =>
+          !Path.combine(PathOperation.intersect, region, studyStrokeOutline(stroke)).getBounds().isEmpty;
+      try {
+        return intersects(loop, span);
+      } on StateError {
+        // Native path operations can fail when distinct points round to the
+        // same float. Translate the original doubles before rebuilding both
+        // paths, retaining every pressure sample and the full cap geometry.
+        final origin = s.bounds.center;
+        final local = s.withPoints(s.mappedPoints((p) => p - origin));
+        return intersects(InkLasso([for (final p in points) p - origin])._filled, local);
+      }
     }
     final last = s.points.length - 1;
     final stride = math.max(1, (last / 24).ceil());

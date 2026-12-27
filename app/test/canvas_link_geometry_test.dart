@@ -38,6 +38,18 @@ StudyDocument scene() => sheet()
   );
 
 void main() {
+  test('only an exact axis-aligned link without overshoot can use a line stroke', () {
+    const start = Offset.zero, right = Offset(60, 0);
+    LinkCurve route(Offset a, Offset b) => LinkCurve(start, a, b, right);
+    expect(route(const Offset(24, 0), const Offset(36, 0)).straight, isTrue);
+    expect(linkCurve(right, start, null, null, fixed: false).straight, isTrue);
+    expect(linkCurve(start, const Offset(0, 60), null, null, fixed: false).straight, isTrue);
+    expect(route(const Offset(24, .00001), const Offset(36, 0)).straight, isFalse);
+    expect(route(const Offset(-10, 0), const Offset(36, 0)).straight, isFalse);
+    expect(route(const Offset(24, 0), const Offset(70, 0)).straight, isFalse);
+    expect(linkCurve(start, start, null, null).straight, isFalse);
+  });
+
   test('a paper link remains hittable after scrolling beyond the old endpoint', () {
     final d = scene();
     addTearDown(d.dispose);

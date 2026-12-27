@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
@@ -145,7 +146,8 @@ class GlassSurface extends StatelessWidget {
         ),
       ),
     );
-    if (on && GlassBackdropScope.of(context)) {
+    final backdrop = GlassBackdropScope.of(context);
+    if (on && backdrop) {
       final sigma = switch (depth) {
         GlassDepth.bar => 16.0,
         GlassDepth.panel => 22.0,
@@ -163,8 +165,9 @@ class GlassSurface extends StatelessWidget {
       );
     }
     if (!shadow) return pane;
-    return CustomPaint(
-      painter: _OuterShadow(
+    return DecoratedBox(
+      decoration: _OuterShadow(
+        cache: defaultTargetPlatform == TargetPlatform.android && !backdrop,
         shape: shape,
         dark: dark,
         deep: depth != GlassDepth.bar,
@@ -240,20 +243,42 @@ class _Rim extends CustomPainter {
 }
 
 /// The pane's shadow, clipped to outside the pane so the glass stays clear.
-class _OuterShadow extends CustomPainter {
-  _OuterShadow({required this.shape, required this.dark, required this.deep});
+class _OuterShadow extends Decoration {
+  const _OuterShadow({
+    required this.shape,
+    required this.dark,
+    required this.deep,
+    required this.cache,
+  });
+  static const margin = 64.0;
+  final bool cache;
   final ShapeBorder shape;
   final bool dark, deep;
 
   @override
-  void paint(Canvas canvas, Size size) {
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) =>
+      _ShadowPainter(this);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _OuterShadow &&
+      shape == other.shape &&
+      dark == other.dark &&
+      deep == other.deep &&
+      cache == other.cache;
+
+  @override
+  int get hashCode => Object.hash(shape, dark, deep, cache);
+
+  void paint(Canvas canvas, Offset offset, Size size) {
     final rect = Offset.zero & size;
     final outline = shape.getOuterPath(rect);
     canvas.save();
+    canvas.translate(offset.dx, offset.dy);
     canvas.clipPath(
       Path.combine(
         PathOperation.difference,
-        Path()..addRect(rect.inflate(64)),
+        Path()..addRect(rect.inflate(margin)),
         outline,
       ),
     );
@@ -272,8 +297,82 @@ class _OuterShadow extends CustomPainter {
     );
     canvas.restore();
   }
+}
+
+// BoxPainter owns only the shadow. The rim, tint and controls stay live.
+// DecoratedBox disposes its painter on a style change or detach.
+class _ShadowPainter extends BoxPainter {
+  _ShadowPainter(this.shadow);
+  final _OuterShadow shadow;
+  // Shared by all panes. Fall back to vectors instead of downsampling.
+  static const _limit = 4 * 1024 * 1024;
+  static int _pixels = 0;
+  ui.Image? _image;
+  (Size, double)? _key;
+
+  void _release() {
+    final image = _image;
+    if (image == null) return;
+    _pixels -= image.width * image.height;
+    image.dispose();
+    _image = null;
+    _key = null;
+  }
 
   @override
-  bool shouldRepaint(_OuterShadow o) =>
-      o.dark != dark || o.deep != deep || o.shape != shape;
+  void dispose() {
+    _release();
+    super.dispose();
+  }
+
+  ui.Image? _texture(Size size, double ratio) {
+    if (!shadow.cache) return null;
+    if (_key == (size, ratio)) return _image;
+    _release();
+    const margin = _OuterShadow.margin;
+    final bounds = (Offset.zero & size).inflate(margin);
+    if (size.isEmpty ||
+        !ratio.isFinite ||
+        ratio <= 0 ||
+        bounds.longestSide * ratio > 4096) {
+      return null;
+    }
+    final width = (bounds.width * ratio).ceil();
+    final height = (bounds.height * ratio).ceil();
+    if (_pixels + width * height > _limit) return null;
+
+    final recorder = ui.PictureRecorder();
+    final target = Canvas(recorder)..scale(ratio);
+    shadow.paint(target, const Offset(margin, margin), size);
+    final picture = recorder.endRecording();
+    try {
+      _image = picture.toImageSync(width, height);
+      _pixels += width * height;
+      _key = (size, ratio);
+      return _image;
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
+    final size = configuration.size!;
+    final ratio = configuration.devicePixelRatio ?? 1;
+    final image = _texture(size, ratio);
+    if (image == null) {
+      shadow.paint(canvas, offset, size);
+      return;
+    }
+    const margin = _OuterShadow.margin;
+    canvas.save();
+    canvas.translate(offset.dx - margin, offset.dy - margin);
+    canvas.scale(1 / ratio);
+    canvas.drawImage(
+      image,
+      Offset.zero,
+      Paint()..filterQuality = FilterQuality.low,
+    );
+    canvas.restore();
+  }
 }

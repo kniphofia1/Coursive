@@ -29,9 +29,12 @@ class MarkdownScroll extends ScrollController {
   MarkdownScroll() : super(keepScrollOffset: false);
   double _saved = 0;
   bool hadScrollRange = false;
+  // Replacing the card wrapper can attach its new position in the same
+  // frame, before the old position has detached and saved its pixels.
   @override
-  double get initialScrollOffset => _saved;
-  double get readingOffset => hasClients ? offset : _saved;
+  double get initialScrollOffset =>
+      hasClients && positions.last.hasPixels ? positions.last.pixels : _saved;
+  double get readingOffset => initialScrollOffset;
   @override
   void detach(ScrollPosition position) {
     if (position.hasPixels) _saved = position.pixels;

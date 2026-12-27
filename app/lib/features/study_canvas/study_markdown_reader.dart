@@ -24,6 +24,7 @@ import 'package:path/path.dart' as file_path;
 import 'study_document.dart';
 
 import 'markdown_selection.dart';
+import 'markdown_paper_window.dart';
 export 'markdown_selection.dart' show CanvasAnnotationMeasure, AnnotationMeasureBox;
 
 mixin StudyMarkdownEditing on MaterialReaderBase {
@@ -106,6 +107,13 @@ mixin StudyMarkdownEditing on MaterialReaderBase {
     final rawOffset = sectionOffset ?? (header == 0 ? null : header);
     final original = block < 0 ? card.text : card.blocks[block].text;
     final links = canvasScope.media.lectureLinks;
+    final marks = canvasScope.transfer.snapshotting ? const <CanvasMarkdownMark>[] : _marksFor(card, block);
+    // Text selection and passage anchors need every glyph, including those
+    // outside the current viewport. Ink is already in paper coordinates.
+    final deferLayout = card.markdownReader && block < 0 && sectionOffset == null &&
+        canvasScope.tools.activeTool != StudyTool.select && !canvasScope.transfer.snapshotting &&
+        marks.isEmpty && canvasScope.evidence.anchorGraph.outgoing(card.id).isEmpty &&
+        canvasScope.evidence.anchorGraph.backlinks(card.id).isEmpty;
     final content = MarkdownTimeScope(
       clock: canvasScope.media.lecturePosition,
       bind: (stamp) {
@@ -123,6 +131,7 @@ mixin StudyMarkdownEditing on MaterialReaderBase {
           rendered ??
           CoursiveMarkdown(
             body,
+            documentBuilder: deferLayout ? MarkdownPaperWindow.render : null,
             fabric: cardFabric(canvasScope, card, blockIndex: block, offset: header),
             fabricPrefix: fabricIndex.preceding,
             fabricRepeats: block <= 0 ? const {} : fabricIndex.add(body),
@@ -153,7 +162,6 @@ mixin StudyMarkdownEditing on MaterialReaderBase {
             style: TextStyle(fontSize: 16, height: 1.55, color: StudyChrome.of(context).ink),
           ),
     );
-    final marks = canvasScope.transfer.snapshotting ? const <CanvasMarkdownMark>[] : _marksFor(card, block);
     Widget passage(bool selectable, Widget bodyWidget) {
       if (!selectable && marks.isEmpty && !card.markdownReader) return bodyWidget;
       return SelectableMarkdownPassage(

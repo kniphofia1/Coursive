@@ -10,25 +10,39 @@ import 'study_viewport_culling.dart';
 
 typedef InkRows = List<(StudyStroke, bool)>;
 
-/// Only opaque pen batches can be flattened without their backdrop. Stop at
-/// the first marker or oversized batch so the remaining vectors always keep
-/// their original paint order. Use full world bounds, never a camera clip,
-/// to make a retained texture independent of continuous pan and zoom.
-({Rect area, int count})? inkRasterPrefix(InkRows rows, CanvasRasterBudget budget, {required bool preview}) {
+typedef InkTile = ({Rect area, int start, int end});
+
+/// Keep consecutive opaque strokes together, in paint order. A long line
+/// of writing can exceed the GPU edge limit even though its pixels fit.
+/// Never split a stroke, flatten a marker or sample a camera-dependent crop.
+List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required bool preview}) {
   const stride = CanvasInkPictures.batchSize;
-  if (!budget.enabled || rows.length < stride) return null;
-  Rect? bounds;
-  ({Rect area, int count})? prefix;
-  for (var i = 0; i < rows.length; i++) {
-    final mark = rows[i].$1;
-    if (mark.marker || mark.brush?.family == 'pencil' || (mark.brush?.opacity ?? 1) != 1) break;
-    bounds = bounds?.expandToInclude(mark.bounds) ?? mark.bounds;
-    if ((i + 1) % stride != 0) continue;
-    final area = bounds.inflate(1);
-    if (!budget.fullResolutionInk(area.size, 1, preview: preview)) break;
-    prefix = (area: area, count: i + 1);
+  if (!budget.enabled || rows.length < stride) return const [];
+  final tiles = <InkTile>[];
+  var remaining = budget.inkLimit(preview: preview);
+  var start = 0;
+  while (start < rows.length && tiles.length < 32) {
+    Rect? area;
+    var end = start;
+    var cost = 0;
+    for (; end < rows.length; end++) {
+      final mark = rows[end].$1;
+      if (mark.marker || mark.brush?.family == 'pencil' || (mark.brush?.opacity ?? 1) != 1) break;
+      final bounds = mark.bounds.inflate(1);
+      final next = area?.expandToInclude(bounds) ?? bounds;
+      final pixels = budget.inkPixels(next.size, 1);
+      if (pixels == null || pixels > remaining) break;
+      area = next;
+      cost = pixels;
+    }
+    // Very sparse outliers are cheaper as vectors. Keep them and the
+    // remaining suffix in the existing picture cache.
+    if (area == null || end - start < 4) break;
+    tiles.add((area: area, start: start, end: end));
+    remaining -= cost;
+    start = end;
   }
-  return prefix;
+  return start >= stride ? tiles : const [];
 }
 
 /// Keep the last structural projection intact while writing. A lift touches

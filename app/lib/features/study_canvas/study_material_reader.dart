@@ -28,6 +28,7 @@ import 'dart:math' as math;
 
 import 'evidence_navigation.dart';
 import 'markdown_passage_locator.dart';
+import 'markdown_paper_window.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -735,7 +736,12 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
         children: [body, canvasScope.desk.deskSourceButtons(card.sources)],
       );
     }
-    return readingScroll(card, body, canvas: canvas);
+    final reader = readingScroll(card, body, canvas: canvas);
+    if (!canvas || !card.markdownReader || card.fitsAsideHeight) return reader;
+    return LayoutBuilder(builder: (_, size) => MarkdownPaperWindow(
+      sheet: (height: size.maxHeight, ratio: card.paperWidth / size.maxWidth),
+      child: reader,
+    ));
   }
 
   @override
@@ -745,12 +751,17 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
         : body;
     return KeyedSubtree(
       key: ObjectKey(document),
-      child: NotificationListener<ScrollNotification>(
-        onNotification:(event){
-          final d=document;
+      child: NotificationListener<ViewportNotificationMixin>(
+        onNotification: (event) {
+          final d = document;
+          // A newly measured end can clamp the position during layout.
+          final pixels = switch (event) {
+            ScrollNotification(:final metrics) || ScrollMetricsNotification(:final metrics) => metrics.pixels,
+            _ => null,
+          };
           if (canvas && d != null && event.depth == 0 && card.markdownReader &&
-              event.metrics.pixels != (d.paperScroll[card.id] ?? 0)) {
-            d.paperScroll[card.id]=event.metrics.pixels;
+              pixels != null && pixels != (d.paperScroll[card.id] ?? 0)) {
+            d.paperScroll[card.id] = pixels;
             d.passageMoved(card);
           }
           return false;

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-/// Painting always uses the original vector path. Hit testing refines only
+/// The original cubic defines metrics and arrows. Hit testing refines only
 /// the part near the pointer and retains no sampled point arrays.
 class LinkCurve {
   LinkCurve(this.start, this.a, this.b, this.end);
@@ -14,6 +14,14 @@ class LinkCurve {
     start,
     end,
   ).expandToInclude(Rect.fromPoints(a, b));
+
+  // A cubic can double back past its endpoints. Only the exact horizontal
+  // or vertical segment with both controls inside its extent is a line.
+  late final bool straight =
+      start != end &&
+      (bounds.width == 0 || bounds.height == 0) &&
+      bounds == Rect.fromPoints(start, end);
+
   // B'' is linear. On an interval of length h, the interpolation error
   // is bounded by max |B''| * h² / 8. Each bisection quarters that bound.
   // Cache coefficients once and reject distant chords before subdividing.

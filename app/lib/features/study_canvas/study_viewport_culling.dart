@@ -187,7 +187,10 @@ class CanvasRasterBudget {
   final double pixelRatio;
   static const _mi = 1024 * 1024;
 
-  int? _pixels(Size size, double ratio) {
+  int inkLimit({required bool preview}) => (preview ? 2 : 4) * _mi;
+
+  int? inkPixels(Size size, double zoom) {
+    final ratio = pixelRatio * zoom;
     if (!enabled ||
         size.isEmpty ||
         !size.isFinite ||
@@ -200,8 +203,8 @@ class CanvasRasterBudget {
   }
 
   bool fullResolutionInk(Size size, double zoom, {required bool preview}) {
-    final cost = _pixels(size, pixelRatio * zoom);
-    return cost != null && cost <= (preview ? 2 : 4) * _mi;
+    final cost = inkPixels(size, zoom);
+    return cost != null && cost <= inkLimit(preview: preview);
   }
 
 }

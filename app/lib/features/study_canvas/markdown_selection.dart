@@ -148,6 +148,20 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
     _scrollToCitation();
   }
 
+  // Connections may paint after culling but before dispose. Stop exposing
+  // a passage as soon as its element leaves the active render tree.
+  @override
+  void deactivate() {
+    if (_doc?.passageViews[widget.card.id] == this) _doc?.passageViews.remove(widget.card.id);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _attach();
+  }
+
   StudyDocument? _doc;
   void _attach() {
     if (widget.isReaderSection || widget.block >= 0) return;
@@ -468,7 +482,6 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
   void dispose() {
     _desktopMenu.remove();
     widget.evidence.removeListener(_scrollToCitation);
-    if (_doc?.passageViews[widget.card.id] == this) _doc?.passageViews.remove(widget.card.id);
     _range.dispose();
     _clearPassage?.cancel();
     _passageBoxes.dispose();

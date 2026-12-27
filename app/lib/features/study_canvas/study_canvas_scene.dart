@@ -124,18 +124,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
         final previousReader = canvasScope.reader.returnToMaterial;
         final canvas = Column(
           children: [
-            Expanded(
-              child: ValueListenableBuilder<bool>(
-                valueListenable: canvasScope.input.pinching,
-                child: _canvas(d),
-                builder: (context, pinching, canvas) => GlassBackdropScope(
-                  enabled:
-                      defaultTargetPlatform != TargetPlatform.android ||
-                      (!canvasScope.viewport.writing && !pinching && !dense),
-                  child: canvas!,
-                ),
-              ),
-            ),
+            Expanded(child: _canvas(d)),
             if (canvasScope.edits.selectionToolbarDocked)
               SizedBox(height: 56, child: canvasScope.edits.selectionToolbar(docked: true)),
           ],
@@ -145,7 +134,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
             : reader != null
             ? canvasScope.reader.materialReader(reader)
             : null;
-        return Stack(
+        final workspace = Stack(
           fit: StackFit.expand,
           children: [
             TickerMode(
@@ -206,6 +195,18 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
               ),
             if (!widget.fullscreen) canvasScope.evidence.anchorOverlay(),
           ],
+        );
+        // One backdrop outside the canvas (including the drawer capsule)
+        // still requires a readback of the underlying scene on every frame.
+        return ValueListenableBuilder<bool>(
+          valueListenable: canvasScope.input.pinching,
+          child: workspace,
+          builder: (context, pinching, child) => GlassBackdropScope(
+            enabled: defaultTargetPlatform != TargetPlatform.android ||
+                overlay != null ||
+                (!canvasScope.viewport.writing && !pinching && !dense),
+            child: child!,
+          ),
         );
       },
     ));
@@ -477,23 +478,26 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     required bool preview,
   }) {
     final pictures = canvasScope.viewport.visibility.pictures;
-    final prefix = inkRasterPrefix(ink, budget, preview: preview);
-    if (prefix == null) return CustomPaint(painter: CanvasInkScene(ink, stage, pictures));
-    final (area: area, count: count) = prefix;
+    final tiles = inkRasterTiles(ink, budget, preview: preview);
+    if (tiles.isEmpty) return CustomPaint(painter: CanvasInkScene(ink, stage, pictures));
     final zoom = math.max(1.0, d.zoom);
-    final ratio = budget.fullResolutionInk(area.size, zoom, preview: preview) ? zoom : 1.0;
+    final single = tiles.length == 1;
+    final ratio = single && budget.fullResolutionInk(tiles.first.area.size, zoom, preview: preview) ? zoom : 1.0;
     return Stack(
       fit: StackFit.expand,
       children: [
-        Positioned.fromRect(
-          rect: area.shift(-stage.topLeft),
-          child: CanvasStoredInkLayer(
-            painter: CanvasInkScene(ink.sublist(0, count), area, pictures),
-            pixelRatio: budget.pixelRatio * ratio,
+        for (final tile in tiles)
+          Positioned.fromRect(
+            // A single oversampled image must not enter a shared budget.
+            key: ValueKey((single, tile.start)),
+            rect: tile.area.shift(-stage.topLeft),
+            child: CanvasStoredInkLayer(
+              painter: CanvasInkScene(ink.sublist(tile.start, tile.end), tile.area, pictures),
+              pixelRatio: budget.pixelRatio * ratio,
+            ),
           ),
-        ),
-        if (count < ink.length)
-          CustomPaint(painter: CanvasInkScene(ink.sublist(count), stage, pictures)),
+        if (tiles.last.end < ink.length)
+          CustomPaint(painter: CanvasInkScene(ink.sublist(tiles.last.end), stage, pictures)),
       ],
     );
   }

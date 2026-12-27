@@ -16,12 +16,11 @@ class StudyShapeHold {
   Timer? _timer;
   Offset? _origin;
   int? _frozenCount;
-  bool _outside = false, _retry = false;
-  Offset? get settledTip => frozen ? _median(_window) : null;
+  bool _outside = false;
 
-  // The second attempt can use a better estimate of the final sample after
-  // another 100 ms of sensor observations. Never mutate the freehand points.
-  Offset? get retryTip => _retry ? settledTip : null;
+  // The tip can finish a short hook after the sample count freezes. Use the
+  // latest median for both fit attempts, leaving the original ink untouched.
+  Offset? get settledTip => frozen ? _median(_window) : null;
   bool get frozen => _frozenCount != null;
   int fitCount(int count) => _frozenCount ?? count;
 
@@ -83,13 +82,9 @@ class StudyShapeHold {
 
   void _arm(bool Function() tryFit) {
     _timer?.cancel();
-    _retry = false;
     _timer = Timer(dwell, () {
       if (!tryFit()) {
-        _timer = Timer(const Duration(milliseconds: 100), () {
-          _retry = true;
-          tryFit();
-        });
+        _timer = Timer(const Duration(milliseconds: 100), tryFit);
       }
     });
   }
@@ -97,7 +92,6 @@ class StudyShapeHold {
   void reset() {
     _timer?.cancel();
     _timer = null;
-    _retry = false;
     _window.clear();
     _origin = null;
     _outside = false;

@@ -231,15 +231,15 @@ class PDFSheetState extends State<PDFSheet> {
   bool _recognize() {
     if (!mounted || active == null || _cancelled || erase || _press.pending) return true;
     final raw = live.take(_hold.fitCount(live.length)).map(_local).toList();
-    if (raw.isNotEmpty && _hold.retryTip != null) {
-      raw.last = MatrixUtils.transformPoint(_toPaper, _hold.retryTip!);
+    final tip = _hold.settledTip;
+    if (raw.isNotEmpty && tip != null) {
+      raw.last = MatrixUtils.transformPoint(_toPaper, tip);
     }
     final fitted = recognizeStudyShape(raw, zoom: _zoom);
     if (fitted == null) return false;
     _shape = fitted;
     _adjusted = fitted.points;
     _freehand = active;
-    final tip = _hold.settledTip;
     _shapeTip = tip == null ? _local(live.last) : MatrixUtils.transformPoint(_toPaper, tip);
     _wiggle.reset(_shapeTip! * _zoom);
     unawaited(HapticFeedback.selectionClick());

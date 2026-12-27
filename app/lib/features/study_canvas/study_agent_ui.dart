@@ -524,12 +524,15 @@ class CanvasConnectionPainter extends CustomPainter {
             ..strokeWidth = 10 / d.zoom,
         );
       }
-      canvas.drawPath(
-        curve.geometry.path,
-        paint
-          ..color = color.withValues(alpha: selected ? 1 : .74)
-          ..strokeWidth = (selected ? 3.5 : 1.8) / d.zoom,
-      );
+      paint
+        ..color = color.withValues(alpha: selected ? 1 : .74)
+        ..strokeWidth = (selected ? 3.5 : 1.8) / d.zoom;
+      final geometry = curve.geometry;
+      if (geometry.straight) {
+        canvas.drawLine(geometry.start, geometry.end, paint);
+      } else {
+        canvas.drawPath(geometry.path, paint);
+      }
       final metric = curve.geometry.metric;
       if (metric == null) continue;
       drawConnectionArrows(canvas, metric, curve.link.direction, color, d.zoom);

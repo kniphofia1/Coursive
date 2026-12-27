@@ -119,6 +119,39 @@ void main() {
   });
 
   for (final hz in [120, 240]) {
+    testWidgets('$hz Hz dwell preserves a short handwritten hook', (t) async {
+      final scope = (await _open(t)).state;
+      final start = t.getCenter(find.byKey(const ValueKey('study-input')));
+      final pen = await t.startGesture(
+        start,
+        kind: ui.PointerDeviceKind.stylus,
+      );
+      // A slowing return stroke can enter the dwell radius before it ends.
+      const down = Offset(0, 40), hook = Offset(-7, -4);
+      var previous = Duration.zero;
+      for (var i = 1; i <= 20 + hz * .56; i++) {
+        final j = i - 20;
+        final point = i <= 10
+            ? down * (i / 10)
+            : j <= 0
+            ? down + hook * ((i - 10) / 10)
+            : down +
+                  hook +
+                  Offset(1.6 * math.sin(.3 * j), 1.3 * math.cos(.31 * j));
+        final time = Duration(milliseconds: i * 1000 ~/ hz);
+        await t.pump(time - previous);
+        await pen.moveTo(start + point, timeStamp: time);
+        previous = time;
+      }
+      expect(scope.input.pendingShape, isNull);
+      await pen.up(timeStamp: previous);
+      await t.pump();
+      final points = scope.document!.strokes.single.points;
+      expect(points.length, greaterThan(2));
+      expect(points.first.p.dx - points.last.p.dx, greaterThan(5));
+      await fixture.close(t);
+    });
+
     testWidgets('$hz Hz tremor freezes the tail and ignores a single spike', (
       t,
     ) async {
@@ -197,12 +230,14 @@ void main() {
             }
             pen.hold.observe(p, period * i, pen.points.length, () => true);
           }
-          final shape = recognizeStudyShape([
+          final raw = [
             for (final sample in pen.points.take(
               pen.hold.fitCount(pen.points.length),
             ))
               sample.p,
-          ]);
+          ];
+          if (pen.hold.settledTip case final tip?) raw.last = tip;
+          final shape = recognizeStudyShape(raw);
           if (entry.kind == null) {
             if (shape != null) falsePositives++;
           } else if (shape?.kind == entry.kind) {

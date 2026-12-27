@@ -192,6 +192,7 @@ class CoursiveMarkdown extends StatelessWidget {
     this.verifiedLinks = const {},
     this.linkDecorationStyle,
     this.compactHeadings = false,
+    this.documentBuilder,
   });
 
   final String data;
@@ -220,6 +221,7 @@ class CoursiveMarkdown extends StatelessWidget {
   final CodeBlockBuilder? codeBuilder;
   final TextDecorationStyle? linkDecorationStyle;
   final bool compactHeadings;
+  final Widget Function(BuildContext, GptMarkdown)? documentBuilder;
 
   /// Renders a `coursive-evidence:<id>` link (a host-issued citation) inline.
   final Widget Function(String id, String label)? evidenceBuilder;
@@ -403,6 +405,7 @@ class CoursiveMarkdown extends StatelessWidget {
         return _MdImage(url: resolveImageUrl(context, url, baseDir), width: w, height: h, onTap: onImage);
       },
     );
+    if (documentBuilder != null && !component && raw == this.data) return documentBuilder!(context, md);
     if (!compactHeadings) return md;
     final theme = Theme.of(context);
     final tt = theme.textTheme;
