@@ -189,7 +189,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     try {
       await ensureLoaded();
     } catch (error) {
-      if (mounted) setState(() => problem = '$error');
+      if (mounted) setState(() => problem = errorText(error, fallback: l10n.chatReadFailure));
       return;
     }
     if (!mounted || busy) return;
@@ -222,7 +222,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     } catch (error) {
       core.store.restore(before);
       turns = previous;
-      problem = '$error';
+      problem = errorText(error, fallback: l10n.drawerSaveFailed);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -266,7 +266,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
         } catch (e) {
           store.restore(before);
           turns = old;
-          problem = '$e';
+          problem = errorText(e, fallback: l10n.chatBranchFailed);
         } finally {
           if (mounted) setState(() => busy = false);
         }
@@ -300,7 +300,12 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       try {
         await api.cancelCanvasRun(id);
       } catch (error) {
-        if (mounted) setState(() => problem = '$error');
+        if (mounted) {
+          setState(() {
+            cancelling = false;
+            problem = errorText(error);
+          });
+        }
       }
     }
   }
@@ -377,7 +382,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
         if (mounted) {
           setState(() {
             if (input.text == draft) pendingDraft = draft;
-            problem = l10n.studyConversationSaveFailed('$error');
+            problem = errorText(error, fallback: l10n.drawerSaveFailed);
           });
         }
       }),
@@ -391,7 +396,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     }
     unawaited(
       ensureLoaded().catchError((Object error) {
-        if (mounted) setState(() => problem = '$error');
+        if (mounted) setState(() => problem = errorText(error, fallback: l10n.chatReadFailure));
       }),
     );
   }
@@ -458,7 +463,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     try {
       await _poll(turn, await api.canvasRun(job) as Map);
     } catch (error) {
-      if (mounted) setState(() => problem = '$error');
+      if (mounted) setState(() => problem = errorText(error));
     } finally {
       if (mounted) {
         setState(() {
@@ -532,7 +537,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       setState(() {});
       _latest();
     } catch (error) {
-      if (mounted) setState(() => problem = '$error');
+      if (mounted) setState(() => problem = errorText(error, fallback: l10n.chatReadFailure));
     }
   }
 
@@ -547,6 +552,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     final term = RegExp(r'(?:^|\s)@([^@\n]*)$').firstMatch(value)?.group(1);
     if (term == null) {
       setState(() {
+        if (problem == l10n.chatReferenceFailed) problem = null;
         matches = [];
         cardMatches = [];
         lessonMatches = [];
@@ -556,6 +562,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     final query = term.trim().toLowerCase();
     final doc = owner.document;
     setState(() {
+      if (problem == l10n.chatReferenceFailed) problem = null;
       matches = [];
       lessonMatches = [];
       cardMatches =
@@ -586,9 +593,9 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
           if (!mounted || searchTicket != ticket) return;
           setState(() => lessonMatches = rows.whereType<Map>().toList());
         }
-      } catch (error) {
-        if (mounted && ticket == searchTicket) {
-          setState(() => problem = '$error');
+      } catch (_) {
+        if (mounted && ticket == searchTicket && matches.isEmpty && cardMatches.isEmpty) {
+          setState(() => problem = l10n.chatReferenceFailed);
         }
       }
     });
@@ -639,7 +646,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
     try {
       await ensureLoaded();
     } catch (error) {
-      if (mounted) setState(() => problem = '$error');
+      if (mounted) setState(() => problem = errorText(error, fallback: l10n.chatReadFailure));
       return;
     }
     // Opening the saved session can resume a job while a new question is typed.
@@ -686,7 +693,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
           question == retryTurn['question'] &&
           (retryTurn['state'] == 'error' || retryTurn['result']?['recovery_action'] != null);
       if (!reuse && !core.store.canAppend(turns, inheriting.length + 1)) {
-        throw FormatException(l10n.drawerFull);
+        throw UserFacingError(l10n.drawerFull);
       }
       final doc = owner.document;
       final collecting = shortcut?['outputMode'] == 'collect';
@@ -694,10 +701,10 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       final flushed = await owner.mount.flush();
       if (!mounted || cancelling) return;
       if (!identical(doc, owner.document)) {
-        throw FormatException(l10n.studySelectionChanged);
+        throw UserFacingError(l10n.studySelectionChanged);
       }
       if (!flushed) {
-        throw FormatException(
+        throw UserFacingError(
           owner.repository.persistence.remotePending ||
                   (owner.repository.saveError is ApiError &&
                       (owner.repository.saveError as ApiError).status == 409)
@@ -859,7 +866,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       if (!mounted) return;
       if (pending != null && !admitted) {
         pending['state'] = 'error';
-        pending['error'] = '$error';
+        pending['error'] = errorText(error);
         try {
           await _save(turns);
         } catch (_) {
@@ -868,7 +875,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer> with TickerProvid
       } else {
         loaded = false;
       }
-      if (mounted) setState(() => problem = '$error');
+      if (mounted) setState(() => problem = errorText(error));
     } finally {
       if (mounted) {
         setState(() {

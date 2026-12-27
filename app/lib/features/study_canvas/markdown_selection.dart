@@ -6,6 +6,7 @@ import 'canvas_ports.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/reading_selection_menu.dart';
+import '../../widgets/markdown_editing.dart' show MarkdownToolbar;
 import '../plugins/selection_context.dart';
 
 import 'dart:async';
@@ -503,36 +504,66 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
     );
   }
 
-  List<Widget> _palette(MarkdownPassageSelection p, VoidCallback dismiss) => [
-    for (final entry in _markColors.entries)
-      IconButton(
-        key: ValueKey('mark-${entry.key}'),
-        visualDensity: VisualDensity.compact,
-        icon: Icon(Icons.circle, size: 17, color: entry.value),
-        onPressed: () {
-          dismiss();
-          widget.changeMark(p, entry.key);
-        },
+  bool get _editable => widget.owner.document?.editable(widget.card.layer) == true;
+
+  List<Widget> _palette(MarkdownPassageSelection p, VoidCallback dismiss) {
+    if (!_editable) return const [];
+    final cs = Theme.of(context).colorScheme;
+    final active = widget.marks.where((m) => m.style != null &&
+      (m.anchor.id == p.locator || p.matches(m.anchor))).firstOrNull?.style;
+    final touch = {TargetPlatform.android, TargetPlatform.iOS}.contains(Theme.of(context).platform);
+    final side = touch ? 44.0 : 36.0;
+
+    Widget button(String? style, String label, Widget icon) => IconButton(
+      key: ValueKey('mark-$style'),
+      tooltip: label,
+      isSelected: style != null && style == active,
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        fixedSize: Size.square(side),
+        minimumSize: Size.square(side),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-    for (final (style, icon) in [
-      ('underline', Icons.format_underline),
-      ('strike', Icons.strikethrough_s),
-      (null, Icons.format_clear),
-    ])
-      IconButton(
-        visualDensity: VisualDensity.compact,
-        icon: Icon(icon, size: 17),
-        onPressed: () {
-          dismiss();
-          widget.changeMark(p, style);
-        },
-      ),
-  ];
+      icon: icon,
+      onPressed: () {
+        dismiss();
+        widget.changeMark(p, style);
+      },
+    );
+
+    return [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final (style, label) in [
+          ('yellow', l10n.mdYellow), ('green', l10n.mdGreen),
+          ('blue', l10n.mdBlue), ('purple', l10n.mdPurple),
+        ])
+          button(style, label, Container(
+            width: Space.xl,
+            height: Space.xl,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: style == active ? Border.all(color: cs.primary, width: 2) : null,
+            ),
+            alignment: Alignment.center,
+            child: Icon(Icons.circle, size: 16, color: _markColors[style]),
+          )),
+      ]),
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final (style, label, icon) in [
+          ('underline', l10n.mdFormatUnderline, Icons.format_underline),
+          ('strike', l10n.mdFormatStrike, Icons.strikethrough_s),
+          (null, l10n.mdFormatClear, Icons.format_clear),
+        ])
+          button(style, label, Icon(icon, size: 16, color: style != null && active == style ? cs.primary : null)),
+      ]),
+    ];
+  }
+
   bool _openMark(Offset global) {
     final root = _passagePaint.currentContext?.findRenderObject();
     if (root is! RenderBox) return false;
     final hit = _painted.where((m) => m.style != null && m.box.contains(root.globalToLocal(global))).firstOrNull;
-    if (hit == null) return false;
+    if (hit == null || !_editable) return false;
     final a = hit.anchor;
     final p = MarkdownPassageSelection(
       a.quote,
@@ -546,12 +577,13 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
       context: context,
       contextMenuBuilder: (_) => TapRegion(
         onTapOutside: (_) => _desktopMenu.remove(),
-        child: AdaptiveTextSelectionToolbar(
+        child: MarkdownToolbar(
           anchors: TextSelectionToolbarAnchors(primaryAnchor: global),
-          children: [
+          tools: [
             ..._palette(p, _desktopMenu.remove),
             IconButton(
-              icon: const Icon(Icons.add_comment_outlined),
+              tooltip: l10n.studyAddAnnotation,
+              icon: const Icon(Icons.add_comment_outlined, size: 16),
               onPressed: () {
                 _desktopMenu.remove();
                 widget.annotate(p, widget.findNote(p));
@@ -583,7 +615,7 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
     return TapRegion(
       onTapOutside: (_) => _desktopMenu.remove(),
       child: passageSelectionToolbar(context, selection, anchors, [
-        if (p != null)
+        if (p != null && _editable)
           ContextMenuButtonItem(
             label: note == null
                 ? l10n.studyAddAnnotation
@@ -610,7 +642,7 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
                 widget.reveal(card);
               },
             ),
-        if (p != null && widget.edit != null)
+        if (p != null && _editable && widget.edit != null)
           ContextMenuButtonItem(
             label: l10n.studyEditMarkdown,
             onPressed: () {
@@ -625,7 +657,7 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
               item.onPressed?.call();
             },
           ),
-      ], leading: p == null || widget.block >= 0 ? const [] : _palette(p, dismiss)),
+      ], markdownTools: p == null || widget.block >= 0 ? const [] : _palette(p, dismiss)),
     );
   }
 
@@ -674,6 +706,7 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
                 locateMarks: () => _painted = _markBoxes().toList(growable: false),
                 mastered: widget.owner.masteredTerms,
                 lineColor: accent.withValues(alpha: .78),
+                markOpacity: dark ? .20 : .25,
                 highlightColor: dark ? const Color(0x45CA9238) : const Color(0x59FFD76A),
               ),
               child: widget.child,
@@ -705,12 +738,14 @@ class _MarkdownPassagePainter extends CustomPainter {
     required this.mastered,
     required this.lineColor,
     required this.highlightColor,
+    required this.markOpacity,
   }) : super(repaint: marks.isEmpty ? boxes : Listenable.merge([boxes, mastered]));
 
   final ValueListenable<Set<String>?> mastered;
 
   final ValueListenable<List<Rect>> boxes;
   final Color color, lineColor, highlightColor;
+  final double markOpacity;
   final List<CanvasMarkdownMark> marks;
   final String body;
   final List<_MarkRegion> Function() locateMarks;
@@ -731,8 +766,8 @@ class _MarkdownPassagePainter extends CustomPainter {
       if (style != null) {
         if (_markColors[style] case final color?) {
           canvas.drawRRect(
-            RRect.fromRectAndRadius(box, const Radius.circular(2)),
-            Paint()..color = color.withValues(alpha: .30),
+            RRect.fromRectAndRadius(box, const Radius.circular(Corners.xs)),
+            Paint()..color = color.withValues(alpha: markOpacity),
           );
         } else {
           final y = style == 'strike' ? box.center.dy : box.bottom;
@@ -776,5 +811,6 @@ class _MarkdownPassagePainter extends CustomPainter {
       old.color != color ||
       old.lineColor != lineColor ||
       old.highlightColor != highlightColor ||
+      old.markOpacity != markOpacity ||
       !listEquals(old.marks, marks);
 }

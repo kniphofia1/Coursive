@@ -538,7 +538,7 @@ class DocumentRepository extends DocumentRepositoryBase {
       );
       if (saved && mounted) toast(l10n.studyRecoverySaved, kind: ToastKind.success);
     } catch (e) {
-      if (mounted) toast(l10n.studyExportError('$e'), kind: ToastKind.error);
+      if (mounted) toast(l10n.studyExportError(errorText(e)), kind: ToastKind.error);
     }
   }
 }

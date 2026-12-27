@@ -68,7 +68,7 @@ class _ModelsPageState extends State<ModelsPage> {
                       if (context.mounted) showToast(context, s);
                     } catch (e) {
                       if (context.mounted) {
-                        showToast(context, '$e', kind: ToastKind.error);
+                        showToast(context, errorText(e), kind: ToastKind.error);
                       }
                     }
                   },
@@ -88,7 +88,7 @@ class _ModelsPageState extends State<ModelsPage> {
                     }
                   } catch (e) {
                     if (context.mounted) {
-                      showToast(context, '$e', kind: ToastKind.error);
+                      showToast(context, errorText(e), kind: ToastKind.error);
                     }
                   }
                 },

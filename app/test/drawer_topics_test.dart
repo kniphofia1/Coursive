@@ -46,10 +46,11 @@ void main() {
       await t.tap(find.text(l10n.drawerExtract(2)));
       await t.pumpAndSettle();
       if (offline) {
-        await t.tap(find.text(l10n.drawerArchive));
+        await t.tap(find.text(l10n.drawerPanelArchive));
         await t.pumpAndSettle();
-        await t.tap(find.byType(CheckboxListTile).first);
+        await t.tap(find.byType(Checkbox).first);
         await t.pumpAndSettle();
+        expect(find.text('${l10n.drawerPanelPreview} · 1'), findsOneWidget);
         await t.tap(find.widgetWithText(FilledButton, l10n.commonSave));
         await t.pumpAndSettle();
         expect(api.request, same(previous));
@@ -86,7 +87,7 @@ void main() {
     await fixture.open(t, api);
     await show(t);
     final drawer = t.state<CanvasDrawerState>(find.byType(CanvasDrawer));
-    expect(t.getSize(byKey('drawer-shortcuts')).height, 26);
+    expect(t.getSize(byKey('drawer-shortcuts')).height, 40);
     await drawer.shortcutAction('hide');
     await t.pumpAndSettle();
     expect(byKey('drawer-shortcuts'), findsNothing);
@@ -96,7 +97,7 @@ void main() {
     expect(byKey('drawer-shortcuts'), findsNothing);
     await drawer.shortcutAction('reset');
     await t.pumpAndSettle();
-    expect(t.getSize(byKey('drawer-shortcuts')).height, 26);
+    expect(t.getSize(byKey('drawer-shortcuts')).height, 40);
     expect((await readShortcuts(drawer.canvas)).any((s) => s['intent'] == 'parse'), true);
     await fixture.close(t);
   });

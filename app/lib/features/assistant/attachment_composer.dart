@@ -221,7 +221,8 @@ class _FileScope extends InheritedWidget {
 }
 
 class AttachmentButton extends StatelessWidget {
-  const AttachmentButton({super.key});
+  const AttachmentButton({super.key, this.style});
+  final ButtonStyle? style;
   @override
   Widget build(BuildContext context) {
     final state = context
@@ -229,7 +230,7 @@ class AttachmentButton extends StatelessWidget {
         ?.state;
     if (state == null) return const SizedBox.shrink();
     return IconButton(
-      style: composerControl(),
+      style: style ?? composerControl(),
       tooltip: l10n.attPick,
       onPressed: state.choose,
       icon: const Icon(Icons.attach_file_rounded),

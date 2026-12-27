@@ -181,30 +181,35 @@ class _CanvasGridState extends State<CanvasGrid> {
 
   Future<void> _rename(Map item) async {
     final id = item['id'] as String;
-    final ctl = TextEditingController(text: '${item['title'] ?? ''}');
+    final form = GlobalKey<FormState>();
+    var name = '${item['title'] ?? ''}';
     final next = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(l10n.commonRename),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          maxLength: 100,
-          onSubmitted: (v) => Navigator.pop(c, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: Text(l10n.commonCancel),
+      builder: (c) {
+        void save() {
+          if (form.currentState!.validate()) Navigator.pop(c, name.trim());
+        }
+        return AlertDialog(
+          title: Text(l10n.commonRename),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              initialValue: name,
+              autofocus: true,
+              maxLength: 100,
+              onChanged: (value) => name = value,
+              onFieldSubmitted: (_) => save(),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              validator: (v) => v == null || v.trim().isEmpty ? l10n.canvasNameRequired : null,
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, ctl.text.trim()),
-            child: Text(l10n.commonSave),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: Text(l10n.commonCancel)),
+            FilledButton(onPressed: save, child: Text(l10n.commonSave)),
+          ],
+        );
+      },
     );
-    ctl.dispose();
     if (!mounted || next == null || next.isEmpty || next == item['title']) {
       return;
     }
@@ -296,8 +301,9 @@ class _CanvasGridState extends State<CanvasGrid> {
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.only(
                       right: Space.lg,
-                      top: dense ? 0 : 2,
-                      bottom: dense ? 0 : 2,
+                      top: dense ? Space.xxs : Space.sm,
+                      bottom: dense ? Space.xxs : Space.sm,
+                      left: Space.xs,
                     ),
                     itemCount: count,
                     separatorBuilder: (_, _) => const SizedBox(width: Space.md),

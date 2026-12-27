@@ -1,3 +1,5 @@
+import '../../l10n/l10n.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 import '../../theme/glass.dart';
 import '../../theme/tokens.dart';
 
@@ -178,7 +180,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock> with TickerProviderStateM
   static const double _gripInset = 8;
 
   Widget _handle(bool vertical, {bool centered = false}) => Tooltip(
-    message: '拖动${widget.label}，松手贴边',
+    message: l10n.canvasDockHint(widget.label),
     child: MouseRegion(
       cursor: SystemMouseCursors.grab,
       child: SizedBox(
@@ -233,13 +235,12 @@ class _StudyEdgeDockState extends State<StudyEdgeDock> with TickerProviderStateM
                         mainAxisSize: MainAxisSize.min,
                         children: widget.children(vertical),
                       )
-                    : SingleChildScrollView(
-                        scrollDirection: vertical ? Axis.vertical : Axis.horizontal,
-                        child: Flex(
-                          direction: vertical ? Axis.vertical : Axis.horizontal,
-                          mainAxisSize: MainAxisSize.min,
-                          children: widget.children(vertical),
-                        ),
+                    : vertical
+                    ? SingleChildScrollView(
+                        child: Column(mainAxisSize: MainAxisSize.min, children: widget.children(true)),
+                      )
+                    : FabricSideScroll(
+                        child: Row(mainAxisSize: MainAxisSize.min, children: widget.children(false)),
                       ),
               ),
               if (widget.trailing != null) widget.trailing!,
@@ -319,8 +320,8 @@ class _StudyEdgeDockState extends State<StudyEdgeDock> with TickerProviderStateM
 /// All dock sizes are measured together, so collapsing, rotating and resizing
 /// cannot make independently positioned controls cover one another.
 class CanvasDockGroup extends StatefulWidget {
-  const CanvasDockGroup({super.key, required this.children, this.topInset = 0});
-  final double topInset;
+  const CanvasDockGroup({super.key, required this.children, this.topInset = 0, this.rightInset = 0});
+  final double topInset, rightInset;
   final List<StudyEdgeDock> children;
   @override
   State<CanvasDockGroup> createState() => _DockGroupState();
@@ -338,6 +339,7 @@ class _DockGroupState extends State<CanvasDockGroup> {
 
   @override
   Widget build(BuildContext context) => Positioned.fill(
+    right: widget.rightInset,
     child: _DockScope(
       group: this,
       child: CustomMultiChildLayout(

@@ -52,6 +52,16 @@ List<DrawerShortcut> defaultShortcuts() => [
     {'label': label, 'scope': scope, 'promptTemplate': label, 'outputMode': mode, 'intent': ?intent},
 ];
 
+List<DrawerShortcut> restoredShortcuts(List<DrawerShortcut> rows) {
+  final defaults = defaultShortcuts();
+  return [
+    ...defaults,
+    for (final row in rows)
+      if (!defaults.any((d) => d['label'] == row['label'] && d['promptTemplate'] == row['promptTemplate']))
+        row,
+  ];
+}
+
 Future<List<DrawerShortcut>> readShortcuts(String canvas) async {
   final p = await SharedPreferences.getInstance();
   final list = p.getStringList('canvas.shortcuts.$canvas');
@@ -64,7 +74,14 @@ Future<List<DrawerShortcut>> readShortcuts(String canvas) async {
   for (final entry in list) {
     try {
       final row = jsonDecode(entry);
-      if (row is DrawerShortcut && validShortcut(row)) result.add(row);
+      if (row is DrawerShortcut && validShortcut(row)) {
+        // Earlier defaults embedded an emoji unsupported by several CJK faces.
+        if (row['outputMode'] == 'widget' && row['promptTemplate'] == row['label'] &&
+            row['label'] == '✨ ${l10n.drawerDemo}') {
+          row['label'] = row['promptTemplate'] = l10n.drawerDemo;
+        }
+        result.add(row);
+      }
     } on FormatException {
       continue;
     }
@@ -116,12 +133,20 @@ class _ManagerState extends State<DrawerShortcutManager> {
               subtitle: Text('${_scopes[row['scope']]} · ${_modes[row['outputMode']]}'),
               onTap: () => _edit(i),
               trailing: IconButton(
-                icon: const Icon(Icons.delete_outline),
+                icon: Icon(Icons.delete_outline, size: 18, color: Theme.of(context).colorScheme.error),
                 tooltip: l10n.commonDelete,
                 onPressed: () => setState(() => rows.removeAt(i)),
               ),
             ),
-          ListTile(leading: const Icon(Icons.add), title: Text(l10n.drawerNewShortcut), onTap: _edit),
+          ListTile(leading: const Icon(Icons.add, size: 18), title: Text(l10n.drawerNewShortcut), onTap: _edit),
+          ListTile(
+            leading: const Icon(Icons.restore_rounded, size: 18),
+            title: Text(l10n.drawerDefaults),
+            onTap: () => setState(() {
+              final restored = restoredShortcuts(rows);
+              rows..clear()..addAll(restored);
+            }),
+          ),
         ],
       ),
     ),

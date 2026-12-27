@@ -144,7 +144,7 @@ class _VideoRecoveryState extends State<VideoRecovery> {
       if (mounted && !cancelled) await widget.onReady();
     } catch (e) {
       if (mounted && !cancelled) {
-        _failed('$e');
+        _failed(errorText(e));
       }
     } finally {
       job = null;

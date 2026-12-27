@@ -111,7 +111,7 @@ mixin CanvasDrawerActions on DrawerBase {
         toast(switch (error.status) {
           404 => l10n.studyEvidenceMissing,
           412 => l10n.studyEvidenceStale,
-          _ => error.message,
+          _ => l10n.chatReferenceFailed,
         }, kind: ToastKind.warning);
       }
     } catch (_) {
@@ -237,7 +237,7 @@ mixin CanvasDrawerActions on DrawerBase {
         rethrow;
       }
     } catch (error) {
-      if (mounted) toast('$error', kind: ToastKind.error);
+      if (mounted) toast(errorText(error, fallback: l10n.studySaveFailed), kind: ToastKind.error);
     }
   }
 }

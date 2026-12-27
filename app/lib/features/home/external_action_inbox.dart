@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -701,7 +702,7 @@ class ExternalActionInbox with WidgetsBindingObserver {
 
   void _error(Object error) {
     if (_closed || !context.mounted) return;
-    showToast(context, '$error', kind: ToastKind.error);
+    showToast(context, errorText(error), kind: ToastKind.error);
   }
 
   void dispose() {

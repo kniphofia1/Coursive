@@ -93,7 +93,7 @@ class _SignInSheetState extends State<SignInSheet> {
         if (next == null) _error = l10n.sourceSignInIncomplete;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

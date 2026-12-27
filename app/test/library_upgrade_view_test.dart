@@ -120,7 +120,8 @@ void main() {
     await t.tap(find.text(l10n.upgradeRetry));
     await t.pump(const Duration(milliseconds: 500));
     expect(retries, 1);
-    expect(find.textContaining('busy'), findsOneWidget);
+    expect(find.textContaining('busy'), findsNothing);
+    expect(find.textContaining(l10n.commonTryAgain), findsOneWidget);
     await t.pump(const Duration(seconds: 10));
   });
 

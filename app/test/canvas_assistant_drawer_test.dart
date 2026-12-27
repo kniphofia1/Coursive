@@ -668,6 +668,7 @@ void main() {
       await fixture.open(t, api);
       await show(t);
       await t.enterText(byKey('drawer-input'), '下一轮的问题');
+      await t.pump();
       await t.tap(find.byTooltip('发送问题'));
       await t.pump();
       api.restoring!.complete([session]);

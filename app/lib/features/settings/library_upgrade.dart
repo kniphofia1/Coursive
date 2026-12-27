@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -505,7 +506,7 @@ class _FailurePanelState extends State<_FailurePanel> {
     try {
       await widget.onRetry!();
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _retrying = false);
     }
@@ -734,7 +735,7 @@ class _CompactProgress extends StatelessWidget {
                   Text(l10n.upgradeFailed, style: theme.textTheme.titleSmall?.copyWith(color: cs.onErrorContainer)),
                   const SizedBox(height: Space.xs),
                   SelectableText(
-                    '$error',
+                    errorText(error),
                     style: theme.textTheme.bodySmall?.copyWith(color: cs.onErrorContainer),
                   ),
                   if (_failed(status) && onRetry != null)
@@ -867,7 +868,7 @@ class UpgradeRepairs extends StatelessWidget {
   }
 }
 
-void _notice(BuildContext context, Object e) => showToast(context, '$e', kind: ToastKind.error);
+void _notice(BuildContext context, Object e) => showToast(context, errorText(e), kind: ToastKind.error);
 
 class LibraryUpgradeActions extends StatefulWidget {
   const LibraryUpgradeActions({super.key, this.onboarding = false});

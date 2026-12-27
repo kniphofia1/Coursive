@@ -1,3 +1,6 @@
+import '../../theme/tokens.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -21,14 +24,14 @@ class _Covers {
   static Future<void> queue = Future.value();
   static final pending = <String, Future<File?>>{};
 
-  static Future<File?> render(String key, String page, int width) {
+  static Future<File?> render(String key, String page, int width, {bool reload = false}) {
     return pending.putIfAbsent(key, () {
       final result = queue.then((_) async {
         try {
           final dir = Directory('${(await getTemporaryDirectory()).path}/coursive-covers');
           await dir.create(recursive: true);
           final file = File('${dir.path}/$key.png');
-          if (await file.exists() && await file.length() > 8) return file;
+          if (!reload && await file.exists() && await file.length() > 8) return file;
           final png = await channel
               .invokeMethod<Uint8List>('capture', {'page': page, 'width': width})
               .timeout(const Duration(seconds: 6));
@@ -95,20 +98,20 @@ class _WidgetCoverState extends State<WidgetCover> {
     _prepare();
   }
 
-  void _prepare() {
+  void _prepare({bool reload = false}) {
     final card = widget.card;
     final theme = widgetColors(Theme.of(context).colorScheme);
     final width = StudyCardTransform(card).layoutSize.width.round().clamp(280, 1280);
     final source = card.text;
     final next = sha256.convert(utf8.encode(jsonEncode([2, source, theme, width, card.title]))).toString();
-    if (next == key) return;
+    if (!reload && next == key) return;
     key = next;
     description = _coverText(source);
     future = null;
     if (!Platform.isMacOS && !Platform.isAndroid) return;
     try {
       final page = widgetPage(source, '{}', theme, title: card.title, preview: true);
-      future = _Covers.render(next, page, width);
+      future = _Covers.render(next, page, width, reload: reload);
     } on FormatException {
       description = l10n.widgetInvalid;
     }
@@ -118,19 +121,59 @@ class _WidgetCoverState extends State<WidgetCover> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    Widget fallback({bool retry = false}) => Stack(
+      fit: StackFit.expand,
+      children: [
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(Space.md),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FabricBadge(Icons.tune_rounded, cs.secondaryContainer, cs.onSecondaryContainer),
+                    const SizedBox(height: Space.md),
+                    Text(
+                      description.isEmpty ? widget.card.title : description,
+                      textAlign: TextAlign.center,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    if (widget.showRun || widget.unsupported) ...[
+                      const SizedBox(height: Space.sm),
+                      Text(
+                        widget.unsupported ? l10n.widgetUnsupported : l10n.widgetRun,
+                        style: theme.textTheme.labelLarge?.copyWith(color: cs.primary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (retry)
+          Align(
+            alignment: Alignment.topRight,
+            child: IconButton(
+              onPressed: () => setState(() => _prepare(reload: true)),
+              tooltip: l10n.canvasWidgetCoverRetry,
+              icon: const Icon(Icons.refresh, size: 16),
+            ),
+          ),
+      ],
+    );
     return FutureBuilder<File?>(
       key: ValueKey(key),
       future: future,
       builder: (_, snapshot) {
         final image = snapshot.data;
         return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [cs.surface, cs.primaryContainer.withValues(alpha: .27)],
-            ),
-          ),
+          decoration: fabricInset(context),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -140,39 +183,20 @@ class _WidgetCoverState extends State<WidgetCover> {
                   fit: BoxFit.contain,
                   alignment: Alignment.topCenter,
                   filterQuality: FilterQuality.high,
-                  errorBuilder: (_, _, _) => Center(child: Text(widget.card.title)),
+                  errorBuilder: (_, _, _) => fallback(retry: true),
                 )
               else
-                Center(
+                fallback(retry: future != null && snapshot.connectionState == ConnectionState.done),
+              if (snapshot.connectionState == ConnectionState.waiting)
+                Align(
+                  alignment: Alignment.topRight,
                   child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: SizedBox(
-                        width: 300,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.tune_rounded, color: cs.primary, size: 26),
-                            const SizedBox(height: 8),
-                            Text(
-                              description.isEmpty ? widget.card.title : description,
-                              textAlign: TextAlign.center,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium,
-                            ),
-                            if (widget.showRun || widget.unsupported)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 10),
-                                child: Text(
-                                  widget.unsupported ? l10n.widgetUnsupported : l10n.widgetRun,
-                                  style: theme.textTheme.labelLarge?.copyWith(color: cs.primary),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                    padding: const EdgeInsets.all(Space.sm),
+                    child: Icon(
+                      Icons.hourglass_top_rounded,
+                      size: 16,
+                      color: cs.onSurfaceVariant,
+                      semanticLabel: l10n.commonLoading,
                     ),
                   ),
                 ),
@@ -180,8 +204,8 @@ class _WidgetCoverState extends State<WidgetCover> {
                 Align(
                   alignment: Alignment.bottomLeft,
                   child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Icon(Icons.play_circle_fill_rounded, size: 18, color: cs.primary),
+                    padding: const EdgeInsets.all(Space.sm),
+                    child: FabricBadge(Icons.play_arrow_rounded, cs.primaryContainer, cs.onPrimaryContainer),
                   ),
                 ),
             ],

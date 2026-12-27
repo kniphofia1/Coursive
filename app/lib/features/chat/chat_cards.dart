@@ -7,6 +7,7 @@ import '../../core/format.dart';
 import '../../core/reference_navigation.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/horizontal_scroller.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 import '../../widgets/states.dart';
 import '../../core/study_reference.dart';
 import '../../widgets/coursive_markdown.dart';
@@ -51,7 +52,7 @@ class AssistantOutlineCard extends StatelessWidget {
                 'seconds': ((c['start_ms'] as num?) ?? 0) ~/ 1000,
               }),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -230,23 +231,25 @@ class AssistantCodeBlock extends StatelessWidget {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: Space.xs),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(Corners.md),
-      ),
+      decoration: fabricSurface(context, radius: Corners.md),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(Space.md, 2, 2, 0),
+            padding: const EdgeInsets.fromLTRB(Space.md, Space.xxs, Space.xxs, 0),
             child: Row(
               children: [
-                Text(
-                  lang.isEmpty ? 'code' : lang,
-                  style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                Expanded(
+                  child: Text(
+                    lang.isEmpty ? l10n.drawerCode : lang,
+                    style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
+                  tooltip: l10n.commonCopy,
                   visualDensity: VisualDensity.compact,
                   iconSize: 16,
                   onPressed: () {
@@ -260,11 +263,14 @@ class AssistantCodeBlock extends StatelessWidget {
           ),
           HorizontalScroller(
             buttons: false,
-            builder: (c) => SingleChildScrollView(
-              controller: c,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.md),
-              child: Text(code, style: tt.bodySmall?.copyWith(fontFamily: 'monospace', height: 1.5)),
+            builder: (c) => SizedBox(
+              width: double.infinity,
+              child: SingleChildScrollView(
+                controller: c,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(Space.md, 0, Space.md, Space.md),
+                child: Text(code, style: tt.bodySmall?.copyWith(fontFamily: 'monospace', height: 1.5)),
+              ),
             ),
           ),
         ],

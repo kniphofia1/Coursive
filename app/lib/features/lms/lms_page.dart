@@ -66,7 +66,7 @@ class _LmsPageState extends State<LmsPage> {
     try {
       await _call('POST', '/api/lms/sync');
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     }
   }
 
@@ -87,7 +87,7 @@ class _LmsPageState extends State<LmsPage> {
       );
       if (mounted) setState(() => _sources = lmsMaps(r['sources']));
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     }
   }
 
@@ -205,7 +205,7 @@ class _SourceSection extends StatelessWidget {
         ),
         if (err.isNotEmpty) ...[
           const SizedBox(height: Space.md),
-          Text(l10n.lmsSyncFailed(err), style: tt.bodyMedium?.copyWith(color: cs.error)),
+          Text(l10n.lmsSyncFailed(errorText(err)), style: tt.bodyMedium?.copyWith(color: cs.error)),
         ],
         const SizedBox(height: Space.lg),
         Text(l10n.lmsCourseLinks, style: tt.titleSmall),

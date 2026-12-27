@@ -49,7 +49,7 @@ class _DeskTrustPageState extends State<DeskTrustPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = errorText(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -154,7 +154,7 @@ class _DeskTrustPageState extends State<DeskTrustPage> {
                         showToast(context, '${l10n.deskRetained} · ${(out['retained'] as List).join(', ')}', kind: ToastKind.warning);
                       }
                       await _load();
-                    } catch (e) { if (mounted) setState(() => error = '$e'); }
+                    } catch (e) { if (mounted) setState(() => error = errorText(e)); }
                   },
                   child: Text(l10n.commonUndo),
                 ),

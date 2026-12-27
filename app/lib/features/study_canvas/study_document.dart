@@ -234,7 +234,6 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     return card == null || (!card.hiddenBySection && !card.collapsed && (s.page == 0 || card.page == s.page));
   }
 
-  @override
   bool editable(String id) => layers.any((a) => a.id == id && a.visible && !a.locked);
   bool canTransformCard(StudyCard card) =>
       !card.positionLocked &&
@@ -428,7 +427,6 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     ];
   }
 
-  @override
   void checkpoint() => _record(HistorySnapshot(this));
 
   void checkpointTransform(List<StudyCard> cards, List<StudyStroke> ink, {bool nudge = false}) {
@@ -825,7 +823,6 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   // Both queries return document order. Splice each contiguous run once so a
   // cut through stacked strokes shifts the tail only once, including on undo.
   void _applyCuts(List<(int, List<StudyStroke>)> cuts) {
-    expandReviewCuts(cuts);
     var end = cuts.length;
     while (end > 0) {
       var start = end - 1;
@@ -910,7 +907,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
       if (!intersection.getBounds().isEmpty) hit.add(s.gesture);
     }
     if (hit.isEmpty) return {};
-    return review.expand(_ink.gestures(hit).where(strokeVisible).map((s) => s.id));
+    return _ink.gestures(hit).where(strokeVisible).map((s) => s.id).toSet();
   }
 
   /// Caller owns the gesture checkpoint; source IDs survive edits and undo.

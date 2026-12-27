@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:io';
 import 'dart:convert';
 
@@ -168,7 +169,7 @@ class MediaReconnect {
       if (count > 0) owner.update(() => owner.media.activeLocalVideo = null);
       owner.toast(count == 0 ? l10n.mediaNoMatch : '${l10n.mediaConnected} ($count)');
     } catch (e) {
-      if (current) owner.toast('$e');
+      if (current) owner.toast(errorText(e));
     }
   }
 }

@@ -1,4 +1,4 @@
-import '../study_canvas/study_document.dart' show InkReview, StudyStroke, StudyDocument, InkSpace, InkPoint, studyId;
+import '../study_canvas/study_document.dart' show StudyStroke, StudyDocument, InkSpace, InkPoint, studyId;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -39,7 +39,6 @@ class DockPDF {
   final _standalone = PageStrokeIndex();
   StudyDocument? _canvas;
   Listenable? get canvasChanges => _canvas;
-  InkReview? get review=>_canvas?.review;
   String _paper = '';
   List<StudyStroke> get strokes {
     final d = _canvas;
@@ -136,16 +135,6 @@ class DockPDF {
     }
     if (!cut.replacements.keys.every((s) => canEraseStroke(s) && d.strokeById(s.id) == s)) return;
     d.checkpoint();
-    if(!d.review.original){
-      for(final s in cut.replacements.keys.toList()){
-        final g=d.review.owner(s.id);
-        if(g==null||g.original)continue;
-        for(final id in g.sourceStrokeIds){
-          final mark=d.strokeById(id);
-          if(mark!=null)cut.replacements[mark]=[];
-        }
-      }
-    }
     cut.commit(d.strokes);
     d.changed();
   }

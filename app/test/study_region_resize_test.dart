@@ -31,6 +31,7 @@ Future<void> sendCrop(WidgetTester t, SelectionApi api) async {
   expect(api.uploads,isEmpty);
   await t.tap(find.byKey(const ValueKey('drawer-image-consent-0')));
   await t.enterText(find.byKey(const ValueKey('drawer-input')), 'verify crop');
+  await t.pump();
   await t.tap(find.byTooltip('发送问题'));
   await t.pump();
   await t.pump(const Duration(milliseconds:400));

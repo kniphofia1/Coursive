@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -221,7 +222,7 @@ class _ReleaseCardState extends State<_ReleaseCard> {
           break;
       }
     } catch (e) {
-      if (mounted) showToast(context, l10n.aboutInstallFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.aboutInstallFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 
@@ -233,7 +234,7 @@ class _ReleaseCardState extends State<_ReleaseCard> {
       'unreachable' => l10n.aboutRouteUnreachable,
       'mismatch' => l10n.aboutRouteMismatch,
       'failed' => l10n.aboutRouteBroken,
-      final e => l10n.sourcesMirrorsFailed('$e'),
+      _ => l10n.aboutRouteBroken,
     };
   }
 

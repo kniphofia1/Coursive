@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -82,7 +83,7 @@ Future<void> createBlankCanvas(BuildContext context, String courseId) async {
       await openNotebook(context, created['id'] as String, name);
     }
   } catch (e) {
-    if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
+    if (context.mounted) showToast(context, errorText(e), kind: ToastKind.error);
   }
 }
 
@@ -108,7 +109,7 @@ Future<void> startCanvas(
       discardIfEmpty: title == null && files.isEmpty,
     );
   } catch (e) {
-    if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
+    if (context.mounted) showToast(context, errorText(e), kind: ToastKind.error);
   }
 }
 

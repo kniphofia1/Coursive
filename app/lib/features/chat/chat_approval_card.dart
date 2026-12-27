@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:flutter/material.dart';
 
 import '../../theme/tokens.dart';
@@ -129,7 +130,11 @@ class _ChatApprovalCardState extends State<ChatApprovalCard> {
     try {
       await f();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e'.replaceFirst(RegExp(r'^ApiError\(\d+\): '), ''));
+      if (mounted) {
+        setState(() => _error = e.toString().contains('这张卡片已过期')
+            ? l10n.proposalCardExpired
+            : errorText(e));
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }

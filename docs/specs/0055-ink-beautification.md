@@ -1,26 +1,26 @@
-# Reversible handwriting review
+# Native handwriting cleanup
 
 Artifact-Version: 1
-Status: Approved
+Status: Implemented
 
 ## Intent
 
-Students explicitly choose when to review handwriting, compare it with their source and correct transcription errors. Writing works throughout inference.
+Students tidy selected pen strokes in place, continue writing during recognition and recover original samples with one undo.
 
 ## Contract
 
-A run requires consent to send a crop of the selected pen strokes, a surrounding view and a short excerpt. The model may disambiguate glyphs only. A proposal partitions authorized IDs by location. Ambiguous marks stay raw. The student reviews risky signs, indices and uncertain text before committing. Local presentation changes never submit a run.
+Only explicit consent permits sending a selection crop, surrounding view and nearby titles and terms. Bind both images to the flushed revision and recheck the live selection before upload. The reader can suggest glyphs only for authorized strokes. Each glyph requires explicit ownership, high confidence and matching local geometry. Preserve ambiguous marks, missing glyphs and spatial derivations as pressure samples. A cancelled job, stale selection, invalid ownership or edit lock prevents publication. Local cleanup runs without sending images.
 
-Version 10 stores optional groups on existing layers in source coordinates. Each independently editable group owns one semantic block and disjoint source IDs. The pen samples remain authoritative. Conflicting results, cancellation, missing fonts and invalid responses preserve the source. Applying a preview is one undoable edit. Compare, export and restore leave the original samples available.
+One history entry replaces the chosen ink. Every generated path is editable, retains its layer, paper space, brush, colour and nominal width and can be erased independently. Views and exports consume the same samples. Retain legacy group metadata for compatibility while its source is intact. It has no effect on rendering or hit testing.
 
 ## Plan
 
-Use the canvas run, vision, projection and history interfaces. Validate references at publication. Resolve fonts by stable ID and verify pinned bytes before registering them. Reuse the canvas presentation for export.
+Validate region types and stroke partitions in the assistant and client. Fit authorized single-line glyphs from bundled centerlines. Use local smoothing and anchored shape fitting elsewhere. Record a bounded failure category and optional HTTP status for failed vision calls.
 
 ## Verification
 
-Round-trip all three spaces, exercise concurrent edits, undo and erasure, reject malformed model output and verify offline cache fallback. Compare exports against source bounds. Run the shared gates and all three client suites.
+Exercise all three spaces, undo, erasure, changed snapshots, structural mismatch, offline operation, export and redacted errors. Inspect real-font renders and run the shared gates and client suites.
 
 ## Evidence
 
-The [canvas contract](0020-multimodal-canvas-agent.md) defines the existing consent and job boundary. [Document coordinates](../decisions/0140-document-coordinate-spaces.md) define the projection boundary.
+[Client contract tests](../../app/test/ink_beautify_test.dart), [selection integration](../../app/test/study_selection_tools_test.dart) and [reader contract tests](../../agent/src/ink-beautify.test.mjs) cover the [native ink decision](../decisions/0142-native-ink-cleanup.md). The [canvas contract](0020-multimodal-canvas-agent.md) defines the consent and job boundary.

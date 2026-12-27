@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/study_reference.dart';
 import '../../core/clipboard_files.dart';
 import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
 import 'canvas_action_registry.dart';
 import 'canvas_arrangement.dart';
 import 'canvas_config.dart';
@@ -101,7 +102,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
     shortcut: '[',
     reason: scope.viewport.motion.canVisit(d, false)
         ? null
-        : l10n.commonDisabled,
+        : l10n.canvasNoPrevious,
     menu: false,
   );
   add(
@@ -114,7 +115,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
     shortcut: ']',
     reason: scope.viewport.motion.canVisit(d, true)
         ? null
-        : l10n.commonDisabled,
+        : l10n.canvasNoNext,
     menu: false,
   );
   add(
@@ -140,7 +141,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
     e.undo,
     shortcut: '⌘Z',
     menu: false,
-    reason: d.canUndo ? null : l10n.studyUndoFailure,
+    reason: d.canUndo ? null : l10n.canvasNoUndo,
   );
   add(
     'redo',
@@ -149,7 +150,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
     e.redo,
     shortcut: '⌘⇧Z',
     menu: false,
-    reason: d.canRedo ? null : l10n.studyUndoFailure,
+    reason: d.canRedo ? null : l10n.canvasNoRedo,
   );
   for (final (tool, label, icon, key) in [
     (StudyTool.select, l10n.studySelectTool, Icons.near_me_outlined, 'V'),
@@ -168,7 +169,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   }
   add(
     'pages',
-    '页面与材料',
+    l10n.canvasPageList,
     Icons.view_sidebar_outlined,
     scope.bars.pageIndex,
     menu: false,
@@ -182,7 +183,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   );
   add(
     'paper',
-    '纸张背景',
+    l10n.canvasPaper,
     Icons.wallpaper_outlined,
     scope.bars.paperSettings,
     menu: false,
@@ -645,7 +646,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
       group: extra,
     );
   }
-  final reviewing = d.review.busy || d.review.preview != null;
+  final reviewing = d.review.busy;
   final paper = card != null && (card.markdownReader || card.type == 'pdf' || card.type == 'pdfdoc');
   if (paper && !card.markdownReader && scope.reader.inlinePDF && card.source.isNotEmpty) {
     add(
@@ -658,12 +659,9 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
     );
   }
   if (ink || paper || s.region != null) {
-    final edit = ink && s.strokes.any((id) => d.review.owner(id) != null);
     add(
       'ink-beautify',
-      edit
-          ? l10n.inkBeautyEdit
-          : paper
+      paper
           ? l10n.inkBeautyPage
           : l10n.inkBeauty,
       Icons.auto_awesome,
@@ -684,19 +682,8 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
       global: true,
     );
   }
-  if (d.review.saved.isNotEmpty) {
-    add(
-      'ink-view',
-      d.review.original ? l10n.inkBeautyClean : l10n.inkBeautyRaw,
-      Icons.compare,
-      () {
-        d.review.original = !d.review.original;
-        d.refreshReview();
-      },
-      group: extra,
-      global: true,
-      reason: reviewing ? l10n.canvasBusy : null,
-    );
+  if (reviewing) {
+    add('ink-cancel', l10n.commonCancel, Icons.close, () => d.review.cancel?.call(), group: extra, global: true);
   }
   if (ink) {
     add(
@@ -706,21 +693,27 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
       () async {
         final color = await showDialog<int>(
           context: scope.context,
-          builder: (ctx) => SimpleDialog(
-            children: [
-              for (final c in penPalette.take(20))
-                SimpleDialogOption(
-                  onPressed: () => Navigator.pop(ctx, c),
-                  child: Row(
-                    children: [
-                      Icon(Icons.circle, color: Color(c)),
-                      Text(
-                        '#${(c & 0xffffff).toRadixString(16).padLeft(6, '0')}',
-                      ),
-                    ],
-                  ),
+          builder: (ctx) => Dialog(
+            insetPadding: const EdgeInsets.all(Space.lg),
+            child: SizedBox(
+              width: 320,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(Space.lg),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(l10n.studySelectionColor, style: Theme.of(ctx).textTheme.titleMedium),
+                    const SizedBox(height: Space.md),
+                    CanvasSwatches(
+                      selected: s.strokes.map((id) => d.strokeById(id)?.color).toSet().singleOrNull,
+                      onPick: (value) => Navigator.pop(ctx, value),
+                    ),
+                    const SizedBox(height: Space.sm),
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+                  ],
                 ),
-            ],
+              ),
+            ),
           ),
         );
         if (color != null && s.matches(scope, d) && e.selectionBounds != null) {
@@ -839,7 +832,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   );
   add(
     'desk',
-    scope.desk.deskRun == null ? '整理当前画布' : '查看整理进度',
+    scope.desk.deskRun == null ? l10n.canvasOrganizeNow : l10n.canvasOrganizeStatus,
     Icons.auto_fix_high,
     scope.desk.openDesk,
     global: true,
@@ -888,7 +881,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   );
   add(
     'brush',
-    '画笔与橡皮设置',
+    l10n.canvasBrushSettings,
     Icons.brush,
     scope.tools.advancedPenSettings,
     global: true,
@@ -896,7 +889,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   );
   add(
     'links',
-    '管理知识关联',
+    l10n.canvasEditLinks,
     Icons.link,
     scope.drawer.connectionSettings,
     global: true,

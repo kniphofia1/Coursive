@@ -1,4 +1,9 @@
+import '../../theme/tokens.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
+import '../study_canvas/canvas_tool_widgets.dart';
+import 'pdf_notice.dart';
 import '../study_canvas/study_document.dart' show StudyStroke;
+
 import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
@@ -13,8 +18,7 @@ import '../study_canvas/canvas_pointer_policy.dart';
 import '../study_canvas/study_brush.dart';
 import 'dock_document.dart';
 import 'dock_sheet.dart';
-export 'dock_document.dart'
-    show DockPDF, PageStrokeIndex;
+export 'dock_document.dart' show DockPDF, PageStrokeIndex;
 export '../study_canvas/study_document.dart' show StudyStroke, InkPoint;
 
 class PDFDock extends StatefulWidget {
@@ -139,8 +143,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
         final box = page.context.findRenderObject() as RenderBox?;
         if (box == null || !box.attached || !box.hasSize) continue;
         final transform = _screenToSheet(box);
-        if (transform == null ||
-            !box.size.contains(MatrixUtils.transformPoint(transform, e.position))) {
+        if (transform == null || !box.size.contains(MatrixUtils.transformPoint(transform, e.position))) {
           continue;
         }
         current.crossPage(e);
@@ -172,11 +175,10 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     return RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: {
-        EagerGestureRecognizer:
-            GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
-              () => EagerGestureRecognizer(supportedDevices: devices),
-              (r) => r.supportedDevices = devices,
-            ),
+        EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+          () => EagerGestureRecognizer(supportedDevices: devices),
+          (r) => r.supportedDevices = devices,
+        ),
       },
       child: Listener(
         behavior: HitTestBehavior.opaque,
@@ -189,9 +191,10 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     );
   }
 
+  static const _pagePadding = EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs);
   double _pageExtent(int index, double width) =>
-      (width - 12) / (pdf.sizes[index].aspectRatio * (1 + pdf.margin / 100)) +
-      10;
+      math.max(1, width - _pagePadding.horizontal) / (pdf.sizes[index].aspectRatio * (1 + pdf.margin / 100)) +
+      _pagePadding.vertical;
 
   void _reportPage(int index) {
     if (index == _page) return;
@@ -212,8 +215,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
       // The reading line is near the top, even when two pages fit on screen.
       var offset = pos.pixels + math.min(40.0, pos.viewportDimension / 4);
       var index = 0;
-      while (index < pdf.sizes.length - 1 &&
-          offset >= _pageExtent(index, box.size.width)) {
+      while (index < pdf.sizes.length - 1 && offset >= _pageExtent(index, box.size.width)) {
         offset -= _pageExtent(index++, box.size.width);
       }
       _reportPage(index);
@@ -223,10 +225,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   }
 
   bool jumpToPage(int number) {
-    if (widget.singlePage != null ||
-        number < 1 ||
-        number > pdf.sizes.length ||
-        writing) {
+    if (widget.singlePage != null || number < 1 || number > pdf.sizes.length || writing) {
       return false;
     }
     if (widget.horizontal) {
@@ -234,9 +233,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
       _pages.jumpToPage(number - 1);
     } else {
       if (!_vertical.hasClients) return false;
-      final width =
-          _vertical.position.context.storageContext.findRenderObject()
-              as RenderBox?;
+      final width = _vertical.position.context.storageContext.findRenderObject() as RenderBox?;
       if (width == null || !width.hasSize) return false;
       double offset = 0;
       for (var i = 0; i < number - 1; i++) {
@@ -298,9 +295,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     erasing: widget.erasing || _localErase,
     eraseMode: widget.eraseMode,
     eraseRadius: widget.eraseRadius,
-    textLayer: widget.freezeScroll || _mouseInk
-        ? null
-        : widget.textLayer?.call(i + 1),
+    textLayer: widget.freezeScroll || _mouseInk ? null : widget.textLayer?.call(i + 1),
     onChanged: _changed,
   );
 
@@ -337,7 +332,11 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
       if (mounted && !_disposing && identical(model, pdf)) _error = null;
       return true;
     } catch (e) {
-      if (mounted && !_disposing && identical(model, pdf)) _error = '$e';
+      if (mounted && !_disposing && identical(model, pdf)) {
+        _error = e is StateError && e.message == l10n.pdfDockChanged
+            ? l10n.pdfDockChanged
+            : l10n.canvasPdfSaveFailed;
+      }
       return false;
     } finally {
       if (mounted && !_disposing && identical(model, pdf)) setState(() {});
@@ -347,135 +346,152 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   void _changed({bool erased = false}) {
     setState(() {});
     // Start the deadline on the first edit so continuous writing still saves.
-    _saveTimer ??= Timer(
-      Duration(milliseconds: erased ? 220 : 650),
-      () => unawaited(flush()),
-    );
+    _saveTimer ??= Timer(Duration(milliseconds: erased ? 220 : 650), () => unawaited(flush()));
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.singlePage case final int page) {
-      return _inkSurface(Center(child: _sheet(page - 1)));
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          _inkSurface(Center(child: _sheet(page - 1))),
+          if (_error case final error?) Align(alignment: Alignment.topCenter, child: PdfNotice(error, flush)),
+        ],
+      );
     }
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final status = pdf.dirty
+        ? l10n.pdfDockSaving
+        : pdf.revision.isEmpty
+        ? l10n.pdfDockHint
+        : l10n.pdfDockSaved;
+    final figures = fabricFigures(theme.textTheme.labelMedium!);
+    final pageCount = Text('${_page + 1} / ${pdf.sizes.length}', style: figures);
+    final erasing = widget.erasing || _localErase;
+    ButtonStyle tool({bool selected = false}) =>
+        canvasToolFeedback(context, color: selected ? cs.onSecondaryContainer : cs.onSurface).merge(
+          IconButton.styleFrom(
+            backgroundColor: selected ? cs.secondaryContainer : Colors.transparent,
+            minimumSize: const Size.square(44),
+            visualDensity: VisualDensity.standard,
+            iconSize: 18,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        );
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: cs.surfaceContainerLow,
       child: Column(
         children: [
-          Row(
-            children: [
-              const SizedBox(width: 8),
-              Expanded(
-                child: widget.embedded
-                    ? Text(
-                        pdf.dirty
-                            ? l10n.pdfDockSaving
-                            : pdf.revision.isEmpty
-                            ? l10n.pdfDockHint
-                            : l10n.pdfDockSaved,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelSmall,
-                      )
-                    : Tooltip(
-                        message: pdf.output,
-                        child: Text(
-                          '${path.basenameWithoutExtension(pdf.output).replaceFirst(RegExp('${RegExp.escape(l10n.pdfDockSuffix)}\$'), '')}.pdf',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (!widget.embedded)
+                          Tooltip(
+                            message: pdf.output,
+                            child: Text(
+                              '${path.basenameWithoutExtension(pdf.output).replaceFirst(RegExp('${RegExp.escape(l10n.pdfDockSuffix)}\$'), '')}.pdf',
+                              style: theme.textTheme.titleSmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        Tooltip(
+                          message: status,
+                          child: Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                          ),
                         ),
-                      ),
-              ),
-              IconButton(
-                tooltip: l10n.pdfDockPen,
-                isSelected: _mousePen,
-                onPressed: () {
-                  if (widget.erasing || _localErase) {
-                    setState(() {
-                      _localErase = false;
-                      _mousePen = true;
-                    });
-                    widget.onTool?.call(false);
-                  } else {
-                    setState(() => _mousePen = !_mousePen);
-                  }
-                },
-                icon: const Icon(Icons.edit_outlined),
-              ),
-              IconButton(
-                tooltip: l10n.pdfCardEraser,
-                icon: const Icon(Icons.auto_fix_normal),
-                isSelected: widget.erasing || _localErase,
-                onPressed: () {
-                  final next = !(widget.erasing || _localErase);
-                  if (widget.onTool != null) {
-                    widget.onTool!(next);
-                  } else {
-                    setState(() => _localErase = next);
-                  }
-                },
-              ),
-              if (!widget.horizontal)
-                PopupMenuButton<int>(
-                  enabled: pdf.canExpand,
-                  tooltip: pdf.canExpand
-                      ? l10n.pdfDockMargin
-                      : l10n.pdfDockCropped,
-                  icon: const Icon(Icons.border_right),
-                  itemBuilder: (_) => [
-                    for (final m in [0, 25, 50])
-                      CheckedPopupMenuItem(
-                        value: m,
-                        checked: pdf.margin == m,
-                        enabled: m >= pdf.margin,
-                        child: Text('${l10n.pdfDockMargin} $m%'),
-                      ),
-                  ],
-                  onSelected: (m) {
-                    if (m != pdf.margin && m >= pdf.margin) {
-                      pdf.margin = m;
-                      _changed();
+                      ],
+                    ),
+                  ),
+                ),
+                if (!widget.horizontal) ...[pageCount, const SizedBox(width: Space.sm)],
+                IconButton(
+                  tooltip: l10n.pdfDockPen,
+                  isSelected: _mousePen && !erasing,
+                  style: tool(selected: _mousePen && !erasing),
+                  onPressed: () {
+                    if (widget.erasing || _localErase) {
+                      setState(() {
+                        _localErase = false;
+                        _mousePen = true;
+                      });
+                      widget.onTool?.call(false);
+                    } else {
+                      setState(() => _mousePen = !_mousePen);
+                    }
+                  },
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                IconButton(
+                  tooltip: l10n.pdfCardEraser,
+                  icon: const Icon(Icons.auto_fix_normal),
+                  isSelected: erasing,
+                  style: tool(selected: erasing),
+                  onPressed: () {
+                    final next = !(widget.erasing || _localErase);
+                    if (widget.onTool != null) {
+                      widget.onTool!(next);
+                    } else {
+                      setState(() => _localErase = next);
                     }
                   },
                 ),
-              if (widget.onClose != null)
-                IconButton(
-                  tooltip: l10n.commonClose,
-                  onPressed: widget.onClose,
-                  icon: const Icon(Icons.close),
-                ),
-            ],
-          ),
-          if (_error != null)
-            Row(
-              children: [
-                Expanded(child: SelectableText(_error!)),
-                TextButton(onPressed: flush, child: Text(l10n.commonRetry)),
+                if (!widget.horizontal)
+                  PopupMenuButton<int>(
+                    style: tool(),
+                    enabled: pdf.canExpand,
+                    tooltip: pdf.canExpand ? l10n.pdfDockMargin : l10n.pdfDockCropped,
+                    icon: const Icon(Icons.border_right),
+                    itemBuilder: (_) => [
+                      for (final m in [0, 25, 50])
+                        CheckedPopupMenuItem(
+                          value: m,
+                          checked: pdf.margin == m,
+                          enabled: m >= pdf.margin,
+                          child: Text('${l10n.pdfDockMargin} $m%'),
+                        ),
+                    ],
+                    onSelected: (m) {
+                      if (m != pdf.margin && m >= pdf.margin) {
+                        pdf.margin = m;
+                        _changed();
+                      }
+                    },
+                  ),
+                if (widget.onClose != null)
+                  IconButton(
+                    tooltip: l10n.commonClose,
+                    style: tool(),
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close),
+                  ),
               ],
-            )
-          else if (!widget.embedded)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.only(left: 10),
-                child: Text(
-                  pdf.dirty
-                      ? l10n.pdfDockSaving
-                      : pdf.revision.isEmpty
-                      ? l10n.pdfDockHint
-                      : l10n.pdfDockSaved,
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-              ),
+            ),
+          ),
+          if (_error case final error?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
+              child: PdfNotice(error, flush),
             ),
           const Divider(height: 1),
           Expanded(
             child: _inkSurface(
               widget.horizontal
                   ? PageView.builder(
-                      physics: widget.freezeScroll
-                          ? const NeverScrollableScrollPhysics()
-                          : null,
+                      physics: widget.freezeScroll ? const NeverScrollableScrollPhysics() : null,
                       controller: _pages,
                       itemCount: pdf.sizes.length,
                       onPageChanged: _reportPage,
@@ -488,16 +504,10 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
                           controller: _vertical,
                           // A distant video seek must skip intervening pages without
                           // mounting their sheets and starting a render for each one.
-                          itemExtentBuilder: (i, _) =>
-                              _pageExtent(i, viewport.maxWidth),
-                          physics: widget.freezeScroll
-                              ? const NeverScrollableScrollPhysics()
-                              : null,
+                          itemExtentBuilder: (i, _) => _pageExtent(i, viewport.maxWidth),
+                          physics: widget.freezeScroll ? const NeverScrollableScrollPhysics() : null,
                           itemCount: pdf.sizes.length,
-                          itemBuilder: (_, i) => Padding(
-                            padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
-                            child: _sheet(i),
-                          ),
+                          itemBuilder: (_, i) => Padding(padding: _pagePadding, child: _sheet(i)),
                         ),
                       ),
                     ),
@@ -508,23 +518,25 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 IconButton(
+                  style: tool(),
                   tooltip: l10n.pdfCardPrevious,
                   icon: const Icon(Icons.chevron_left),
                   onPressed: _page > 0
                       ? () => _pages.previousPage(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOut,
+                          duration: Motion.durationOf(context, Motion.short4),
+                          curve: Motion.standardDecelerate,
                         )
                       : null,
                 ),
-                Text('${_page + 1} / ${pdf.sizes.length}'),
+                pageCount,
                 IconButton(
+                  style: tool(),
                   tooltip: l10n.pdfCardNext,
                   icon: const Icon(Icons.chevron_right),
                   onPressed: _page + 1 < pdf.sizes.length
                       ? () => _pages.nextPage(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOut,
+                          duration: Motion.durationOf(context, Motion.short4),
+                          curve: Motion.standardDecelerate,
                         )
                       : null,
                 ),

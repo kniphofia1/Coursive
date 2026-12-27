@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'canvas_portal.dart';
 import 'study_media_reconnect.dart';
 import 'canvas_config.dart';
@@ -37,7 +38,6 @@ import 'study_canvas_papers.dart';
 import 'study_conversation_ui.dart';
 import 'study_desk_rich.dart';
 import 'study_document.dart';
-import 'rendered_ink.dart';
 import 'study_video_reader.dart';
 import 'study_drawer_view.dart';
 import 'study_image_reader.dart';
@@ -137,7 +137,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
     ),
     'pdf' when canvasScope.scene.pdfPageCard(c) => _cardMaterial(c),
     'pdf' => _flatPaper(c),
-    'image' => Image(
+    'image' => ColoredBox(color: Colors.white, child: Image(
       image: ResizeImage(
         NetworkImage(widget.api.fileUrl(c.path)),
         width: 1500,
@@ -145,8 +145,8 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
         policy: ResizeImagePolicy.fit,
       ),
       fit: BoxFit.contain,
-      errorBuilder: (_, error, stack) => Center(child: Text(l10n.studyImageFailed)),
-    ),
+      errorBuilder: (_, error, stack) => Center(child: Material(child: Text(l10n.studyImageFailed))),
+    )),
     'text' => _textReadingBody(c),
     'note' || 'explanation' || 'knowledge' || 'practice' => KeyedSubtree(
       key: ValueKey('${c.id}:${canvasScope.scene.cardTextEpoch}'),
@@ -523,7 +523,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
       _addExcerpt(d, source, card);
     } catch (e) {
       if (mounted && _frameRequest == request && focusedMaterial?.id == source.id) {
-        toast('$e', kind: ToastKind.error);
+        toast(errorText(e), kind: ToastKind.error);
       }
     } finally {
       if (mounted && _frameRequest == request) {
@@ -694,6 +694,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
   Widget _flatPaper(StudyCard card) => Stack(
     fit: StackFit.expand,
     children: [
+      const ColoredBox(color: Colors.white),
       Image(
         image: ResizeImage(
           NetworkImage(widget.api.fileUrl(card.path)),
@@ -702,7 +703,7 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
           policy: ResizeImagePolicy.fit,
         ),
         fit: BoxFit.contain,
-        errorBuilder: (_, error, stack) => Center(child: Text(l10n.studyImageFailed)),
+        errorBuilder: (_, error, stack) => Center(child: Material(child: Text(l10n.studyImageFailed))),
       ),
       if (card.pageAspect > 0 && canvasScope.tools.activeTool == StudyTool.select)
         Center(
@@ -768,9 +769,10 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
             child:SizedBox(width:card.paperWidth,child:Stack(children:[
               ConstrainedBox(constraints:BoxConstraints(minHeight:bottom),child:child),
               Positioned.fill(child:IgnorePointer(child:ListenableBuilder(listenable:document!, builder:(_,_) {
-                final current={for(final s in document!.inkOnCard(card.id))if(s.space==InkSpace.markdown&&document!.visible(s.layer))s.id:s};
-                final render=RenderedInkLayer(document!.review.visible,(id)=>current[id]);
-                return Stack(fit:StackFit.expand,children:[CustomPaint(painter:_PaperInk(render.strokes(current.values).toList())),...render.widgets()]);
+                final marks = document!.inkOnCard(card.id).where(
+                  (s) => s.space == InkSpace.markdown && document!.visible(s.layer),
+                );
+                return CustomPaint(painter: _PaperInk(marks.toList()));
               }))),
             ])));
         }),

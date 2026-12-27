@@ -32,8 +32,32 @@ class UserFacingError implements Exception {
 /// gets its own sentence, and anything else is shown as [fallback]
 /// so raw exceptions and local paths stay out of the interface.
 String errorText(Object error, {String? fallback}) {
-  if (error is ApiError) return error.message;
+  if (error is FormatException || error is StateError) {
+    final message = error is FormatException ? error.message : (error as StateError).message;
+    return errorText(ApiError(0, message), fallback: fallback);
+  }
+  if (error is ApiError) {
+    final text = error.message.trim();
+    if (text == 'WebDAV 账号或应用密码不正确') return l10n.syncAccountRejected;
+    // A response may contain an upstream HTTP body, a local path or an
+    // exception. Only short, plain learner-facing messages are suitable.
+    if (text.length <= 160 && RegExp(r'[\u3400-\u9fff]').hasMatch(text) &&
+        !RegExp(r'[{}\[\]<>\r\n/\\]|\b(?:HTTP|exception|token|authorization|bearer|secret|password|api.key|stack|errno)|密钥|令牌|密码|验证码|凭据|密文|认证头|(?:sk-|ghp_|Bearer\s)|\S+@\S+\b|[a-zA-Z0-9_-]{30,}',caseSensitive:false).hasMatch(text)) {
+      return text;
+    }
+    return switch (error.status) {
+      401 => l10n.stateSessionExpired,
+      403 => l10n.actionPermission,
+      404 => l10n.actionMissing,
+      408 || 504 => l10n.commonTimedOut,
+      409 => l10n.actionConflict,
+      413 => l10n.actionTooLarge,
+      429 => l10n.actionRate,
+      _ => fallback ?? l10n.commonTryAgain,
+    };
+  }
   if (error is UserFacingError) return error.message;
+  if (error is FileSystemException) return l10n.actionFileAccess;
   if (error is TimeoutException) return l10n.commonTimedOut;
   if (error is http.ClientException || error is SocketException) {
     return l10n.commonConnectionFailed;

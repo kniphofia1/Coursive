@@ -1,8 +1,12 @@
+import '../../theme/tokens.dart';
+import '../../l10n/l10n.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
 import 'study_pen_palette.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -147,7 +151,7 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
         }),
       );
     } catch (_) {
-      if (mounted) toast('画笔偏好暂未保存；画布与笔迹仍可正常保存');
+      if (mounted) toast(l10n.canvasPenSaveFailed);
     }
   }
 
@@ -224,9 +228,7 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
 
   @override
   Future<void> advancedPenSettings({bool eraser = false, int tab = 0}) async {
-    final hex = TextEditingController(
-      text: (penColor & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase(),
-    );
+    final hex = TextEditingController(text: canvasHex(penColor));
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: .08),
@@ -239,7 +241,7 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
           bottom: penPlacement.edge == StudyDockEdge.bottom ? 76 : 24,
         ),
         child: SizedBox(
-          width: math.min(400, MediaQuery.sizeOf(context).width - 100),
+          width: 400,
           child: StatefulBuilder(
             builder: (context, refresh) {
               void change(VoidCallback f) {
@@ -253,8 +255,8 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '$title · ${value.toStringAsFixed(title == '笔刷粗细' ? 1 : 2)}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        '$title · ${value.toStringAsFixed(title == l10n.canvasBrushWidth ? 1 : 2)}',
+                        style: fabricFigures(Theme.of(context).textTheme.labelMedium!),
                       ),
                       Slider(
                         value: value.clamp(min, max),
@@ -272,10 +274,10 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                   child: Column(
                     children: [
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        padding: const EdgeInsets.symmetric(horizontal: Space.md),
                         child: Row(
                           children: [
-                            const Text('笔盒', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                            Text(l10n.canvasPenBox, style: Theme.of(context).textTheme.titleLarge),
                             const Spacer(),
                             TextButton.icon(
                               onPressed: presets.length >= 20
@@ -283,7 +285,7 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                   : () => change(() {
                                       presets.add(
                                         StudyPenPreset(
-                                          '${brushNames[brush.family]} ${presets.length + 1}',
+                                          '${localizedBrushNames[brush.family]} ${presets.length + 1}',
                                           penColor,
                                           penWidth,
                                           brush,
@@ -293,10 +295,10 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                       presetIndex = presets.length - 1;
                                     }),
                               icon: const Icon(Icons.add, size: 16),
-                              label: Text('收藏 ${presets.length}/20'),
+                              label: Text(l10n.canvasPresetCount(presets.length)),
                             ),
                             IconButton(
-                              tooltip: '删除当前收藏',
+                              tooltip: l10n.canvasPresetRemove,
                               onPressed: presets.length <= 1
                                   ? null
                                   : () => change(() {
@@ -307,17 +309,18 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                       penWidth = p.width;
                                       brush = p.brush;
                                     }),
-                              icon: const Icon(Icons.delete_outline, size: 19),
+                              icon: const Icon(Icons.delete_outline, size: 18),
                             ),
                           ],
                         ),
                       ),
-                      const TabBar(
+                      TabBar(
+                        labelPadding: const EdgeInsets.symmetric(horizontal: Space.xs),
                         tabs: [
-                          Tab(text: '笔刷'),
-                          Tab(text: '颜色'),
-                          Tab(text: '粗细'),
-                          Tab(text: '橡皮'),
+                          Tab(text: l10n.canvasBrushTab),
+                          Tab(text: l10n.canvasColorTab),
+                          Tab(text: l10n.canvasWidthTab),
+                          Tab(text: l10n.canvasEraserTab),
                         ],
                       ),
                       SizedBox(
@@ -328,12 +331,20 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                             child: Align(
                               alignment: Alignment.bottomRight,
                               child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Text(
-                                  '实时笔迹预览',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                padding: const EdgeInsets.all(Space.sm),
+                                child: Material(
+                                  color: Theme.of(context).colorScheme.surface,
+                                  shape: RoundedSuperellipseBorder(borderRadius: Corners.all(Corners.sm)),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: Space.sm,
+                                      vertical: Space.xxs,
+                                    ),
+                                    child: Text(
+                                      l10n.canvasPreviewInk,
+                                      style: Theme.of(context).textTheme.labelSmall
+                                          ?.copyWith(color: Theme.of(context).colorScheme.onSurface),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -345,15 +356,15 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                         child: TabBarView(
                           children: [
                             SingleChildScrollView(
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(Space.lg),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
+                                    spacing: Space.sm,
+                                    runSpacing: Space.sm,
                                     children: [
-                                      for (final entry in brushNames.entries)
+                                      for (final entry in localizedBrushNames.entries)
                                         ChoiceChip(
                                           selected: brush.family == entry.key,
                                           label: Text(entry.value),
@@ -369,30 +380,30 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                         ),
                                     ],
                                   ),
-                                  const SizedBox(height: 20),
+                                  const SizedBox(height: Space.lg),
                                   SwitchListTile(
                                     contentPadding: EdgeInsets.zero,
-                                    title: const Text('一笔成形'),
-                                    subtitle: const Text('画完停住约 0.7 秒；继续按住可调整'),
+                                    title: Text(l10n.canvasShapeAssist),
+                                    subtitle: Text(l10n.canvasShapeAdjustHint),
                                     value: presets[presetIndex].shapeAssist,
                                     onChanged: (v) => change(() => presets[presetIndex].shapeAssist = v),
                                   ),
                                   slider(
-                                    '不透明度',
+                                    l10n.canvasOpacity,
                                     brush.opacity,
                                     .05,
                                     1,
                                     (v) => brush = brush.copyWith(opacity: v),
                                   ),
                                   slider(
-                                    '压感响应',
+                                    l10n.canvasPressureResponse,
                                     brush.pressure,
                                     0,
                                     1,
                                     (v) => brush = brush.copyWith(pressure: v),
                                   ),
                                   slider(
-                                    '平滑程度',
+                                    l10n.canvasSmoothing,
                                     brush.smoothing,
                                     0,
                                     1,
@@ -400,73 +411,53 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                   ),
                                   if (brush.family == 'highlighter')
                                     SegmentedButton<bool>(
-                                      segments: const [
-                                        ButtonSegment(value: false, label: Text('圆头')),
-                                        ButtonSegment(value: true, label: Text('平头')),
+                                      segments: [
+                                        ButtonSegment(value: false, label: Text(l10n.canvasNibRound)),
+                                        ButtonSegment(value: true, label: Text(l10n.canvasNibFlat)),
                                       ],
                                       selected: {brush.squareTip},
                                       onSelectionChanged: (s) =>
                                           change(() => brush = brush.copyWith(squareTip: s.first)),
                                     ),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: Space.md),
                                   Text(
-                                    '圆珠笔与荧光笔保持均匀宽度；钢笔、铅笔与软笔响应压力。鼠标使用固定压力。',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                    ),
+                                    l10n.canvasBrushHint,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
                                   ),
                                 ],
                               ),
                             ),
                             SingleChildScrollView(
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(Space.lg),
                               child: Column(
                                 children: [
-                                  Wrap(
-                                    spacing: 12,
-                                    runSpacing: 12,
-                                    children: [
-                                      for (final color in penPalette)
-                                        InkWell(
-                                          onTap: () => change(() {
-                                            penColor = color;
-                                            hex.text = (color & 0xffffff)
-                                                .toRadixString(16)
-                                                .padLeft(6, '0')
-                                                .toUpperCase();
-                                          }),
-                                          child: Container(
-                                            width: 38,
-                                            height: 38,
-                                            decoration: BoxDecoration(
-                                              color: Color(color),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                width: penColor == color ? 3 : 1,
-                                                color: penColor == color ? chrome.accent : chrome.line,
-                                              ),
-                                            ),
-                                            child: penColor == color
-                                                ? Icon(
-                                                    Icons.check,
-                                                    size: 18,
-                                                    color: Color(color).computeLuminance() > .5
-                                                        ? Colors.black
-                                                        : Colors.white,
-                                                  )
-                                                : null,
-                                          ),
-                                        ),
-                                    ],
+                                  CanvasSwatches(
+                                    selected: penColor,
+                                    onPick: (color) => change(() {
+                                      penColor = color;
+                                      hex.text = canvasHex(color);
+                                    }),
                                   ),
-                                  const SizedBox(height: 24),
+                                  const SizedBox(height: Space.xl),
                                   TextField(
                                     controller: hex,
                                     maxLength: 6,
-                                    decoration: const InputDecoration(
+                                    decoration: InputDecoration(
                                       prefixText: '#',
-                                      labelText: '自定义 HEX 颜色',
+                                      labelText: l10n.canvasCustomHex,
+                                      suffixIcon: Padding(
+                                        padding: const EdgeInsets.all(Space.md),
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: Color(penColor),
+                                            border: Border.all(
+                                              color: Theme.of(context).colorScheme.outlineVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                     onChanged: (v) {
                                       if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(v)) {
@@ -478,13 +469,13 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                               ),
                             ),
                             SingleChildScrollView(
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(Space.lg),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
+                                    spacing: Space.sm,
+                                    runSpacing: Space.sm,
                                     children: [
                                       for (final width in [1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0, 32.0])
                                         ChoiceChip(
@@ -494,28 +485,29 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                         ),
                                     ],
                                   ),
-                                  const SizedBox(height: 24),
-                                  slider('笔刷粗细', penWidth, .2, 80, (v) => penWidth = v),
+                                  const SizedBox(height: Space.xl),
+                                  slider(l10n.canvasBrushWidth, penWidth, .2, 80, (v) => penWidth = v),
                                   Text(
-                                    '宽度使用画布坐标；缩放画布时已有笔迹保持比例。',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                    ),
+                                    l10n.canvasWidthHint,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
                                   ),
                                 ],
                               ),
                             ),
                             SingleChildScrollView(
-                              padding: const EdgeInsets.all(24),
+                              padding: const EdgeInsets.all(Space.lg),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   SegmentedButton<String>(
-                                    segments: const [
-                                      ButtonSegment(value: 'partial', label: Text('局部擦除')),
-                                      ButtonSegment(value: 'stroke', label: Text('整笔擦除')),
-                                      ButtonSegment(value: 'lasso', label: Text('圈选整笔')),
+                                    segments: [
+                                      ButtonSegment(value: 'partial', label: Text(l10n.canvasErasePartLabel)),
+                                      ButtonSegment(
+                                        value: 'stroke',
+                                        label: Text(l10n.canvasEraseStrokeLabel),
+                                      ),
+                                      ButtonSegment(value: 'lasso', label: Text(l10n.canvasEraseAreaLabel)),
                                     ],
                                     selected: {eraserMode},
                                     onSelectionChanged: (s) => change(() {
@@ -523,30 +515,28 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
                                       activeTool = StudyTool.eraser;
                                     }),
                                   ),
-                                  const SizedBox(height: 16),
+                                  const SizedBox(height: Space.lg),
                                   SwitchListTile(
                                     contentPadding: EdgeInsets.zero,
-                                    title: const Text('压感橡皮'),
-                                    subtitle: const Text('落笔时原地重压停留，临时擦除；画出笔迹后停留用于成形'),
+                                    title: Text(l10n.canvasErasePressure),
+                                    subtitle: Text(l10n.canvasPressureEraserHint),
                                     value: canvasScope.input.pressureEraser,
                                     onChanged: (v) => change(() => canvasScope.input.pressureEraser = v),
                                   ),
                                   if (canvasScope.input.pressureEraser)
                                     slider(
-                                      '触发压力（越小越灵敏）',
+                                      l10n.canvasPressureThreshold,
                                       canvasScope.input.pressureThreshold,
                                       .55,
                                       .98,
                                       (v) => canvasScope.input.pressureThreshold = v,
                                     ),
-                                  const SizedBox(height: 16),
-                                  slider('橡皮半径', eraserSize, 3, 100, (v) => eraserSize = v),
+                                  const SizedBox(height: Space.lg),
+                                  slider(l10n.canvasEraseRadius, eraserSize, 3, 100, (v) => eraserSize = v),
                                   Text(
-                                    '整笔模式会移除同一次落笔的全部分段；圈选模式在抬笔后擦除圈内笔画。锁定或隐藏图层保持不变。',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                    ),
+                                    l10n.canvasEraserModesHint,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
                                   ),
                                 ],
                               ),
@@ -563,6 +553,6 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
         ),
       ),
     );
-    Future.delayed(const Duration(milliseconds: 400), hex.dispose);
+    Future.delayed(Motion.medium4, hex.dispose);
   }
 }

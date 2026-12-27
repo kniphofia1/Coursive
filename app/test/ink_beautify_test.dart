@@ -1,312 +1,341 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
-import 'package:coursive/features/study_canvas/study_transform.dart';
+import 'package:coursive/features/study_canvas/ink_centerlines.dart';
+import 'package:coursive/features/study_canvas/ink_fit.dart';
 import 'package:coursive/features/study_canvas/ink_review_request.dart';
-import 'package:coursive/features/study_canvas/handwriting_fonts.dart';
-import 'package:coursive/features/study_canvas/rendered_ink.dart';
+import 'package:coursive/features/study_canvas/study_transform.dart';
 import 'package:coursive/features/export/export_snapshot.dart';
 import 'package:coursive/features/export/canvas_scene_renderer.dart';
-import 'package:coursive/features/export/markdown_paper.dart';
 
-StudyStroke pen(String id, double x) => StudyStroke(
+StudyStroke pen(String id, List<Offset> points) => StudyStroke(
   id: id,
   layer: 'main',
-  color: 0xffa91b1b,
+  color: 0xff243b92,
   width: 2,
-  points: [InkPoint(Offset(x, 40), .6), InkPoint(Offset(x + 8, 60), .8)],
+  brush: const StudyBrush(family: 'fountain'),
+  points: [
+    for (final (i, p) in points.indexed)
+      InkPoint(p, .6 + i / points.length * .2),
+  ],
 );
-Map<String, dynamic> block(List<String> ids) => {
-  'sourceStrokeIds': ids,
-  'kind': 'text',
-  'text': 'swtch PCB fork() μs',
-  'uncertainSpans': ['PCB'],
-};
-void preview(StudyDocument d, List<StudyStroke> ink) {
-  final request = InkReviewRequest(ink, ink.map(d.worldStroke).toList());
-  d.review.snapshot = request.sources;
-  d.review.preview = request.parse([block(ink.map((s) => s.id).toList())]);
-}
+InkReviewRequest request(StudyDocument d) =>
+    InkReviewRequest(d.strokes.toList(), d.strokes.map(d.worldStroke).toList());
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('concurrent append, reversible local edits, full-group erasure and redo', () async {
-    final d = StudyDocument()..strokes = [pen('a', 10), pen('b', 25)];
-    final raw = jsonEncode(d.json());
-    preview(d, d.strokes.toList());
-    expect(jsonEncode(d.json()), raw);
-    d.addStroke(pen('new', 240));
-    expect(d.applyInkReview(), true);
-    final g = d.review.saved.single;
-    expect(g.item.text, 'swtch PCB fork() μs');
-    expect(d.review.expand(['a']), {'a', 'b'});
-    expect(d.strokes.length, 3);
-    d.review.original = true;
-    expect(d.review.visible, isEmpty);
-    d.review.original = false;
-    expect(d.review.visible.single, g);
-    final restored = StudyDocument.fromJson(jsonDecode(jsonEncode(d.saveSnapshot())));
-    expect(restored.review.saved.single.item.text, g.item.text);
-    await d.undo();
-    expect(d.review.saved, isEmpty);
-    expect(d.strokes.last.id, 'new');
-    d.redo();
-    d.beginErase();
-    d.erase(const Offset(10, 40), const Offset(12, 42), 2);
-    expect((d.json()['strokes'] as List).length, 3);
-    d.finishErase(cancel: false);
-    expect(d.strokes.single.id, 'new');
-    expect(d.review.saved, isEmpty);
-    await d.undo();
-    expect(d.strokes.length, 3);
-    expect(d.review.saved.single.id, g.id);
-    d.redo();
-    expect(d.review.saved, isEmpty);
+  late InkCenterlines data;
+  setUpAll(() async {
+    data = await InkCenterlines.load();
   });
-  test('cancel, changed source and unknown or distant IDs cannot hide handwriting', () {
-    final d = StudyDocument()..strokes = [pen('a', 0), pen('b', 800)];
-    final q = InkReviewRequest(d.strokes, d.strokes);
-    expect(
-      () => q.parse([
-        block(['a', 'b']),
-      ]),
-      throwsFormatException,
-    );
-    expect(
-      () => q.parse([
-        block(['extra']),
-      ]),
-      throwsFormatException,
-    );
-    expect(
-      () => q.parse([
-        block(['a']),
-        block(['a']),
-      ]),
-      throwsFormatException,
-    );
-    final raw = jsonEncode(d.json());
-    preview(d, [d.strokes.first]);
-    d.review.reset();
-    expect(jsonEncode(d.json()), raw);
-    preview(d, [d.strokes.first]);
-    d.strokes[0] = pen('a', 100);
-    expect(d.applyInkReview(), false);
-    expect(d.review.saved, isEmpty);
-  });
-  for (final space in InkSpace.values) {
-    test('source bounds survive movement, scale and reopening ${space.wire}', () async {
-      final d = StudyDocument();
-      final card = StudyCard(
-        id: 'card',
-        type: space == InkSpace.pdf ? 'pdfdoc' : 'text',
-        format: 'markdown',
-        layer: 'main',
-        rect: const Rect.fromLTWH(100, 100, 600, 700),
-        page: 1,
-      );
-      d.cards.add(card);
-      final source = switch (space) {
-        InkSpace.world => pen('a', 100),
-        InkSpace.pdf => StudyStroke.pdf(
-          1,
-          [const Offset(.1, .3), const Offset(.2, .34)],
-          id: 'a',
-          documentId: 'card',
-        ),
-        InkSpace.markdown => pen('a', 100).withPoints(pen('a', 100).points, space: space, anchor: 'card'),
-      };
-      d.strokes = [source];
-      preview(d, [source]);
-      expect(d.applyInkReview(), true);
-      final raw = jsonEncode(source.json());
-      final from = d.worldStroke(source).bounds.center;
-      final session = StudyTransformSession(d, {}, {'a'}, pivot: from);
-      session.preview(translation: const Offset(14, -7));
-      expect(session.commit(), isTrue);
-      expect(
-        (d.worldStroke(d.strokes.single).bounds.center - from - const Offset(14, -7)).distance,
-        lessThan(.00001),
-      );
-      expect(d.strokes.single.space, space);
-      session.dispose();
-      await d.undo();
-      Rect label(StudyDocument doc) => RenderedInkLayer(
-        doc.review.visible,
-        (id) => doc.worldStroke(doc.strokeById(id)!),
-      ).labels.single.bounds;
-      if (space == InkSpace.world) {
-        final before = label(d);
-        d.checkpointTransform([], d.strokes.toList());
-        d.transformInk({'a'}, before, before.shift(const Offset(20, -10)));
-        expect(label(d), before.shift(const Offset(20, -10)));
-        await d.undo();
-      } else {
-        final before = label(d);
-        card.rect = card.rect.shift(const Offset(20, 30));
-        d.zoom = 2;
-        expect((label(d).center - before.center).distance, closeTo(const Offset(20, 30).distance, 1e-6));
-        card.contentScale = 1.2;
-        if (space == InkSpace.pdf) {
-          card.page = 2;
-          expect(d.strokeVisible(source), false);
-          card.page = 1;
-        } else {
-          final y = label(d).top;
-          d.paperScroll['card'] = 15;
-          expect(label(d).top, lessThan(y));
-          d.paperScroll.clear();
-        }
+  test('native medians keep a Chinese term on one baseline with no reflow, recover original and erase one stroke', () async {
+    final d = StudyDocument();
+    final glyphs = <Map>[];
+    for (final (i, rune) in '进程三态转换'.runes.indexed) {
+      final paths = data.glyph(rune)!;
+      final ids = <String>[];
+      for (final (j, path) in paths.indexed) {
+        final id = 's${i}_$j';
+        ids.add(id);
+        d.strokes.add(
+          pen(id, [
+            for (final p in path) p * .22 + Offset(80 + i * 60, 80 + i * .6),
+          ]),
+        );
       }
-      final next = StudyDocument.fromJson(jsonDecode(jsonEncode(d.json())));
-      expect(label(next), label(d));
-      expect(jsonEncode(next.strokes.single.json()), raw);
-      expect(next.review.saved.single.space, space);
-    });
-  }
-  test(
-    'font cache rejects poisoned bytes atomically, stays usable offline and verifies both bundled fonts',
-    () async {
-      final dir = await Directory.systemTemp.createTemp();
-      addTearDown(() => dir.delete(recursive: true));
-      var downloads = 0;
-      final registered = <String>[];
-      final manager = HandwritingFontManager(
-        directory: () async => dir,
-        download: (f) async {
-          downloads++;
-          await f.writeAsString('invalid');
-        },
-        register: (id, bytes) async {
-          registered.add(id);
-        },
+      glyphs.add({
+        'char': String.fromCharCode(rune),
+        'confidence': .99,
+        'sourceStrokeIds': ids,
+      });
+    }
+    final before = jsonEncode(d.json());
+    final q = request(d);
+    final block = {
+      'kind': 'text',
+      'confidence': .99,
+      'sourceStrokeIds': q.sources.keys.toList(),
+      'glyphs': glyphs,
+    };
+    final next = q.refine(blocks: [block], library: data);
+    expect(q.apply(d, next), true);
+    expect(d.json().containsKey('ink_beautify'), false);
+    final bottoms = <double>[];
+    for (final glyph in glyphs) {
+      final ss = [for (final id in glyph['sourceStrokeIds']) d.strokeById(id)!];
+      bottoms.add(sampleBounds(ss).bottom);
+      expect(
+        ss.first.points.last.pressure,
+        lessThan(ss.first.points[ss.first.points.length ~/ 2].pressure),
       );
-      expect(await Future.wait([manager.ensure('lxgw'), manager.ensure('lxgw')]), [false, false]);
-      expect(downloads, 1);
-      expect(manager.family('lxgw'), isNull);
-      expect(registered, isEmpty);
-      expect(dir.listSync(recursive: true).whereType<File>(), isEmpty);
-      expect(await manager.ensure('lxgw', remote: false), isFalse);
-      expect(downloads, 1);
-      expect(await manager.ensure('caveat'), isTrue);
-      expect(await manager.ensure('excalifont'), isTrue);
-      expect(registered.length, 2);
+      expect(ss.first.brush, same(q.source.first.brush));
+      expect(ss.first.color, 0xff243b92);
+    }
+    expect((bottoms..sort()).last - bottoms.first, lessThan(10));
+    final clean = jsonEncode(d.json());
+    expect(clean, isNot(before));
+    await d.undo();
+    expect(jsonEncode(d.json()), before);
+    d.redo();
+    expect(jsonEncode(d.json()), clean);
+    final bar = d.strokeById('s2_0')!,
+        mid = bar.points[bar.points.length ~/ 2].p;
+    d.beginErase();
+    d.erase(mid, mid + const Offset(1, 0), 1);
+    d.finishErase(cancel: false);
+    expect(d.strokeById('s2_1'), isNotNull);
+    expect(jsonEncode(d.json()), isNot(clean));
+    await d.undo();
+    expect(jsonEncode(d.json()), clean);
+  });
+  test('uncertain glyphs, rare glyphs, hallucinated characters and 2D math keep their strokes and pressure', () {
+    final d = StudyDocument();
+    for (final (i, path) in data.glyph('转'.runes.single)!.indexed) {
+      d.strokes.add(pen('s$i', path.map((p) => p * .2).toList()));
+    }
+    final q = request(d), ids = d.strokes.map((s) => s.id).toList();
+    for (final (kind, char, score) in [
+      ('text', '模', 1.0),
+      ('text', '转', .6),
+      ('text', '𫜰', .99),
+      ('complex_derivation', '转', 1.0),
+      ('uncertain', '转', 1.0),
+    ]) {
+      final row = {
+        'kind': kind,
+        'confidence': 1,
+        'sourceStrokeIds': ids,
+        'glyphs': [
+          {'char': char, 'confidence': score, 'sourceStrokeIds': ids},
+        ],
+      };
+      final next = q.refine(blocks: [row], library: data);
+      for (final s in d.strokes) {
+        final points = next[s.id]!.single.points;
+        expect(points.first.p, s.points.first.p);
+        expect(points.last.p, s.points.last.p);
+        expect(points.map((p) => p.pressure), s.points.map((p) => p.pressure));
+      }
+      expect(
+        () => q.refine(blocks: [row, row], library: data),
+        throwsFormatException,
+      );
+    }
+    expect(
+      'swtchPCB0123456789Tw=z/αβ∑→'.runes.every((r) => data.glyph(r) != null),
+      true,
+    );
+  });
+  test(
+    'similar outlines cannot override stroke length or contact evidence',
+    () {
+      for (final pair in ['未末', '士土', '己已', '人入', '干于', '5S', '8B']) {
+        final raw = data.glyph(pair.runes.first)!;
+        final ink = [for (final (i, path) in raw.indexed) pen('s$i', path)];
+        expect(resembles(ink, raw, pair.runes.first >= 0x3400), true);
+        expect(
+          resembles(
+            ink,
+            data.glyph(pair.runes.last)!,
+            pair.runes.first >= 0x3400,
+          ),
+          false,
+          reason: pair,
+        );
+      }
     },
   );
-  test('geometric and sketched arrows retain the same tip and raw highlighter', () {
+
+  test(
+    'a tiled pen contact stays connected and cannot be partially replaced',
+    () {
+      final d = StudyDocument();
+      final raw = data.glyph('三'.runes.single)!;
+      for (final (i, line) in raw.indexed) {
+        final source = pen('s$i', [
+          for (var n = 1; n < line.length; n++)
+            for (var j = 0; j < 80; j++)
+              Offset.lerp(line[n - 1], line[n], j / 80)! * .23,
+          line.last * .23,
+        ]);
+        d.strokes.addAll(StudyDocument.chunks(source));
+      }
+      expect(d.strokes.length, greaterThan(3));
+      final original = d.strokes.toList(), q = request(d);
+      final ids = q.sources.keys.toList();
+      final block = {
+        'kind': 'text',
+        'sourceStrokeIds': ids,
+        'confidence': 1,
+        'glyphs': [
+          {'char': '三', 'confidence': 1, 'sourceStrokeIds': ids},
+        ],
+      };
+      final edited = q.refine(blocks: [block], library: data);
+      expect(q.apply(d, edited), isTrue);
+      expect(d.strokes.first.points.first.pressure, lessThan(.5));
+      expect(d.strokes.map((s) => s.id), ids);
+      final contacts = InkContact.collect(d.strokes.toList());
+      expect(contacts, hasLength(3));
+      final partial = InkReviewRequest([d.strokes.first], [d.strokes.first]);
+      expect(partial.apply(d, partial.refine()), isFalse);
+      expect(original.first.gesture, d.strokes.first.gesture);
+      expect(
+        () => q.refine(
+          blocks: [
+            {
+              'kind': 'uncertain',
+              'confidence': 0,
+              'sourceStrokeIds': [ids.first],
+            },
+          ],
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('inline math and Greek keep the written subscript positions', () {
+    final d = StudyDocument();
+    final glyphs = <Map>[];
+    for (final (i, c) in 'Tw=Tz/Tsαβ∑'.runes.indexed) {
+      final ids = <String>[];
+      final sub = const {1, 4, 7}.contains(i);
+      for (final (j, line) in data.glyph(c)!.indexed) {
+        final id = 'g${i}_$j';
+        ids.add(id);
+        d.strokes.add(
+          pen(id, [
+            for (final v in line)
+              v * (sub ? .2 : .32) + Offset(i * 52, sub ? 35 : 0),
+          ]),
+        );
+      }
+      glyphs.add({
+        'char': String.fromCharCode(c),
+        'confidence': 1,
+        'sourceStrokeIds': ids,
+      });
+    }
+    final q = request(d);
+    final block = {
+      'kind': 'inline_math',
+      'sourceStrokeIds': q.sources.keys.toList(),
+      'confidence': 1,
+      'glyphs': glyphs,
+    };
+    final next = q.refine(blocks: [block], library: data);
+    for (final glyph in glyphs) {
+      final ids = glyph['sourceStrokeIds'] as List<String>;
+      final ink = [for (final id in ids) next[id]!.single];
+      final before = sampleBounds([for (final id in ids) q.sources[id]!]);
+      expect(sampleBounds(ink).center.dy, closeTo(before.center.dy, .001));
+      expect(
+        ink.first.points.first.pressure,
+        lessThan(.5),
+        reason: glyph['char'],
+      );
+    }
+  });
+  test('anchored arrow retains the true tip and shaft origin offline', () {
     final points = [
       const Offset(100, 200),
-      const Offset(400, 200),
+      const Offset(400, 201),
       const Offset(330, 145),
-      const Offset(400, 200),
+      const Offset(400, 201),
       const Offset(330, 255),
     ];
-    final source = pen('a', 10).withPoints([
+    final source = pen('a', [
       for (var i = 1; i < points.length; i++)
-        for (var j = 0; j < 30; j++) InkPoint(Offset.lerp(points[i - 1], points[i], j / 30)!, 1),
-      InkPoint(points.last, 1),
+        for (var j = 0; j < 30; j++)
+          Offset.lerp(points[i - 1], points[i], j / 30)!,
+      points.last,
     ]);
-    final item = InkBeautifyItem('shape', source.bounds, source.color, shape: 'arrow');
-    final clean = RenderedInkLayer.fitShape([source], item)!;
-    final sketch = RenderedInkLayer.fitShape([source], item.copy(sketch: true))!;
-    expect(sketch.points.length, greaterThan(clean.points.length));
-    for (final p in clean.points) {
-      expect(sketch.points.any((v) => v.p == p.p), true);
-    }
-    final marker = StudyStroke(
-      id: 'highlight',
-      layer: 'main',
-      points: source.points,
-      color: 0xffffce00,
-      width: 9,
-      tool: 'highlighter',
-    );
-    expect(() => InkBeautifyGroup.parse(block(['highlight']), {'highlight': marker}), throwsFormatException);
-    final raw = InkReviewRequest([source], [source]).parse([
-      {
-        'kind': 'keep_raw',
-        'sourceStrokeIds': ['a'],
-      },
-    ]);
-    expect(RenderedInkLayer(raw, (_) => source).strokes([source, marker]), [source, marker]);
+    final d = StudyDocument()..strokes = [source];
+    final fitted = request(d).refine()['a']!.single.points;
+    expect(fitted, hasLength(5));
+    expect(fitted.first.p, points.first);
+    expect(fitted[1].p, points[1]);
+    expect(fitted[3].p, points[1]);
   });
-
-  final localFont = Platform.environment['COURSIVE_TEST_WENKAI'];
-  if (localFont != null) {
-    test('verified WenKai cache survives a fresh offline manager', () async {
-      final dir = await Directory.systemTemp.createTemp();
-      addTearDown(() => dir.delete(recursive: true));
-      var installs = 0, downloads = 0;
-      HandwritingFontManager manager() => HandwritingFontManager(
-        directory: () async => dir,
-        download: (f) async {
-          downloads++;
-          await File(localFont).copy(f.path);
-        },
-        register: (id, data) async {
-          expect(id, 'CoursiveInk-lxgw');
-          installs++;
-        },
-      );
-      expect(await manager().ensure('lxgw'), true);
-      final offline = manager();
-      expect(await offline.ensure('lxgw', remote: false), true);
-      expect(downloads, 1);
-      expect(installs, 2);
-      await offline.clear();
-      expect(await manager().ensure('lxgw', remote: false), false);
-    });
-  }
-  testWidgets('reviewed math exports and source view never loses samples', (t) async {
-    final d = StudyDocument()..strokes = [pen('a', 20)];
-    preview(d, d.strokes);
-    final g = d.review.preview!.single;
-    d.review.preview = [g.copy(item: InkBeautifyItem('math', g.item.bounds, g.item.color, text: '-x_i^2'))];
-    d.applyInkReview();
-    late BuildContext context;
-    await t.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (ctx) {
-            context = ctx;
-            return const Scaffold();
-          },
-        ),
-      ),
+  for (final space in InkSpace.values) {
+    test(
+      'native ${space.wire} cleanup preserves identity, movement, scaling, save and stale guards',
+      () async {
+        final d = StudyDocument();
+        final card = StudyCard(
+          id: 'card',
+          type: space == InkSpace.pdf ? 'pdfdoc' : 'text',
+          format: 'markdown',
+          layer: 'main',
+          rect: const Rect.fromLTWH(100, 100, 600, 700),
+          page: 1,
+        )..pageAspect = .75;
+        d.cards.add(card);
+        final world = pen('a', [
+          const Offset(230, 230),
+          const Offset(244, 236),
+          const Offset(260, 238),
+        ]);
+        final s = space == InkSpace.world
+            ? world
+            : d.surfaceFor(card)!.encode(world);
+        d.strokes = [s];
+        final q = request(d), next = q.refine();
+        d.addStroke(pen('other', [const Offset(16, 16)]));
+        expect(q.apply(d, next), true);
+        final clean = d.strokes.first;
+        expect(clean.space, space);
+        expect(clean.width, s.width);
+        expect(clean.anchor, s.anchor);
+        expect(clean.page, s.page);
+        final from = d.worldStroke(clean).bounds.center;
+        final session = StudyTransformSession(d, {}, {'a'}, pivot: from);
+        session.preview(translation: const Offset(10, 10), scale: 1.1);
+        expect(session.commit(), true);
+        expect(d.strokes.first.width, closeTo(s.width * 1.1, .0001));
+        session.dispose();
+        expect(q.apply(d, next), false);
+        await d.undo();
+        final copy = StudyDocument.fromJson(jsonDecode(jsonEncode(d.json())));
+        expect(copy.strokes.first.json(), clean.json());
+        await d.undo();
+        expect(d.strokes.first, same(s));
+        expect(d.strokes.last.id, 'other');
+      },
     );
-    Future<ExportSnapshot> snapshot() => ExportSnapshot.capture(
+  }
+  test('PNG and PDF snapshots consume the edited contact paths', () async {
+    final d = StudyDocument()
+      ..strokes = [
+        pen('a', [
+          const Offset(20, 20),
+          const Offset(35, 21),
+          const Offset(50, 20),
+        ]),
+      ];
+    final q = request(d);
+    expect(q.apply(d, q.refine()), true);
+    final snapshot = await ExportSnapshot.capture(
       d,
-      canvasId: 'a',
+      canvasId: 'board',
       title: 'test',
       asset: (_) async => Uint8List(0),
       conversation: (_) async => {},
-      renderLabel: (label) => captureInkLabel(context, label),
     );
-    final pending = snapshot();
-    await t.pump();
-    await t.pump();
-    await t.runAsync(() async {
-      final result = await pending;
-      expect(result.labels.single.region, d.strokes.single.bounds);
-      expect(result.strokes, isEmpty);
-      expect(result.originalInk.single.id, 'a');
-      final dir = await Directory.systemTemp.createTemp();
-      try {
-        final renderer = CanvasSceneRenderer(result);
-        final pdf = File('${dir.path}/review.pdf'), png = File('${dir.path}/review.png');
-        await renderer.pdf(pdf);
-        await renderer.png(png);
-        expect(await pdf.length(), greaterThan(300));
-        expect(await png.length(), greaterThan(100));
-      } finally {
-        await dir.delete(recursive: true);
-      }
-    });
-    d.review.original = true;
-    expect((await snapshot()).strokes.single.id, 'a');
+    expect(snapshot.strokes.single.json(), d.strokes.single.json());
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    final renderer = CanvasSceneRenderer(snapshot);
+    final pdf = File('${dir.path}/contact.pdf'),
+        png = File('${dir.path}/contact.png');
+    await renderer.pdf(pdf);
+    await renderer.png(png);
+    expect(await pdf.length(), greaterThan(300));
+    expect(await png.length(), greaterThan(100));
   });
 }

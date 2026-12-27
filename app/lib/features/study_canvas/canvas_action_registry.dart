@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/api.dart' show errorText;
 import '../../core/clipboard_files.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
@@ -153,7 +154,7 @@ class CanvasActionRegistry {
       final committed = await document.runAction(action.run);
       return committed ? ActionOutcome.committed : ActionOutcome.unchanged;
     } catch (e) {
-      if (scope.mounted) scope.toast(l10n.studySelectionError('$e'));
+      if (scope.mounted) scope.toast(l10n.studySelectionError(errorText(e)));
       return ActionOutcome.failed;
     }
   }

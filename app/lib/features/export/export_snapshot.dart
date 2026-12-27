@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:flutter/painting.dart';
 
 import 'markdown_paper.dart';
-import '../study_canvas/rendered_ink.dart';
 import '../../widgets/ui_fabric/fabric_fallback.dart';
 import '../study_canvas/study_document.dart';
 
@@ -55,14 +54,12 @@ class ExportSnapshot {
     this.strokes,
     this.connections, [
     this.originalInk = const [],
-    this.labels=const [],
   ]);
   final String canvasId, title;
   final int revision;
   final List<ExportCard> cards;
   final List<StudyStroke> strokes, originalInk;
   final List<StudyConnection> connections;
-  final List<PaperTile> labels;
 
   static Future<ExportSnapshot> capture(
     StudyDocument doc, {
@@ -73,10 +70,8 @@ class ExportSnapshot {
     Set<String>? selection,
     Future<PaperLayout> Function(StudyCard)? paper,
     Set<String> ink = const {},
-    Future<PaperTile> Function(InkLabel)? renderLabel,
   }) async {
     final revision = doc.revision;
-    final groups=renderLabel==null?const <InkBeautifyGroup>[]:doc.review.visible.toList();
     bool include(String id) => selection == null || selection.contains(id);
     final cards = [
       for (final c in doc.cards)
@@ -200,19 +195,14 @@ class ExportSnapshot {
     for (final o in pluginObjects) {
       result.add(ExportCard(o.id, o.rect, o.title, o.text, const []));
     }
-    final index={for(final s in strokes)s.id:s};
-    final layer=RenderedInkLayer(groups,(id)=>index[id]);
-    final labels=<PaperTile>[];
-    for(final label in layer.labels){labels.add(await renderLabel!(label));}
     return ExportSnapshot(
       canvasId,
       title,
       revision,
       List.unmodifiable(readingOrder(result, edges)),
-      List.unmodifiable(layer.strokes(strokes)),
+      List.unmodifiable(strokes),
       List.unmodifiable(edges),
       List.unmodifiable(original),
-      labels,
     );
   }
 }

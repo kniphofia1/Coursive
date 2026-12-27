@@ -96,7 +96,7 @@ class _NotionPageState extends State<NotionPage> {
       if (mounted) setState(() => _st = st);
       return true;
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -113,7 +113,7 @@ class _NotionPageState extends State<NotionPage> {
       _token.clear();
       if (mounted) setState(() => _st = st);
     } catch (e) {
-      if (mounted) setState(() => _connectError = '$e');
+      if (mounted) setState(() => _connectError = errorText(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -174,7 +174,6 @@ class _NotionPageState extends State<NotionPage> {
     return SettingsSubpage(title: 'Notion', children: [
       IntegrationHeader(
         mark: const BrandMark(notionLogo, size: 56, mono: true),
-        title: 'Notion',
         on: connected,
         status: connected ? l10n.notionConnectedTo('${bot['workspace'] ?? ''}'.isEmpty ? l10n.notionWorkspace : bot['workspace']) : l10n.commonNotConnected,
         body: l10n.notionBody,

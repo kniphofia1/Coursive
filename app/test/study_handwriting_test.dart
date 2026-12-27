@@ -1,3 +1,4 @@
+import 'package:coursive/l10n/l10n.dart';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -241,8 +242,9 @@ void main() {
       );
       await t.tap(find.byTooltip('选区改色'));
       await t.pumpAndSettle();
-      expect(find.text('#000000'), findsOneWidget);
-      await t.tap(find.text('#e65365'));
+      expect(find.text('#000000'), findsNothing);
+      expect(find.byTooltip(l10n.canvasColorHint('000000')), findsOneWidget);
+      await t.tap(find.byTooltip(l10n.canvasColorHint('E65365')));
       await t.pumpAndSettle();
       expect(current.strokes.single.color, 0xffe65365);
       await t.tap(find.byKey(const ValueKey('study-selection-actions')));
@@ -432,6 +434,7 @@ void main() {
       expect(api.uploads,isEmpty);
       await t.tap(find.byKey(const ValueKey('drawer-image-consent-0')));
       await t.enterText(find.byKey(const ValueKey('drawer-input')), '解释选区');
+      await t.pump();
       await t.tap(find.byTooltip('发送问题'));
       await t.pump();
       await t.pump(const Duration(milliseconds: 400));

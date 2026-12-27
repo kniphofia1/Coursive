@@ -1,3 +1,6 @@
+import '../../widgets/ui_fabric/fabric_chrome.dart';
+import 'canvas_tool_widgets.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -13,7 +16,6 @@ import 'canvas_pointer_policy.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
 import 'widget_cover.dart';
-
 
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
@@ -59,17 +61,32 @@ class WidgetHeaderActions extends StatelessWidget {
     valueListenable: _session(owner),
     builder: (_, lease, _) {
       final live = lease?.id == card.id;
+      final style = canvasToolFeedback(context).merge(
+        IconButton.styleFrom(
+          visualDensity: VisualDensity.standard,
+          padding: EdgeInsets.zero,
+          fixedSize: const Size.square(Space.xxl),
+          minimumSize: const Size.square(Space.xxl),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      );
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
             tooltip: live ? l10n.widgetStop : l10n.widgetRun,
-            icon: Icon(live ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 18),
-            onPressed: live ? () => _session(owner).value = null : () => _run(owner, card),
+            style: style,
+            icon: Icon(live ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 16),
+            onPressed: live
+                ? () => _session(owner).value = null
+                : card.collapsed
+                ? null
+                : () => _run(owner, card),
           ),
           IconButton(
             tooltip: l10n.widgetFocus,
-            icon: const Icon(Icons.vertical_split_outlined, size: 17),
+            style: style,
+            icon: const Icon(Icons.vertical_split_outlined, size: 16),
             onPressed: () => openWidgetFocus(context, owner, card),
           ),
         ],
@@ -120,7 +137,7 @@ class _WidgetWorkbenchState extends State<WidgetWorkbench> {
                         behavior: HitTestBehavior.opaque,
                         onHorizontalDragUpdate: (e) =>
                             setState(() => ratio = (ratio - e.delta.dx / width).clamp(.28, .72)),
-                        child: const SizedBox(width: 10, child: VerticalDivider(width: 1)),
+                        child: const SizedBox(width: Space.xl, child: VerticalDivider(width: 1)),
                       ),
                     ),
                   SizedBox(
@@ -132,7 +149,7 @@ class _WidgetWorkbenchState extends State<WidgetWorkbench> {
                           children: [
                             Row(
                               children: [
-                                const SizedBox(width: 14),
+                                const SizedBox(width: Space.md),
                                 Expanded(
                                   child: Text(
                                     card.title,
@@ -142,6 +159,9 @@ class _WidgetWorkbenchState extends State<WidgetWorkbench> {
                                 ),
                                 if (width >= 560)
                                   IconButton(
+                                    tooltip: full ? l10n.widgetFocus : l10n.studyOpenMaterial,
+                                    style: canvasToolFeedback(context),
+                                    iconSize: 18,
                                     onPressed: () => setState(() => full = !full),
                                     icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen),
                                   ),
@@ -156,7 +176,7 @@ class _WidgetWorkbenchState extends State<WidgetWorkbench> {
                             const Divider(height: 1),
                             Expanded(
                               child: _LiveDemo(
-                                key: ObjectKey(card),
+                                key: ValueKey((card, lease, card.text)),
                                 owner: owner,
                                 card: card,
                                 lease: lease!,
@@ -236,11 +256,11 @@ class WidgetScreenLayer extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onPointerSignal: owner.viewport.scroll,
                 child: ClipRRect(
-                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(10 * scale)),
+                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(Corners.lg * scale)),
                   child: ColoredBox(
                     color: Theme.of(context).colorScheme.surface,
                     child: _LiveDemo(
-                      key: ObjectKey(card),
+                      key: ValueKey((card, lease, card.text)),
                       owner: owner,
                       card: card,
                       lease: lease,
@@ -269,7 +289,7 @@ class StudyWidgetCard extends StatelessWidget {
       try {
         return IgnorePointer(
           child: Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(Space.sm),
             child: SvgPicture.string(
               cleanWidgetSvg(card.text),
               fit: BoxFit.contain,
@@ -366,7 +386,9 @@ class _LiveDemoState extends State<_LiveDemo> {
       // scaled surface while keeping the native view in screen coordinates.
       final scale = widget.scale;
       if (!scale.isFinite || scale <= 0) return;
-      await _controller?.runJavaScript("document.documentElement.style.setProperty('--view-scale', '$scale')");
+      await _controller?.runJavaScript(
+        "document.documentElement.style.setProperty('--view-scale', '$scale')",
+      );
     } catch (_) {
       if (active) setState(() => _failed = true);
     }
@@ -413,7 +435,7 @@ class _LiveDemoState extends State<_LiveDemo> {
               : NavigationDecision.prevent,
           onPageFinished: (_) {
             if (!active) return;
-            _loaded = true;
+            setState(() => _loaded = true);
             unawaited(_scale());
             unawaited(_sendTheme());
           },
@@ -444,7 +466,7 @@ class _LiveDemoState extends State<_LiveDemo> {
       final packet = jsonDecode(raw);
       if (packet is! Map || packet.length != 1) return;
       if (packet['diagnostic'] case String code) {
-        if (_diagnostic != 'script' && const {'script','overflow','fit'}.contains(code)) {
+        if (_diagnostic != 'script' && const {'script', 'overflow', 'fit'}.contains(code)) {
           final next = code == 'fit' ? null : code;
           if (next != _diagnostic) setState(() => _diagnostic = next);
         }
@@ -561,25 +583,61 @@ class _LiveDemoState extends State<_LiveDemo> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return Center(child: Text(l10n.widgetInvalid));
-    final controller = _controller;
-    if (controller == null) {
-      return WidgetCover(
-        card: widget.card,
-        showRun: false,
-        unsupported: !Platform.isAndroid && !Platform.isMacOS && !Platform.isIOS,
-      );
-    }
-    return Stack(fit: StackFit.expand, children: [
-      WebViewWidget(controller: controller),
-      if (_diagnostic case final issue?)
-        PositionedDirectional(
-          top: Space.xs, end: Space.xs,
-          child: Tooltip(
-            message: issue == 'script' ? l10n.widgetScriptError : l10n.widgetOverflow,
-            child: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+    if (_failed) {
+      final cs = Theme.of(context).colorScheme;
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(Space.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FabricBadge(Icons.widgets_outlined, cs.errorContainer, cs.onErrorContainer),
+              const SizedBox(height: Space.sm),
+              Text(l10n.canvasWidgetFailed, textAlign: TextAlign.center),
+              TextButton.icon(
+                onPressed: current
+                    ? () => _session(_owner).value = _Lease(_card.id, split: widget.focus)
+                    : null,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: Text(l10n.commonRetry),
+              ),
+            ],
           ),
         ),
-    ]);
+      );
+    }
+    final controller = _controller;
+    if (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS) {
+      return WidgetCover(card: widget.card, showRun: false, unsupported: true);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (controller != null) WebViewWidget(controller: controller),
+        if (!_loaded)
+          ColoredBox(
+            color: Theme.of(context).colorScheme.surface,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(width: 120, child: LinearProgressIndicator()),
+                  const SizedBox(height: Space.sm),
+                  Text(l10n.canvasWidgetLoading, style: Theme.of(context).textTheme.labelMedium),
+                ],
+              ),
+            ),
+          ),
+        if (_diagnostic case final issue?)
+          PositionedDirectional(
+            top: Space.xs,
+            end: Space.xs,
+            child: Tooltip(
+              message: issue == 'script' ? l10n.widgetScriptError : l10n.widgetOverflow,
+              child: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+            ),
+          ),
+      ],
+    );
   }
 }

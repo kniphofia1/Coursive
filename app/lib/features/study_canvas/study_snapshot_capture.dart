@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -165,7 +166,7 @@ mixin StudySnapshotCapture on ImportExportBase {
           onError: (Object e) {
             if (mounted) {
               update(() => snapshotPreparing = false);
-              toast('$e', kind: ToastKind.error);
+              toast(errorText(e), kind: ToastKind.error);
             }
           },
         );
@@ -217,7 +218,7 @@ mixin StudySnapshotCapture on ImportExportBase {
       if (!mounted) return;
       await canvasScope.drawer.startConversation(bind: false, snapshot: snapshot);
     } catch (e) {
-      if (mounted) toast('$e', kind: ToastKind.error);
+      if (mounted) toast(errorText(e), kind: ToastKind.error);
     }
   }
 }

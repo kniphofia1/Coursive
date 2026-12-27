@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:coursive/features/study_canvas/canvas_card_search.dart';
+import 'package:coursive/features/study_canvas/canvas_search_panel.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +26,66 @@ Future<void> _palette(WidgetTester t, {bool findCard = false}) async {
   expect(_search, findsOneWidget);
 }
 
+class _SlowCanvasApi extends fixture.FixtureApi {
+  _SlowCanvasApi(super.doc);
+  final response = Completer<List<Map>>();
+  @override
+  Future<dynamic> listCanvases({
+    String? packId,
+    String? query,
+    int? limit,
+    int? offset,
+  }) => response.future;
+}
+
 void main() {
+  testWidgets(
+    'a remote canvas response never changes the highlighted local destination',
+    (t) async {
+      final source = sheet()
+        ..cards.addAll([
+          for (final i in [1, 2])
+            StudyCard(
+              id: 'target$i',
+              layer: 'main',
+              type: 'text',
+              title: 'identical titles',
+              rect: Rect.fromLTWH(6000.0 * i, 200, 300, 180),
+            ),
+        ]);
+      addTearDown(source.dispose);
+      final api = _SlowCanvasApi(source.json());
+      final key = await fixture.open(t, api, notebook: true);
+      await _palette(t);
+      await t.enterText(_search, 'identical');
+      await t.pump(const Duration(milliseconds: 220));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.pump();
+      api.response.complete([
+        {'id': 'remote', 'title': 'identical titles'},
+      ]);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('canvas/jump-remote')), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      final doc = key.currentState!.document!;
+      final area = Offset.zero & t.getSize(_surface);
+      expect(
+        area.contains(
+          doc.camera + doc.cardById('target1')!.rect.center * doc.zoom,
+        ),
+        isTrue,
+      );
+      expect(
+        area.contains(
+          doc.camera + doc.cardById('target2')!.rect.center * doc.zoom,
+        ),
+        isFalse,
+      );
+      await fixture.close(t);
+    },
+  );
+
   test(
     'mixed-language matches cross a cached prefix and follow answer edits',
     () {
@@ -80,7 +142,7 @@ void main() {
         t.view.viewInsets = const FakeViewPadding(bottom: 260);
         await t.enterText(_search, '目标');
         await t.pumpAndSettle();
-        await t.tap(find.widgetWithText(ListTile, '目标页'));
+        await t.tap(find.widgetWithText(CanvasSearchResult, '目标页'));
         await t.pumpAndSettle();
         expect(_search, findsNothing);
         t.view.resetViewInsets();
@@ -126,7 +188,7 @@ void main() {
       t.view.viewInsets = const FakeViewPadding(bottom: 315);
       await t.enterText(_search, '证明');
       await t.pumpAndSettle();
-      final hit = find.widgetWithText(ListTile, '远处的证明');
+      final hit = find.widgetWithText(CanvasSearchResult, '远处的证明');
       expect(hit.hitTestable(), findsOneWidget);
       await t.tap(hit);
       t.view.resetViewInsets();
@@ -288,20 +350,27 @@ void main() {
       await _palette(t);
       await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await t.pumpAndSettle();
-      // Graph commands remain discoverable with their disabled reasons
-      // even when nothing is selected.
-      final last = find.byKey(const ValueKey('canvas/move-to'));
+      // Skip the four disabled transfer commands when no card is selected.
+      final last = find.byKey(const ValueKey('canvas/export'));
       expect(last.hitTestable(), findsOneWidget);
-      expect(t.widget<ListTile>(last).selected, isTrue);
+      expect(t.widget<CanvasSearchResult>(last).selected, isTrue);
+      await t.enterText(_search, '移动到');
+      await t.pumpAndSettle();
+      final disabled = find.byKey(const ValueKey('canvas/move-to'));
+      expect(t.widget<CanvasSearchResult>(disabled).selected, isFalse);
+      expect(t.widget<CanvasSearchResult>(disabled).row.detail, isNotEmpty);
       await t.enterText(_search, 'shift+1');
       await t.pumpAndSettle();
       expect(
-        find.widgetWithText(ListTile, '显示全部材料').hitTestable(),
+        find.widgetWithText(CanvasSearchResult, '显示全部材料').hitTestable(),
         findsOneWidget,
       );
       await t.enterText(_search, '-');
       await t.pumpAndSettle();
-      expect(find.byKey(const ValueKey('canvas/zoom-out')).hitTestable(), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas/zoom-out')).hitTestable(),
+        findsOneWidget,
+      );
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
       expect(d.zoom, closeTo(1 / 1.2, .00001));
@@ -362,7 +431,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(Dialog),
-          matching: find.byType(ListTile),
+          matching: find.byType(CanvasSearchResult),
         ),
         findsOneWidget,
       );
@@ -380,7 +449,7 @@ void main() {
       await _palette(t);
       await t.enterText(_search, '坐标变换');
       await t.pumpAndSettle();
-      await t.tap(find.widgetWithText(ListTile, '坐标变换'));
+      await t.tap(find.widgetWithText(CanvasSearchResult, '坐标变换'));
       await t.pumpAndSettle();
       expect(
         bounds.contains(d.camera + d.cardById('c59')!.rect.center * d.zoom),

@@ -397,7 +397,7 @@ class _LmsCourseViewState extends State<LmsCourseView> {
         onAction: () => revealPath('$_root/${r['path']}'), kind: ToastKind.success,
       );
     } catch (e) {
-      if (mounted) showToast(context, l10n.commonDownloadFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.commonDownloadFailed(errorText(e)), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _downloading.remove(id));
     }

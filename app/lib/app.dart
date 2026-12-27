@@ -19,6 +19,7 @@ import 'shell.dart';
 import 'theme/prefs.dart';
 import 'theme/theme.dart';
 import 'theme/tokens.dart';
+import 'theme/glass.dart';
 import 'widgets/states.dart';
 import 'l10n/l10n.dart';
 
@@ -106,7 +107,7 @@ class RootGate extends StatelessWidget {
         body: EmptyState(
           icon: Icons.power_off_rounded,
           title: l10n.appDaemonFailed,
-          body: daemon.error,
+          body: l10n.commonConnectionFailed,
           action: FilledButton.tonal(
             onPressed: daemon.restart,
             child: Text(l10n.appRestart),
@@ -119,22 +120,20 @@ class RootGate extends StatelessWidget {
       final libraryId=app.session.libraryId,epoch=app.session.epoch;
       final offline = !app.connected || daemon.state == DaemonState.failed;
       child = Stack(key: ValueKey(app.shellGeneration), fit: StackFit.expand, children: [
-        ExcludeFocus(excluding: offline, child: IgnorePointer(
-          ignoring: offline, child: const AppShell(),
-        )),
-        if (offline) ...[
-          const ModalBarrier(dismissible: false, color: Colors.transparent),
-          SafeArea(child: Align(alignment: Alignment.topRight, child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Material(elevation: 2, borderRadius: BorderRadius.circular(20),
-              child: daemon.state == DaemonState.failed
-                ? TextButton.icon(onPressed: daemon.restart, icon: const Icon(Icons.sync_problem),
-                    label: Text(l10n.appRestart))
-                : Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    child: Text(l10n.commonConnecting)),
+        if (app.connected || app.home?.valid == true)
+          const AppShell()
+        else
+          const Scaffold(),
+        if (offline)
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConnectionBanner(
+                failed: daemon.state == DaemonState.failed,
+                retry: app.retryConnection,
+              ),
             ),
-          ))),
-        ],
+          ),
       ]);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if(context.mounted&&!offline&&!app.frozen&&!app.migrating&&app.session.key=='$libraryId:$epoch'){
@@ -164,6 +163,43 @@ class RootGate extends StatelessWidget {
         child: c,
       ),
       child: child,
+    );
+  }
+}
+
+
+class ConnectionBanner extends StatelessWidget {
+  const ConnectionBanner({super.key, required this.failed, required this.retry});
+  final bool failed;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.all(Space.md),
+        child: GlassSurface(
+          radius: Corners.lgIncreased,
+          depth: GlassDepth.float,
+          padding: const EdgeInsets.only(left: Space.lg, right: Space.xs),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (failed)
+                Icon(Icons.sync_problem_rounded, size: Space.lg, color: theme.colorScheme.error)
+              else
+                const SizedBox.square(dimension: Space.lg,child:CircularProgressIndicator(strokeWidth:Space.xxs)),
+              const SizedBox(width: Space.sm),
+              Flexible(child: Text(failed ? l10n.appDaemonFailed : l10n.commonConnecting,
+                style: theme.textTheme.labelLarge)),
+              const SizedBox(width: Space.sm),
+              TextButton(onPressed:retry, child:Text(l10n.commonRetry)),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

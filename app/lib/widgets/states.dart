@@ -68,7 +68,7 @@ class ErrorState extends StatelessWidget {
   Widget build(BuildContext context) => EmptyState(
         icon: Icons.cloud_off_rounded,
         title: error is ApiError && (error as ApiError).status == 401 ? l10n.stateSessionExpired : l10n.stateLoadFailed,
-        body: error.toString(),
+        body: errorText(error),
         action: onRetry == null ? null : FilledButton.tonalIcon(onPressed: onRetry, icon: const Icon(Icons.refresh_rounded), label: Text(l10n.commonRetry)),
       );
 }

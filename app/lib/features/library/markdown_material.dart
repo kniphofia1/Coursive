@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -360,7 +361,7 @@ class MarkdownNoteFormState extends State<MarkdownNoteForm> {
         );
         retryAsCopy = keep == true;
       } else if (mounted) {
-        showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+        showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
       }
     } finally {
       if (mounted) {

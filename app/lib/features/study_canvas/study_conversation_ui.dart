@@ -220,7 +220,7 @@ class _CourseMaterialsState extends State<_CourseMaterials> {
       final out = await widget.api.libraryCatalog(courseId: widget.course);
       if (mounted) setState(() => items = (out as List).cast<Map>());
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) setState(() => error = errorText(e));
     }
   }
 

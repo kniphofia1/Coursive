@@ -299,7 +299,6 @@ abstract class EditingBase extends CanvasComponent {
   Future<void> linkSelection();
   Future<void> recognizeSelectedInk();
   Future<void> beautifyInk({StudyCard? card,bool visible=false});
-  void editInkGroups(List<InkBeautifyGroup> groups);
   bool keyboardTransform(LogicalKeyboardKey key, HardwareKeyboard keys);
   void refreshSelection();
   void finishTransform({bool cancel = false});
@@ -482,7 +481,7 @@ abstract class MediaBase extends CanvasComponent {
 }
 
 abstract class CanvasChromeBase extends CanvasComponent {
-  static const topBarHeight = CanvasToolbarLayout.height;
+  static double get topBarHeight => CanvasToolbarLayout.height;
   CanvasChromeBase(super.canvasScope);
   Future<void> paperSettings();
   Future<void> pageIndex();
@@ -513,8 +512,22 @@ abstract class CanvasChromeBase extends CanvasComponent {
   bool handleKey(KeyEvent e);
   Widget buildAction(String label, IconData icon, VoidCallback? action, {Key? key, bool selected = false, bool compact = false});
   Widget divider(bool vertical, {bool compact = false});
+  /// Only the chrome yields to an expanded side panel. Panning, page
+  /// coordinates and the viewport's zoom anchor must not move as it resizes.
+  double get drawerInset {
+    final panel = canvasScope.drawer.panelKey.currentState;
+    if (panel == null || !panel.expanded) return 0;
+    final width = canvasScope.viewport.size.width;
+    final inset = panel.drawerWidth(width);
+    return width - inset >= studyZoomWidth + studyZoomInset * 2 ? inset : 0;
+  }
+
+  double get chromeWidth => canvasScope.viewport.size.width - drawerInset;
   double get topBarsInset;
   bool get showZoomControls;
+  // An open drawer can leave just enough room for one control group.
+  bool get zoomAbovePens =>
+      showZoomControls && chromeWidth < 600 && canvasScope.tools.penPlacement.edge == StudyDockEdge.bottom;
   double get topBarsBottom;
   Widget fixedTopBars();
   Widget toolbarChoice(bool Function() active, Widget Function(bool) button);

@@ -66,6 +66,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('study-ai-tab')));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey('drawer-input')), '讲解例题');
+    await t.pump();
     await t.tap(find.byTooltip('发送问题'));
     await t.pumpAndSettle();
     final d = key.currentState!.document!;
@@ -225,6 +226,7 @@ void main() {
       final input = find.byKey(const ValueKey('drawer-input'));
       for (final question in ['first question', 'second question']) {
         await t.enterText(input, question);
+        await t.pump();
         await t.tap(find.byTooltip('发送问题'));
         await t.pumpAndSettle();
       }
@@ -329,6 +331,7 @@ void main() {
     expect(send.right, lessThanOrEqualTo(400));
     expect(send.bottom, lessThanOrEqualTo(800));
     await t.enterText(find.byType(TextField).last, 'phone question');
+    await t.pump();
     await t.tap(find.byTooltip('发送问题'));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);

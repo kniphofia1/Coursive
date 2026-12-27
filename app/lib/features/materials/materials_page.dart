@@ -165,7 +165,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
           shrinkWrap: true,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+              padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.md),
               child: Text(
                 importing ? l10n.shelfImportDestination : l10n.shelfMove,
                 style: Theme.of(sheet).textTheme.titleLarge,
@@ -305,10 +305,10 @@ class _MaterialsPageState extends State<MaterialsPage> {
       children: [
         if (matches.isNotEmpty)
           SizedBox(
-            height: 80,
+            height: 80 + Space.sm * 2,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: Space.md),
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.sm),
               itemCount: matches.length,
               separatorBuilder: (_, _) => const SizedBox(width: Space.sm),
               itemBuilder: (_, i) => SizedBox(
@@ -379,7 +379,7 @@ class _MaterialsPageState extends State<MaterialsPage> {
           Expanded(
             child: error != null
                 ? ErrorState(
-                    error: error,
+                    error: UserFacingError(error),
                     onRetry: () {
                       if (app.coursesError != null) app.loadCourses();
                       _refresh();

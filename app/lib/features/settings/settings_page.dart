@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -21,7 +22,6 @@ import 'settings_focus.dart';
 import 'watch_settings.dart';
 import '../../l10n/l10n.dart';
 import 'appearance_settings.dart';
-import '../study_canvas/handwriting_fonts.dart';
 import 'assistant_settings.dart';
 import 'playback_settings.dart';
 import 'settings_account.dart';
@@ -247,7 +247,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await _settings.put(key, value);
     } catch (e) {
       if (mounted) {
-        showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+        showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
       }
     }
   }
@@ -505,12 +505,6 @@ class _SettingsPageState extends State<SettingsPage> {
           title: l10n.homeLayoutSettings,
           icon: Icons.dashboard_customize_outlined,
           children: const [SettingsLayoutSettings()],
-        ),
-        SettingsGroup(
-          title:l10n.inkBeautyFonts,icon:Icons.draw_outlined,
-          children:[ListTile(title:Text(l10n.inkBeautyFonts),trailing:const Icon(Icons.chevron_right),
-            onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(
-              appBar:AppBar(title:Text(l10n.inkBeautyFonts)),body:const SingleChildScrollView(child:HandwritingSettings())))))],
         ),
       ],
       'assistant' => [

@@ -50,7 +50,7 @@ class CanvasBarAction extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 16),
-              if (label != null) ...[const SizedBox(width: 3), Text(label!)],
+              if (label != null) ...[const SizedBox(width: Space.xs), Text(label!)],
             ],
           ),
         ),
@@ -132,7 +132,7 @@ class CanvasAppear extends StatelessWidget {
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
     key: ValueKey(child.key),
     tween: Tween(begin: 0, end: 1),
-    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Motion.short4,
+    duration: Motion.durationOf(context, Motion.short4),
     curve: Motion.emphasizedDecelerate,
     builder: (_, t, child) => Opacity(
       opacity: t,

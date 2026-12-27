@@ -102,7 +102,7 @@ class _ClipTranscriptDialogState extends State<_ClipTranscriptDialog> {
         if (snapshot.connectionState != ConnectionState.done) {
           return const LinearProgressIndicator();
         }
-        return SingleChildScrollView(child: SelectableText(snapshot.error?.toString() ?? snapshot.data!));
+        return SingleChildScrollView(child: SelectableText(snapshot.hasError ? errorText(snapshot.error!) : snapshot.data!));
       },
     ),
     actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonClose))],

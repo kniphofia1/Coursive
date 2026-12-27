@@ -121,7 +121,7 @@ class StudyCard {
   String sectionId;
   final int? sectionColor;
   bool get isSection => sectionColor != null;
-  final String portal;
+  String portal;
   bool positionLocked;
 
   /// Saved expanded height in canvas units, before quarter-turn rotation.

@@ -103,6 +103,12 @@ class StudyPenPreset {
   String get displayName => switch (name) {
     _calligraphy => l10n.penCalligraphy,
     _practice => l10n.penPractice,
+    // Original names are persisted values, including in older libraries.
+    '钢笔' => l10n.canvasFountain,
+    '圆珠笔' => l10n.canvasBallpoint,
+    '铅笔' => l10n.canvasPencil,
+    '软笔' => l10n.canvasBrush,
+    '荧光笔' => l10n.canvasHighlighter,
     _ => name,
   };
 

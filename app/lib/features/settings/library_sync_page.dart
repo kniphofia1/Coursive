@@ -50,7 +50,7 @@ String webdavSummary(Map<String, dynamic> st) {
   if (st['running'] == true) return l10n.commonSyncing;
   final last = _map(st['last']);
   final err = '${last['error'] ?? ''}';
-  if (err.isNotEmpty) return err;
+  if (err.isNotEmpty) return errorText(ApiError(0, err), fallback: l10n.syncCheckConnection);
   if (last['phase'] == 'waiting') return l10n.syncWaitingObjects;
   final host = st['kind'] == 'folder'
       ? '${st['local_folder'] ?? ''}'
@@ -172,47 +172,12 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       await _load();
       if (!mounted) return;
       final codes = (out['invites'] as List).cast<String>();
-      var code = codes.first;
       await showDialog<void>(
         context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, set) => AlertDialog(
-            title: Text(usb ? l10n.syncHostUsb : l10n.syncHostPair),
-            content: SizedBox(
-              width: 380,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(l10n.syncHostHint),
-                    DropdownButton<String>(
-                      value: code,
-                      isExpanded: true,
-                      items: [
-                        for (final c in codes)
-                          DropdownMenuItem(value: c, child: Text(jsonDecode(c)['url'] as String)),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) set(() => code = v);
-                      },
-                    ),
-                    CustomPaint(size: const Size.square(224), painter: _InviteQR(code)),
-                    SelectableText(code, style: Theme.of(ctx).textTheme.bodySmall),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(MaterialLocalizations.of(ctx).closeButtonLabel),
-              ),
-            ],
-          ),
-        ),
+        builder: (_) => PairingDialog(codes: codes, usb: usb),
       );
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -243,7 +208,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
         unawaited(_do('POST', '/api/sync/run'));
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
     } finally {
       if (mounted) {
         setState(() {
@@ -268,7 +233,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
         _st = status;
       });
     } catch (error) {
-      if (mounted) setState(() => _formError = '$error');
+      if (mounted) setState(() => _formError = errorText(error));
     }
   }
 
@@ -331,7 +296,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _formError = '$e');
+      if (mounted) setState(() => _formError = errorText(e));
     }
   }
 
@@ -398,7 +363,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       if (mounted) setState(() => _st = st);
       return true;
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -476,7 +441,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       });
       if (first) unawaited(_do('POST', '/api/sync/run'));
     } catch (e) {
-      if (mounted && attempt == _attempt) setState(() => _formError = '$e');
+      if (mounted && attempt == _attempt) setState(() => _formError = errorText(e));
     } finally {
       if (mounted && attempt == _attempt) {
         setState(() {
@@ -506,7 +471,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
       final st = await _switch(attempt, {'kind': 'off'});
       if (mounted && st != null) setState(() => _st = st);
     } catch (error) {
-      if (mounted) showToast(context, '$error', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(error), kind: ToastKind.error);
     } finally {
       if (mounted && attempt == _attempt) {
         setState(() {
@@ -545,16 +510,15 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
             ),
             child: Icon(Icons.cloud_sync_rounded, size: 30, color: cs.onPrimaryContainer),
           ),
-          title: l10n.webdavTitle,
           on: on,
           status: on ? l10n.webdavConnectedTo(host) : l10n.commonNotSet,
           body: l10n.webdavBody,
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: Space.md),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: Space.sm,
+            runSpacing: Space.sm,
             children: [
               if (!kIsWeb &&
                   [
@@ -775,7 +739,7 @@ class _LibrarySyncPageState extends State<LibrarySyncPage> {
           if (!running && errors.isNotEmpty)
             _Notice(
               icon: Icons.error_outline_rounded,
-              text: l10n.webdavErrors(errors.length, errors.first),
+              text: l10n.webdavErrors(errors.length, l10n.syncCheckConnection),
               error: true,
             ),
           Wrap(
@@ -876,7 +840,7 @@ class _LastSync extends StatelessWidget {
             children: [
               Text(l10n.commonLastSynced(fmtRelative(at)), style: tt.bodyMedium),
               Text(
-                error.isNotEmpty ? error : text,
+                error.isNotEmpty ? errorText(ApiError(0, error), fallback: l10n.syncCheckConnection) : text,
                 style: tt.bodySmall?.copyWith(
                   color: error.isEmpty ? cs.onSurfaceVariant : (partial ? cs.tertiary : cs.error),
                 ),
@@ -956,6 +920,58 @@ class _Notice extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class PairingDialog extends StatefulWidget {
+  const PairingDialog({super.key, required this.codes, required this.usb});
+  final List<String> codes;
+  final bool usb;
+  @override
+  State<PairingDialog> createState() => _PairingDialogState();
+}
+
+class _PairingDialogState extends State<PairingDialog> {
+  late String code = widget.codes.first;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      scrollable: true,
+      shape: RoundedSuperellipseBorder(borderRadius: Corners.all(Corners.xl)),
+      title: Text(widget.usb ? l10n.syncHostUsb : l10n.syncHostPair),
+      content: SizedBox(
+        width: 384,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SettingsSteps([l10n.syncHostHint]),
+          const SizedBox(height: Space.xs),
+          DropdownButtonFormField<String>(
+            initialValue: code,
+            isExpanded: true,
+            items: [
+              for(final c in widget.codes)
+                DropdownMenuItem(value:c, child:Text(jsonDecode(c)['url'] as String,overflow:TextOverflow.ellipsis)),
+            ],
+            onChanged:(v){ if(v!=null)setState(()=>code=v); },
+          ),
+          const SizedBox(height:Space.md),
+          SettingsSteps([l10n.syncScanHint],start:2),
+          const SizedBox(height:Space.md),
+          Center(child:ColoredBox(
+            color:Colors.white,
+            child:Padding(padding:const EdgeInsets.all(Space.sm),
+              child:CustomPaint(size:const Size.square(208),painter:_InviteQR(code))),
+          )),
+          const SizedBox(height:Space.sm),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title:Text(l10n.syncManualCode,style:theme.textTheme.labelLarge),
+            children:[SelectableText(code,style:theme.textTheme.bodySmall)],
+          ),
+        ]),
+      ),
+      actions:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(l10n.commonClose))],
     );
   }
 }

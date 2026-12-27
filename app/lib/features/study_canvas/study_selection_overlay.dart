@@ -1,3 +1,6 @@
+import '../../theme/glass.dart';
+import '../../theme/tokens.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 
@@ -115,7 +118,7 @@ mixin StudySelectionOverlay on EditingBase {
   double _actionBarWidth(int count, double firstActionWidth) => (count - 1) * _actionSize + firstActionWidth;
 
   List<Widget> _selectionButtons({StudyCard? directCard}) =>
-      primaryCanvasActions(canvasScope, directCard:directCard);
+      primaryCanvasActions(canvasScope, directCard: directCard);
 
   @override
   Widget selectionBar({StudyCard? directCard}) => _floatingActionBar(
@@ -129,7 +132,6 @@ mixin StudySelectionOverlay on EditingBase {
     required List<Widget> actions,
     double firstActionWidth = _actionSize,
   }) {
-    final chrome = StudyChrome.of(context);
     return SizedBox(
       key: key,
       height: _actionSize,
@@ -141,20 +143,17 @@ mixin StudySelectionOverlay on EditingBase {
         alignment: Alignment.center,
         children: [
           SizedBox(
-            height: 32,
+            height: Space.xxl,
             width: double.infinity,
-            child: Material(
-              elevation: canvasScope.bars.dark ? 0 : 1,
-              shadowColor: chrome.shadow,
-              surfaceTintColor: Colors.transparent,
-              color: chrome.surface,
-              shape: StadiumBorder(side: BorderSide(color: chrome.line)),
+            child: const GlassSurface(
+              depth: GlassDepth.float,
+              radius: Corners.full,
+              child: SizedBox.expand(),
             ),
           ),
           Material(
             type: MaterialType.transparency,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            child: FabricSideScroll(
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

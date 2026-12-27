@@ -1,3 +1,5 @@
+import '../../widgets/ui_fabric/fabric_chrome.dart';
+import 'canvas_action_menu.dart';
 import 'canvas_actions.dart';
 import 'canvas_shortcuts.dart';
 import 'canvas_config.dart';
@@ -126,8 +128,9 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
       canvasScope.input.cancelInteraction();
       return KeyEventResult.handled;
     }
-    return canvasShortcut(canvasScope,event.logicalKey,early:true)
-        ? KeyEventResult.handled : KeyEventResult.ignored;
+    return canvasShortcut(canvasScope, event.logicalKey, early: true)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
   }
 
   @override
@@ -165,7 +168,8 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
     // Esc steps back one level: composer, selection, then a followed citation.
     if (k == LogicalKeyboardKey.escape) {
       final edits = canvasScope.edits;
-      if (edits.selectionReady || edits.selection.isNotEmpty ||
+      if (edits.selectionReady ||
+          edits.selection.isNotEmpty ||
           (edits.detail.region == null && edits.detail.strokeIds.isNotEmpty)) {
         edits.clearSelection();
         return true;
@@ -175,14 +179,17 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
     }
     if (canvasScope.input.contacts.active) return false;
     // Only arrow nudges repeat. Each view command gets one stop per press.
-    if (e is KeyRepeatEvent && !const [
-      LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight,
-      LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown,
-    ].contains(k)) {
+    if (e is KeyRepeatEvent &&
+        !const [
+          LogicalKeyboardKey.arrowLeft,
+          LogicalKeyboardKey.arrowRight,
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+        ].contains(k)) {
       return false;
     }
     if (!keys.isAltPressed && canvasScope.edits.keyboardTransform(k, keys)) return true;
-    return e is KeyDownEvent && canvasShortcut(canvasScope,k);
+    return e is KeyDownEvent && canvasShortcut(canvasScope, k);
   }
 
   @override
@@ -203,13 +210,14 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
       isSelected: selected,
       style: canvasToolFeedback(context, color: selected ? cs.onSecondaryContainer : cs.onSurface).merge(
         IconButton.styleFrom(
-          minimumSize: compact ? const Size(32, 32) : const Size(40, 40),
-          padding: EdgeInsets.all(compact ? 5 : 8),
+          minimumSize: Size.square(compact ? CanvasToolbarLayout.hitSize : 44),
+          visualDensity: VisualDensity.standard,
+          padding: const EdgeInsets.all(Space.xs),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           backgroundColor: selected ? cs.secondaryContainer : Colors.transparent,
         ),
       ),
-      icon: Icon(icon, size: compact ? 20 : 22),
+      icon: Icon(icon, size: compact ? 18 : 20),
     );
   }
 
@@ -229,14 +237,14 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
   Widget _topAction(String label, IconData icon, VoidCallback? action, {Key? key, bool selected = false}) =>
       buildAction(label, icon, action, key: key, selected: selected, compact: true);
 
-  static const topBarHeight = CanvasToolbarLayout.height;
+  static double get topBarHeight => CanvasToolbarLayout.height;
   @override
   double get topBarsInset => CanvasToolbarLayout.top;
-  bool get _stackTopBars => CanvasToolbarLayout.stacked(canvasScope.viewport.size.width);
+  bool get _stackTopBars => CanvasToolbarLayout.stacked(chromeWidth);
   @override
   bool get showZoomControls => canvasScope.viewport.size.width >= 600;
   @override
-  double get topBarsBottom => CanvasToolbarLayout.bottom(canvasScope.viewport.size.width);
+  double get topBarsBottom => CanvasToolbarLayout.bottom(chromeWidth);
 
   /// Related buttons share one glass capsule, as iOS 26 toolbars group
   /// them; a lone action keeps its own circle. Fewer panes also means fewer
@@ -303,8 +311,7 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
       child: SizedBox(
         key: const ValueKey('study-top-tools'),
         height: topBarHeight,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        child: FabricSideScroll(
           child: Row(mainAxisSize: MainAxisSize.min, children: _toolbarActions()),
         ),
       ),
@@ -312,7 +319,7 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
     return Positioned(
       top: topBarsInset,
       left: Space.sm,
-      right: Space.sm,
+      right: Space.sm + drawerInset,
       child: SizedBox(
         key: topBarKey,
         child: _stackTopBars
@@ -323,9 +330,11 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: FittedBox(fit: BoxFit.scaleDown, child: navigation),
+                          child: FabricSideScroll(child: navigation),
                         ),
                       ),
+                      if (canvasScope.drawer.panelKey.currentState?.expanded != true)
+                        const SizedBox(width: 128),
                       actions,
                     ],
                   ),
@@ -338,7 +347,7 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                   Expanded(
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: FittedBox(fit: BoxFit.scaleDown, child: navigation),
+                      child: FabricSideScroll(child: navigation),
                     ),
                   ),
                   Expanded(flex: 3, child: Center(child: tools)),
@@ -356,13 +365,23 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
   };
 
   List<Widget> _navigationActions() => [
-    _topAction('返回', Icons.arrow_back, widget.onBack),
-    _topAction('页面与材料', Icons.view_sidebar_outlined, _run('pages')),
+    _topAction(l10n.commonBack, Icons.arrow_back, widget.onBack),
+    _topAction(l10n.canvasPageList, Icons.view_sidebar_outlined, _run('pages')),
     _topAction(l10n.folderRoot, Icons.folder_open_outlined, _run('folder')),
-    _topAction(l10n.studyOpenAIConversation, Icons.forum_outlined, _run('conversation'), key: const ValueKey('study-ai-tab')),
+    _topAction(
+      l10n.studyOpenAIConversation,
+      Icons.forum_outlined,
+      _run('conversation'),
+      key: const ValueKey('study-ai-tab'),
+    ),
     if (!widget.standalone)
-      _topAction(l10n.studyShelf, Icons.inventory_2_outlined, _run('shelf'),
-        key: const ValueKey('study-open-shelf'), selected: shelfTab != null),
+      _topAction(
+        l10n.studyShelf,
+        Icons.inventory_2_outlined,
+        _run('shelf'),
+        key: const ValueKey('study-open-shelf'),
+        selected: shelfTab != null,
+      ),
   ];
 
   // During a gesture only the history and mode buttons can change. Keep
@@ -410,25 +429,26 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
       ),
       divider(false, compact: true),
       _topAction(l10n.studyInsertTextNote, Icons.text_fields, _run('new-text')),
-      _topAction(
-        l10n.studyInsertMedia,
-        Icons.add,
-        _run('media'),
-        key: const ValueKey('study-insert'),
-      ),
+      _topAction(l10n.studyInsertMedia, Icons.add, _run('media'), key: const ValueKey('study-insert')),
       divider(false, compact: true),
       _topAction(l10n.studyLayers, Icons.layers_outlined, _run('layers')),
-      _topAction('纸张背景', Icons.wallpaper_outlined, _run('paper')),
+      _topAction(l10n.canvasPaper, Icons.wallpaper_outlined, _run('paper')),
       if (canvasScope.repository.remotePending) ...[
-        TextButton(onPressed: () => canvasScope.repository.resolveRemote(true), child: const Text('保留本机')),
-        TextButton(onPressed: () => canvasScope.repository.resolveRemote(false), child: const Text('采用另一端')),
+        TextButton(
+          onPressed: () => canvasScope.repository.resolveRemote(true),
+          child: Text(l10n.canvasKeepLocal),
+        ),
+        TextButton(
+          onPressed: () => canvasScope.repository.resolveRemote(false),
+          child: Text(l10n.canvasUseRemote),
+        ),
       ],
     ];
   }
 
   Widget _canvasMenu() => PopupMenuButton<String>(
     key: const ValueKey('study-menu'),
-    tooltip: canvasScope.repository.saveError == null ? '画布菜单' : l10n.studySaveFailed,
+    tooltip: canvasScope.repository.saveError == null ? l10n.canvasMenuLabel : l10n.studySaveFailed,
     padding: EdgeInsets.zero,
     style:
         canvasToolFeedback(
@@ -437,18 +457,35 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
           alert: canvasScope.repository.saveError != null,
         ).merge(
           IconButton.styleFrom(
-            minimumSize: const Size(32, 32),
+            minimumSize: Size.square(CanvasToolbarLayout.hitSize),
+            visualDensity: VisualDensity.standard,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
         ),
-    icon: const Icon(Icons.more_horiz, size: 20),
+    icon: const Icon(Icons.more_horiz, size: 18),
+    color: canvasMenuFill(context),
+    shape: canvasMenuShape(context),
+    position: PopupMenuPosition.under,
+    elevation: 0,
+    constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
+    clipBehavior: Clip.antiAlias,
     onSelected: (id) => unawaited(canvasActions(canvasScope).execute(id)),
     itemBuilder: (_) => [
-      PopupMenuItem(enabled:false, child:Text(widget.title ?? widget.player?.lecture?.shortTitle ?? '学习画布')),
+      PopupMenuItem(
+        enabled: false,
+        height: Space.xxl,
+        child: Text(
+          widget.title ?? widget.player?.lecture?.shortTitle ?? l10n.canvasDefaultTitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ),
       if (canvasScope.repository.saveError == null && canvasScope.repository.status != l10n.studySaved)
-        PopupMenuItem(enabled:false,child:Text(canvasScope.repository.status)),
-      for (final a in canvasActions(canvasScope).actions.where((a)=>a.global))
-        PopupMenuItem(value:a.id,enabled:a.enabled,key:ValueKey('study-menu-${a.id.substring(7)}'),child:Text(a.label)),
+        PopupMenuItem(enabled: false, child: Text(canvasScope.repository.status)),
+      for (final a in canvasActions(canvasScope).actions.where((a) => a.global))
+        canvasMenuItem(context, a, key: ValueKey('study-menu-${a.id.substring(7)}')),
     ],
   );
 
@@ -465,7 +502,8 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
           }
 
           return AlertDialog(
-            title: const Text('纸张背景'),
+            insetPadding: const EdgeInsets.all(Space.lg),
+            title: Text(l10n.canvasPaper),
             content: SizedBox(
               width: 280,
               child: SingleChildScrollView(
@@ -474,25 +512,25 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
+                      spacing: Space.md,
+                      runSpacing: Space.md,
                       children: [
-                        for (final entry in const {
-                          'blank': '空白',
-                          'ruled': '横线',
-                          'dots': '点阵',
-                          'grid': '方格',
+                        for (final entry in {
+                          'blank': l10n.canvasPaperPlain,
+                          'ruled': l10n.canvasPaperRules,
+                          'dots': l10n.canvasPaperDots,
+                          'grid': l10n.canvasPaperGrid,
                         }.entries)
                           Semantics(
                             selected: canvasScope.tools.paperStyle == entry.key,
                             child: InkWell(
                               onTap: () => change(() => canvasScope.tools.paperStyle = entry.key),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: Corners.all(Corners.md),
                               child: Container(
                                 width: 126,
-                                padding: const EdgeInsets.all(8),
+                                padding: const EdgeInsets.all(Space.sm),
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: Corners.all(Corners.md),
                                   border: Border.all(
                                     color: canvasScope.tools.paperStyle == entry.key
                                         ? StudyChrome.of(context).accent
@@ -507,9 +545,10 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                                       painter: CanvasPaper(
                                         style: entry.key,
                                         color: canvasScope.tools.paperColor,
+                                        scheme: Theme.of(c).colorScheme,
                                       ),
                                     ),
-                                    const SizedBox(height: 6),
+                                    const SizedBox(height: Space.sm),
                                     Text(entry.value),
                                   ],
                                 ),
@@ -518,20 +557,29 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                           ),
                       ],
                     ),
-                    const SizedBox(height: 20),
-                    const Text('底色'),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: Space.lg),
+                    Text(l10n.canvasPaperFill),
+                    const SizedBox(height: Space.sm),
                     Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                      spacing: Space.md,
+                      runSpacing: Space.xs,
                       children: [
                         for (final entry in paperColors.entries)
-                          ChoiceChip(
-                            label: Text(entry.value),
-                            backgroundColor: Color(entry.key),
-                            selectedColor: Color(entry.key),
-                            selected: canvasScope.tools.paperColor == entry.key,
-                            onSelected: (_) => change(() => canvasScope.tools.paperColor = entry.key),
+                          SizedBox(
+                            width: 126,
+                            child: ChoiceChip(
+                              label: Text(entry.value),
+                              avatar: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Color(entry.key),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
+                                ),
+                                child: const SizedBox.square(dimension: Space.lg),
+                              ),
+                              selected: canvasScope.tools.paperColor == entry.key,
+                              onSelected: (_) => change(() => canvasScope.tools.paperColor = entry.key),
+                            ),
                           ),
                       ],
                     ),
@@ -539,7 +587,7 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
                 ),
               ),
             ),
-            actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('完成'))],
+            actions: [TextButton(onPressed: () => Navigator.pop(c), child: Text(l10n.canvasApplyPaper))],
           );
         },
       ),
@@ -556,19 +604,19 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
           height: math.min(620, MediaQuery.sizeOf(c).height - 48),
           child: Column(
             children: [
-              const ListTile(title: Text('页面与材料')),
+              ListTile(title: Text(l10n.canvasPageList)),
               Expanded(
                 child: ListView(
                   children: [
                     if (!widget.standalone) ...[
                       ListTile(
                         leading: const Icon(Icons.folder_outlined),
-                        title: const Text('课程资料'),
+                        title: Text(l10n.canvasCourseFiles),
                         onTap: () => Navigator.pop(c, canvasScope.drawer.courseMaterials),
                       ),
                       ListTile(
                         leading: const Icon(Icons.video_library_outlined),
-                        title: const Text('视频'),
+                        title: Text(l10n.assetVideo),
                         onTap: () => Navigator.pop(c, canvasScope.drawer.videoModules),
                       ),
                     ],

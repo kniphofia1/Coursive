@@ -52,8 +52,8 @@ class StudyTransformSession extends ChangeNotifier {
        originals = [
          for (final c in document.cardsById(cards)) captureTransform(c),
        ],
-       originalInk = document.selectedInk(cards, document.review.expand(ink)).where((s)=>
-          s.space==InkSpace.world || !cards.contains(s.anchor)&&ink.contains(s.id)&&document.review.owner(s.id)!=null).toList() {
+       originalInk = document.selectedInk(cards, ink).where((s)=>
+          s.space==InkSpace.world || !cards.contains(s.anchor)&&ink.contains(s.id)).toList() {
     allowed = document.canRotateSelection(cards, ink);
   }
   final bool singleCard, nudge;

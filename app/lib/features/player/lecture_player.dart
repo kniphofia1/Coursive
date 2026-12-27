@@ -390,7 +390,7 @@ class LecturePlayer extends ChangeNotifier implements PlayerHandle {
       chapters = saved;
       return saved;
     } catch (e) {
-      outlineError = '$e';
+      outlineError = errorText(e);
       if (!_disposed && e is ApiError && e.status == 409) {
         await reloadTimeline();
       }

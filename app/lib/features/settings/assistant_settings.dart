@@ -263,7 +263,7 @@ class _VisionModelTile extends StatelessWidget {
       await a.setPrefs({'vision': picked});
     } catch (e) {
       if (context.mounted) {
-        showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+        showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
       }
     }
   }

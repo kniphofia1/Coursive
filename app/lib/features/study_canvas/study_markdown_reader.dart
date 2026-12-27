@@ -129,12 +129,13 @@ mixin StudyMarkdownEditing on MaterialReaderBase {
             allowRemoteImages: !card.assistantMarkdown,
             lectureId: links.resolve(card).lectureId ?? '',
             onRef: openMarkdownReference,
-            onEditRef: (start, raw, label, url, jump) async {
+            onEditRef: document?.editable(card.layer) != true ? null : (start, raw, label, url, jump, anchor) async {
               final at = (rawOffset ?? 0) + start;
               if (at < 0 || !original.startsWith(raw, at)) return;
               final next = await editReference(
                 context,
                 MarkdownLink(label, url),
+                anchor,
                 jump,
                 () => pickReference(
                   context,

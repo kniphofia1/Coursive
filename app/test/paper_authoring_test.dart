@@ -17,6 +17,70 @@ import 'support/study_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('format bar reflects the enclosing tag and is absent in read-only mode', (t) async {
+    final c = TextEditingController(text: '**就绪态**');
+    addTearDown(c.dispose);
+    for (final readOnly in [false, true]) {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: MarkdownEditing(
+                controller: c,
+                pick: () async => null,
+                readOnly: readOnly,
+                builder: (menu, changed) =>
+                    TextField(readOnly: readOnly, controller: c, onChanged: changed, contextMenuBuilder: menu),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.byType(TextField));
+      await t.pumpAndSettle();
+      c.selection = const TextSelection(baseOffset: 2, extentOffset: 5);
+      await t.pump();
+      final editor = t.state<EditableTextState>(find.byType(EditableText));
+      editor.showToolbar();
+      await t.pumpAndSettle();
+      final bold = find.byKey(const ValueKey(MarkdownOp.bold));
+      final italic = find.byKey(const ValueKey(MarkdownOp.italic));
+      if (!readOnly) {
+        expect(t.widget<IconButton>(bold).isSelected, isTrue);
+        expect(t.widget<IconButton>(italic).isSelected, isFalse);
+        await t.tap(italic);
+        await t.pumpAndSettle();
+        expect(c.text, '***就绪态***');
+        editor.showToolbar();
+        await t.pumpAndSettle();
+        final heading = find.byKey(const ValueKey('md-heading'));
+        final anchor = t.getRect(heading);
+        await t.tap(heading);
+        await t.pumpAndSettle();
+        final choices = find.byType(PopupMenuItem<MarkdownOp>);
+        expect((t.getCenter(choices.at(1)) - anchor.center).distance, lessThan(190));
+        await t.tap(choices.at(1));
+        await t.pumpAndSettle();
+        expect(c.text, '## ***就绪态***');
+      } else {
+        expect(bold, findsNothing);
+        expect(italic, findsNothing);
+      }
+      editor.hideToolbar();
+      await t.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('inline highlight renders selectable text without opening a synthetic link', (t) async {
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: CoursiveMarkdown('==重点=='))));
+    await t.pumpAndSettle();
+    final highlighted = find.text('重点', findRichText: true);
+    expect(highlighted, findsOneWidget);
+    await t.tap(highlighted);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
+
   test('source remains verbatim; sidecars restore offscreen ink and page filtering', () async {
     final folder = await Directory.systemTemp.createTemp('paper-');
     addTearDown(() => folder.delete(recursive: true));
@@ -134,7 +198,7 @@ void main() {
           body: CoursiveMarkdown(
             '$link $link',
             onRef: (_) {},
-            onEditRef: (i, raw, label, url, jump) {
+            onEditRef: (i, raw, label, url, jump, anchor) {
               start = i;
             },
           ),

@@ -1,7 +1,6 @@
 import '../../widgets/ui_fabric/fabric_fallback.dart';
 import 'canvas_ports.dart';
 import 'study_document.dart';
-import 'rendered_ink.dart';
 import 'package:pdf/pdf.dart';
 import '../../core/study_reference.dart';
 import '../../core/android_bridge.dart';
@@ -66,7 +65,7 @@ mixin StudySelectionExport on ImportExportBase {
   }
 
   /// Export a separate reading copy. The native working PDF retains all
-  /// editable managed annotations even when its tidy view is selected.
+  /// editable managed annotations.
   @override
   Future<void> exportAnnotatedPdf(StudyCard card) async {
     final d = document!;
@@ -75,7 +74,6 @@ mixin StudySelectionExport on ImportExportBase {
     try {
       final source = await lease.document;
       if (!context.mounted || document != d) return;
-      final groups = d.review.visible.toList();
       final originals = [
         for (final s in d.inkOnCard(root.id))
           if (s.space == InkSpace.pdf && d.visible(s.layer)) s,
@@ -100,13 +98,7 @@ mixin StudySelectionExport on ImportExportBase {
               if (s.page == i + 1)
                 s.id: s.withPoints(s.mappedPoints((p) => Offset(p.dx * w, p.dy * h)), width: s.width * w),
           };
-          final layer = RenderedInkLayer(groups, (id) => marks[id]);
-          final labels = <PaperTile>[];
-          for (final label in layer.labels) {
-            if (!context.mounted) throw StateError(l10n.exportPending);
-            labels.add(await captureInkLabel(context, label));
-          }
-          paintPdfInk(pdf, graphics, page, 1, 0, layer.strokes(marks.values), labels);
+          paintPdfInk(graphics, page, 1, 0, marks.values);
         }
         await target.writeAsBytes(await pdf.save(enableEventLoopBalancing: true), flush: true);
       });
@@ -165,7 +157,6 @@ mixin StudySelectionExport on ImportExportBase {
           selection: choice.selected ? cards : null,
           ink: ink,
           asset: api.studyImageBytes,
-          renderLabel:choice.format==CanvasFormat.markdown?null:(label)=>captureInkLabel(context,label),
           paper:choice.format==CanvasFormat.markdown?null:(card)=>renderPaper(context,card),
           conversation: (id) async => await api.studyConversation(canvasId, id) as Map,
         );

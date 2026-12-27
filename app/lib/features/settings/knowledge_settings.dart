@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -120,7 +121,7 @@ class _KnowledgeSettingsState extends State<KnowledgeSettings> {
                 await widget.settings.put('library.templates', {'course': _courseTpl.text.trim(), 'lecture': _lectureTpl.text.trim()});
                 if (context.mounted) showToast(context, l10n.knowledgeTemplatesSaved, kind: ToastKind.success);
               } catch (e) {
-                if (context.mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+                if (context.mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
               }
             },
             child: Text(l10n.commonSave),
@@ -166,7 +167,7 @@ class _KnowledgeSettingsState extends State<KnowledgeSettings> {
       final r = await context.read<AppState>().api.post('/api/library/export', {'root': root}) as Map;
       if (context.mounted) showToast(context, l10n.knowledgeExported(r['exported']), kind: ToastKind.success);
     } catch (e) {
-      if (context.mounted) showToast(context, l10n.commonExportFailed(e), kind: ToastKind.error);
+      if (context.mounted) showToast(context, l10n.commonExportFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 }
@@ -218,7 +219,7 @@ class _ScopeGroup extends StatelessWidget {
     try {
       await settings.put('knowledge.scope', scope);
     } catch (e) {
-      if (context.mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+      if (context.mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 

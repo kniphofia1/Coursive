@@ -11,7 +11,7 @@ import { Type } from "typebox";
 import { api, hostApi, fetchBytes, canvasPath, lectureCanvasId } from "./daemon.mjs";
 import { documentPassages, neutralize, transcriptLines } from "./canvas-evidence-text.mjs";
 import { ClassroomContext } from "./classroom-context.mjs";
-import { readLessonSlide, seeCanvasImages } from "./vision.mjs";
+import { readLessonSlide, seeCanvasImages, VisionFailure } from "./vision.mjs";
 import { CanvasCourseSources, COURSE_TOOLS } from "./canvas-course-sources.mjs";
 import { verifiedLookup } from "./teaching-lookup.mjs";
 import { entryFrom } from "./usage.mjs";
@@ -407,9 +407,6 @@ export class CanvasRunner {
    const context=await cancellable(this.call("POST",`${base}/context`,request.selection),signal);
    signal.throwIfAborted();
    if(!Array.isArray(context.sources)||context.sources.length>2002||JSON.stringify(context).length>8*1024*1024)throw new Error("画布上下文超过限制");
-   const model=await cancellable(this.pipeline.currentModel(),signal);if(!model)throw new Error("所选模型不可用，请在设置中检查对应服务的登录或重新选择模型。");
-   if(request.model_choice && (model.provider!==request.model_choice.provider || model.id!==request.model_choice.model))throw new CanvasModelFailure('模型选择已变化，请重新选择后重试');
-   view.model={provider:model.provider,model:model.id};
    if(request.task==="ink_beautify"){
     view.state="running";
     view.blocks=await cancellable(beautifyInk(request,context,(images,sig,prompt)=>this.vision(this.pipeline,images,sig,prompt),signal),signal);
@@ -417,6 +414,9 @@ export class CanvasRunner {
     view.state="done";
     return;
    }
+   const model=await cancellable(this.pipeline.currentModel(),signal);if(!model)throw new Error("所选模型不可用，请在设置中检查对应服务的登录或重新选择模型。");
+   if(request.model_choice && (model.provider!==request.model_choice.provider || model.id!==request.model_choice.model))throw new CanvasModelFailure('模型选择已变化，请重新选择后重试');
+   view.model={provider:model.provider,model:model.id};
    const visualAttachments=new Map((request.visuals??[]).map(i=>[i.source_id,i]));
    for(const id of visualAttachments.keys())if(!context.sources.some(s=>s.id===id))throw new Error("视觉附件不属于本次选择");
    let inspected=0;
@@ -692,6 +692,12 @@ export class CanvasRunner {
    throw new Error("模型未在限定轮数内完成，请缩小任务后重试");
   }catch(e){
    view.state=ac.signal.aborted?"cancelled":"error";
+   if(request.task==="ink_beautify" && (e instanceof VisionFailure || signal.aborted)){
+    const safe=signal.aborted ? new VisionFailure(ac.signal.aborted?"cancelled":"timeout") : e;
+    view.error_code=safe.category;
+    view.error=safe.message;
+    return;
+   }
    view.error=e instanceof CanvasModelFailure?e.message:ac.signal.aborted?"已取消，本轮未产生回答":signal.aborted?"任务超时，请重试":String(e.message).includes("所选模型不可用")?e.message:
     /上下文|选择|来源|画布|工具|图像|限定|未在|超过|提纲|同步|稍后再试/.test(e.message)?String(e.message).slice(0,200):PUBLIC_ERROR;
   }finally{delete view.partial_answer;view.elapsed_ms=Date.now()-job.started;}

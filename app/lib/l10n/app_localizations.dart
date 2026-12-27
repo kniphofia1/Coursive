@@ -203,7 +203,7 @@ abstract class AppLocalizations {
   /// No description provided for @drawerExtract.
   ///
   /// In zh, this message translates to:
-  /// **'✦ 提炼这 {count} 轮追问'**
+  /// **'提炼这 {count} 轮追问'**
   String drawerExtract(int count);
 
   /// No description provided for @drawerArchive.
@@ -20488,7 +20488,7 @@ abstract class AppLocalizations {
   /// No description provided for @drawerDemo.
   ///
   /// In zh, this message translates to:
-  /// **'✨ 生成交互图卡'**
+  /// **'生成交互图卡'**
   String get drawerDemo;
 
   /// No description provided for @drawerManageShortcuts.
@@ -20617,16 +20617,10 @@ abstract class AppLocalizations {
   /// **'整理本区笔迹'**
   String get inkBeautyView;
 
-  /// No description provided for @inkBeautyEdit.
-  ///
-  /// In zh, this message translates to:
-  /// **'编辑整理稿'**
-  String get inkBeautyEdit;
-
   /// No description provided for @inkBeautyConsent.
   ///
   /// In zh, this message translates to:
-  /// **'将发送选中笔迹、周围画布截图（可能包含其他笔记）及邻近标题和文字给识图模型。只转写原文，结果经你确认才应用。'**
+  /// **'识图模型将收到所选笔迹、周围截图和附近的标题与文字，可能包含其他笔记。仅重写字形明确的字，存疑处保留原笔画。整理后可一次撤销。'**
   String get inkBeautyConsent;
 
   /// No description provided for @inkBeautyBusy.
@@ -20634,102 +20628,6 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'正在整理笔迹，可继续书写'**
   String get inkBeautyBusy;
-
-  /// No description provided for @inkBeautyRaw.
-  ///
-  /// In zh, this message translates to:
-  /// **'原稿'**
-  String get inkBeautyRaw;
-
-  /// No description provided for @inkBeautyClean.
-  ///
-  /// In zh, this message translates to:
-  /// **'整理稿'**
-  String get inkBeautyClean;
-
-  /// No description provided for @inkBeautyHold.
-  ///
-  /// In zh, this message translates to:
-  /// **'按住看原稿'**
-  String get inkBeautyHold;
-
-  /// No description provided for @inkBeautyUndo.
-  ///
-  /// In zh, this message translates to:
-  /// **'还原为原笔迹'**
-  String get inkBeautyUndo;
-
-  /// No description provided for @inkBeautySketch.
-  ///
-  /// In zh, this message translates to:
-  /// **'手绘感'**
-  String get inkBeautySketch;
-
-  /// No description provided for @inkBeautyAligned.
-  ///
-  /// In zh, this message translates to:
-  /// **'原笔迹整理'**
-  String get inkBeautyAligned;
-
-  /// No description provided for @inkBeautyHand.
-  ///
-  /// In zh, this message translates to:
-  /// **'自然手写'**
-  String get inkBeautyHand;
-
-  /// No description provided for @inkBeautyPrint.
-  ///
-  /// In zh, this message translates to:
-  /// **'清晰排版'**
-  String get inkBeautyPrint;
-
-  /// No description provided for @inkBeautyApply.
-  ///
-  /// In zh, this message translates to:
-  /// **'应用'**
-  String get inkBeautyApply;
-
-  /// No description provided for @inkBeautyUncertain.
-  ///
-  /// In zh, this message translates to:
-  /// **'发现 {count} 处待确认'**
-  String inkBeautyUncertain(Object count);
-
-  /// No description provided for @inkBeautyReview.
-  ///
-  /// In zh, this message translates to:
-  /// **'校对文字或 LaTeX'**
-  String get inkBeautyReview;
-
-  /// No description provided for @inkBeautyFonts.
-  ///
-  /// In zh, this message translates to:
-  /// **'笔记与手写字体'**
-  String get inkBeautyFonts;
-
-  /// No description provided for @inkBeautyCjk.
-  ///
-  /// In zh, this message translates to:
-  /// **'霞鹜文楷'**
-  String get inkBeautyCjk;
-
-  /// No description provided for @inkBeautyFallback.
-  ///
-  /// In zh, this message translates to:
-  /// **'暂用系统字体，可在设置中下载手写字体包'**
-  String get inkBeautyFallback;
-
-  /// No description provided for @inkBeautyCache.
-  ///
-  /// In zh, this message translates to:
-  /// **'移除缓存'**
-  String get inkBeautyCache;
-
-  /// No description provided for @inkBeautyDownload.
-  ///
-  /// In zh, this message translates to:
-  /// **'下载手写字体包'**
-  String get inkBeautyDownload;
 
   /// No description provided for @inkBeautyLimit.
   ///
@@ -20740,7 +20638,7 @@ abstract class AppLocalizations {
   /// No description provided for @inkBeautyLocal.
   ///
   /// In zh, this message translates to:
-  /// **'仅在本机拉直'**
+  /// **'仅在本机整理'**
   String get inkBeautyLocal;
 
   /// No description provided for @inkBeautyPdf.
@@ -20749,17 +20647,953 @@ abstract class AppLocalizations {
   /// **'导出批注 PDF'**
   String get inkBeautyPdf;
 
-  /// No description provided for @inkBeautyPreview.
-  ///
-  /// In zh, this message translates to:
-  /// **'预览整理稿'**
-  String get inkBeautyPreview;
-
   /// No description provided for @inkBeautyEmpty.
   ///
   /// In zh, this message translates to:
   /// **'没有可整理的笔迹，已保留原稿'**
   String get inkBeautyEmpty;
+
+  /// No description provided for @canvasPageList.
+  ///
+  /// In zh, this message translates to:
+  /// **'页面与材料'**
+  String get canvasPageList;
+
+  /// No description provided for @canvasPaper.
+  ///
+  /// In zh, this message translates to:
+  /// **'纸张背景'**
+  String get canvasPaper;
+
+  /// No description provided for @canvasPaperPlain.
+  ///
+  /// In zh, this message translates to:
+  /// **'空白'**
+  String get canvasPaperPlain;
+
+  /// No description provided for @canvasPaperRules.
+  ///
+  /// In zh, this message translates to:
+  /// **'横线'**
+  String get canvasPaperRules;
+
+  /// No description provided for @canvasPaperGrid.
+  ///
+  /// In zh, this message translates to:
+  /// **'方格'**
+  String get canvasPaperGrid;
+
+  /// No description provided for @canvasPaperDots.
+  ///
+  /// In zh, this message translates to:
+  /// **'点阵'**
+  String get canvasPaperDots;
+
+  /// No description provided for @canvasPaperFill.
+  ///
+  /// In zh, this message translates to:
+  /// **'底色'**
+  String get canvasPaperFill;
+
+  /// No description provided for @canvasPaperWhite.
+  ///
+  /// In zh, this message translates to:
+  /// **'白色'**
+  String get canvasPaperWhite;
+
+  /// No description provided for @canvasPaperWarm.
+  ///
+  /// In zh, this message translates to:
+  /// **'米色'**
+  String get canvasPaperWarm;
+
+  /// No description provided for @canvasPaperGreen.
+  ///
+  /// In zh, this message translates to:
+  /// **'浅绿'**
+  String get canvasPaperGreen;
+
+  /// No description provided for @canvasPaperGrey.
+  ///
+  /// In zh, this message translates to:
+  /// **'浅灰'**
+  String get canvasPaperGrey;
+
+  /// No description provided for @canvasApplyPaper.
+  ///
+  /// In zh, this message translates to:
+  /// **'完成'**
+  String get canvasApplyPaper;
+
+  /// No description provided for @canvasKeepLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'保留本机'**
+  String get canvasKeepLocal;
+
+  /// No description provided for @canvasUseRemote.
+  ///
+  /// In zh, this message translates to:
+  /// **'采用另一端'**
+  String get canvasUseRemote;
+
+  /// No description provided for @canvasMenuLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'画布菜单'**
+  String get canvasMenuLabel;
+
+  /// No description provided for @canvasDefaultTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'学习画布'**
+  String get canvasDefaultTitle;
+
+  /// No description provided for @canvasOrganizeNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'整理当前画布'**
+  String get canvasOrganizeNow;
+
+  /// No description provided for @canvasOrganizeStatus.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看整理进度'**
+  String get canvasOrganizeStatus;
+
+  /// No description provided for @canvasBrushSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'画笔与橡皮设置'**
+  String get canvasBrushSettings;
+
+  /// No description provided for @canvasEditLinks.
+  ///
+  /// In zh, this message translates to:
+  /// **'管理知识关联'**
+  String get canvasEditLinks;
+
+  /// No description provided for @canvasCourseFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'课程资料'**
+  String get canvasCourseFiles;
+
+  /// No description provided for @canvasNoDestination.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有其他匹配的画布'**
+  String get canvasNoDestination;
+
+  /// No description provided for @canvasSectionCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 张卡片'**
+  String canvasSectionCount(int count);
+
+  /// No description provided for @canvasPortalLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在查找来源…'**
+  String get canvasPortalLoading;
+
+  /// No description provided for @canvasPortalInvalid.
+  ///
+  /// In zh, this message translates to:
+  /// **'请选择其他画布卡片'**
+  String get canvasPortalInvalid;
+
+  /// No description provided for @canvasPdfReload.
+  ///
+  /// In zh, this message translates to:
+  /// **'重载此页'**
+  String get canvasPdfReload;
+
+  /// No description provided for @canvasPdfPageFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'这一页未能加载'**
+  String get canvasPdfPageFailed;
+
+  /// No description provided for @canvasPdfOpenFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法打开这份 PDF'**
+  String get canvasPdfOpenFailed;
+
+  /// No description provided for @canvasPdfSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'批注尚未保存，请重试'**
+  String get canvasPdfSaveFailed;
+
+  /// No description provided for @canvasPdfExpand.
+  ///
+  /// In zh, this message translates to:
+  /// **'在画布展开为一列'**
+  String get canvasPdfExpand;
+
+  /// No description provided for @canvasPdfResume.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续展开整列'**
+  String get canvasPdfResume;
+
+  /// No description provided for @canvasDockHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'拖动{label}，松手贴边'**
+  String canvasDockHint(String label);
+
+  /// No description provided for @canvasColorHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换笔色 #{hex}'**
+  String canvasColorHint(String hex);
+
+  /// No description provided for @canvasPenWidth.
+  ///
+  /// In zh, this message translates to:
+  /// **'笔宽 {width}'**
+  String canvasPenWidth(String width);
+
+  /// No description provided for @canvasPenBox.
+  ///
+  /// In zh, this message translates to:
+  /// **'笔盒'**
+  String get canvasPenBox;
+
+  /// No description provided for @canvasShowPens.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开笔盒'**
+  String get canvasShowPens;
+
+  /// No description provided for @canvasHidePens.
+  ///
+  /// In zh, this message translates to:
+  /// **'收起笔盒'**
+  String get canvasHidePens;
+
+  /// No description provided for @canvasEraserHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'橡皮：再点设置'**
+  String get canvasEraserHint;
+
+  /// No description provided for @canvasLasso.
+  ///
+  /// In zh, this message translates to:
+  /// **'套索'**
+  String get canvasLasso;
+
+  /// No description provided for @canvasFreeLasso.
+  ///
+  /// In zh, this message translates to:
+  /// **'自由套索'**
+  String get canvasFreeLasso;
+
+  /// No description provided for @canvasBoxLasso.
+  ///
+  /// In zh, this message translates to:
+  /// **'矩形框选'**
+  String get canvasBoxLasso;
+
+  /// No description provided for @canvasFavorite.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏为新预设'**
+  String get canvasFavorite;
+
+  /// No description provided for @canvasPresetCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏 {count}/20'**
+  String canvasPresetCount(int count);
+
+  /// No description provided for @canvasPresetRemove.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除当前收藏'**
+  String get canvasPresetRemove;
+
+  /// No description provided for @canvasCloseSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭设置'**
+  String get canvasCloseSettings;
+
+  /// No description provided for @canvasErasePart.
+  ///
+  /// In zh, this message translates to:
+  /// **'局部'**
+  String get canvasErasePart;
+
+  /// No description provided for @canvasEraseStroke.
+  ///
+  /// In zh, this message translates to:
+  /// **'整笔'**
+  String get canvasEraseStroke;
+
+  /// No description provided for @canvasEraseArea.
+  ///
+  /// In zh, this message translates to:
+  /// **'圈选'**
+  String get canvasEraseArea;
+
+  /// No description provided for @canvasErasePartLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'局部擦除'**
+  String get canvasErasePartLabel;
+
+  /// No description provided for @canvasEraseStrokeLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'整笔擦除'**
+  String get canvasEraseStrokeLabel;
+
+  /// No description provided for @canvasEraseAreaLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'圈选整笔'**
+  String get canvasEraseAreaLabel;
+
+  /// No description provided for @canvasEraseRadius.
+  ///
+  /// In zh, this message translates to:
+  /// **'橡皮半径'**
+  String get canvasEraseRadius;
+
+  /// No description provided for @canvasErasePressure.
+  ///
+  /// In zh, this message translates to:
+  /// **'压感橡皮'**
+  String get canvasErasePressure;
+
+  /// No description provided for @canvasPreviewInk.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时笔迹预览'**
+  String get canvasPreviewInk;
+
+  /// No description provided for @canvasShapeAssist.
+  ///
+  /// In zh, this message translates to:
+  /// **'一笔成形'**
+  String get canvasShapeAssist;
+
+  /// No description provided for @canvasShapeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'画完停住约 0.7 秒；支持箭头和多边形'**
+  String get canvasShapeHint;
+
+  /// No description provided for @canvasStylusSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'手写笔与预测'**
+  String get canvasStylusSettings;
+
+  /// No description provided for @canvasBrushWidth.
+  ///
+  /// In zh, this message translates to:
+  /// **'笔刷粗细'**
+  String get canvasBrushWidth;
+
+  /// No description provided for @canvasPressure.
+  ///
+  /// In zh, this message translates to:
+  /// **'压感'**
+  String get canvasPressure;
+
+  /// No description provided for @canvasOpacity.
+  ///
+  /// In zh, this message translates to:
+  /// **'不透明度'**
+  String get canvasOpacity;
+
+  /// No description provided for @canvasSmoothing.
+  ///
+  /// In zh, this message translates to:
+  /// **'平滑程度'**
+  String get canvasSmoothing;
+
+  /// No description provided for @canvasBrushMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多画笔设置'**
+  String get canvasBrushMore;
+
+  /// No description provided for @canvasBrushTab.
+  ///
+  /// In zh, this message translates to:
+  /// **'笔刷'**
+  String get canvasBrushTab;
+
+  /// No description provided for @canvasColorTab.
+  ///
+  /// In zh, this message translates to:
+  /// **'颜色'**
+  String get canvasColorTab;
+
+  /// No description provided for @canvasWidthTab.
+  ///
+  /// In zh, this message translates to:
+  /// **'粗细'**
+  String get canvasWidthTab;
+
+  /// No description provided for @canvasShapeAdjustHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'画完停住约 0.7 秒；继续按住可调整'**
+  String get canvasShapeAdjustHint;
+
+  /// No description provided for @canvasPressureResponse.
+  ///
+  /// In zh, this message translates to:
+  /// **'压感响应'**
+  String get canvasPressureResponse;
+
+  /// No description provided for @canvasNibRound.
+  ///
+  /// In zh, this message translates to:
+  /// **'圆头'**
+  String get canvasNibRound;
+
+  /// No description provided for @canvasNibFlat.
+  ///
+  /// In zh, this message translates to:
+  /// **'平头'**
+  String get canvasNibFlat;
+
+  /// No description provided for @canvasBrushHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'圆珠笔与荧光笔保持均匀宽度；钢笔、铅笔与软笔响应压力。鼠标使用固定压力。'**
+  String get canvasBrushHint;
+
+  /// No description provided for @canvasCustomHex.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义 HEX 颜色'**
+  String get canvasCustomHex;
+
+  /// No description provided for @canvasWidthHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'宽度使用画布坐标；缩放画布时已有笔迹保持比例。'**
+  String get canvasWidthHint;
+
+  /// No description provided for @canvasPressureEraserHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'落笔时原地重压停留，临时擦除；画出笔迹后停留用于成形'**
+  String get canvasPressureEraserHint;
+
+  /// No description provided for @canvasPressureThreshold.
+  ///
+  /// In zh, this message translates to:
+  /// **'触发压力（越小越灵敏）'**
+  String get canvasPressureThreshold;
+
+  /// No description provided for @canvasEraserModesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'整笔模式会移除同一次落笔的全部分段；圈选模式在抬笔后擦除圈内笔画。锁定或隐藏图层保持不变。'**
+  String get canvasEraserModesHint;
+
+  /// No description provided for @canvasPenSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'画笔偏好暂未保存；画布与笔迹仍可正常保存'**
+  String get canvasPenSaveFailed;
+
+  /// No description provided for @canvasBallpoint.
+  ///
+  /// In zh, this message translates to:
+  /// **'圆珠笔'**
+  String get canvasBallpoint;
+
+  /// No description provided for @canvasFountain.
+  ///
+  /// In zh, this message translates to:
+  /// **'钢笔'**
+  String get canvasFountain;
+
+  /// No description provided for @canvasPencil.
+  ///
+  /// In zh, this message translates to:
+  /// **'铅笔'**
+  String get canvasPencil;
+
+  /// No description provided for @canvasBrush.
+  ///
+  /// In zh, this message translates to:
+  /// **'软笔'**
+  String get canvasBrush;
+
+  /// No description provided for @canvasHighlighter.
+  ///
+  /// In zh, this message translates to:
+  /// **'荧光笔'**
+  String get canvasHighlighter;
+
+  /// No description provided for @canvasWidgetFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'互动卡片未能加载'**
+  String get canvasWidgetFailed;
+
+  /// No description provided for @canvasWidgetLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载互动内容…'**
+  String get canvasWidgetLoading;
+
+  /// No description provided for @canvasWidgetCoverRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新加载预览'**
+  String get canvasWidgetCoverRetry;
+
+  /// No description provided for @canvasEraserTab.
+  ///
+  /// In zh, this message translates to:
+  /// **'橡皮'**
+  String get canvasEraserTab;
+
+  /// No description provided for @drawerPanelCard.
+  ///
+  /// In zh, this message translates to:
+  /// **'画布卡片'**
+  String get drawerPanelCard;
+
+  /// No description provided for @drawerPanelNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'追加批注'**
+  String get drawerPanelNote;
+
+  /// No description provided for @drawerPanelArchive.
+  ///
+  /// In zh, this message translates to:
+  /// **'问答归档'**
+  String get drawerPanelArchive;
+
+  /// No description provided for @drawerPanelCardHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'小 C 将提炼本话题中的问答，生成一张知识卡。'**
+  String get drawerPanelCardHint;
+
+  /// No description provided for @drawerPanelNoteHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'将提炼结果作为折叠批注放在所引原文旁。'**
+  String get drawerPanelNoteHint;
+
+  /// No description provided for @drawerPanelNoteDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'对话中引用原文段落后，即可追加批注。'**
+  String get drawerPanelNoteDisabled;
+
+  /// No description provided for @drawerPanelArchiveHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'勾选要原样保留的问答，直接在本机归档。'**
+  String get drawerPanelArchiveHint;
+
+  /// No description provided for @drawerPanelProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在提炼本话题…'**
+  String get drawerPanelProgress;
+
+  /// No description provided for @drawerPanelSaving.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在保存到画布…'**
+  String get drawerPanelSaving;
+
+  /// No description provided for @drawerPanelFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能完成提炼，请检查模型连接后重试，或选择问答归档。'**
+  String get drawerPanelFailed;
+
+  /// No description provided for @drawerPanelSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存并定位到新卡片'**
+  String get drawerPanelSaved;
+
+  /// No description provided for @drawerPanelSources.
+  ///
+  /// In zh, this message translates to:
+  /// **'引用来源'**
+  String get drawerPanelSources;
+
+  /// No description provided for @drawerPanelNoSources.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选问答没有可关联的画布来源'**
+  String get drawerPanelNoSources;
+
+  /// No description provided for @drawerPanelPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'内容预览'**
+  String get drawerPanelPreview;
+
+  /// No description provided for @drawerRemaining.
+  ///
+  /// In zh, this message translates to:
+  /// **'还可输入 {count} 字'**
+  String drawerRemaining(int count);
+
+  /// No description provided for @drawerOpenModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换模型'**
+  String get drawerOpenModel;
+
+  /// No description provided for @drawerVoiceFailure.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音识别未完成，请检查麦克风权限和语音模型后重试。'**
+  String get drawerVoiceFailure;
+
+  /// No description provided for @drawerRecordingFailure.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法保存录音，请检查麦克风权限和存储空间。'**
+  String get drawerRecordingFailure;
+
+  /// No description provided for @drawerRecordLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音'**
+  String get drawerRecordLabel;
+
+  /// No description provided for @drawerCaptureFailure.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法获取笔迹截图，请重新圈选后重试。'**
+  String get drawerCaptureFailure;
+
+  /// No description provided for @drawerSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法保存对话，请检查连接后重试。'**
+  String get drawerSaveFailed;
+
+  /// No description provided for @drawerCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'代码'**
+  String get drawerCode;
+
+  /// No description provided for @inkAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'已在本机整理。识图授权已过期，请在设置中重连对应账号。'**
+  String get inkAuth;
+
+  /// No description provided for @inkLength.
+  ///
+  /// In zh, this message translates to:
+  /// **'已在本机整理。识图结果过长，请缩小圈选范围。'**
+  String get inkLength;
+
+  /// No description provided for @inkTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'识图超时，已在本机整理。请检查网络后重试。'**
+  String get inkTimeout;
+
+  /// No description provided for @inkRate.
+  ///
+  /// In zh, this message translates to:
+  /// **'识图请求过于频繁，已在本机整理。请稍后再试。'**
+  String get inkRate;
+
+  /// No description provided for @inkNoNetwork.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时无法连接识图服务，已在本机整理。'**
+  String get inkNoNetwork;
+
+  /// No description provided for @inkOffline.
+  ///
+  /// In zh, this message translates to:
+  /// **'已在本机整理。可在设置中配置识图模型，启用标准字形。'**
+  String get inkOffline;
+
+  /// No description provided for @inkLocalDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已在本机整理，保留原笔画。'**
+  String get inkLocalDone;
+
+  /// No description provided for @inkTooWide.
+  ///
+  /// In zh, this message translates to:
+  /// **'选区过大，部分笔画可能无法辨认。请缩小范围后重试。'**
+  String get inkTooWide;
+
+  /// No description provided for @inkCancelled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消整理，原笔迹未变。'**
+  String get inkCancelled;
+
+  /// No description provided for @canvasSearchCommands.
+  ///
+  /// In zh, this message translates to:
+  /// **'画布命令'**
+  String get canvasSearchCommands;
+
+  /// No description provided for @canvasSearchHere.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前画布'**
+  String get canvasSearchHere;
+
+  /// No description provided for @canvasSearchLessons.
+  ///
+  /// In zh, this message translates to:
+  /// **'课程与讲义'**
+  String get canvasSearchLessons;
+
+  /// No description provided for @canvasSearchOther.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他画布'**
+  String get canvasSearchOther;
+
+  /// No description provided for @canvasSearchCards.
+  ///
+  /// In zh, this message translates to:
+  /// **'其他画布中的卡片'**
+  String get canvasSearchCards;
+
+  /// No description provided for @canvasSearchClipboard.
+  ///
+  /// In zh, this message translates to:
+  /// **'剪贴板引用'**
+  String get canvasSearchClipboard;
+
+  /// No description provided for @canvasSearchUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载失败，点击重试'**
+  String get canvasSearchUnavailable;
+
+  /// No description provided for @canvasSearchRun.
+  ///
+  /// In zh, this message translates to:
+  /// **'执行'**
+  String get canvasSearchRun;
+
+  /// No description provided for @canvasSearchInsert.
+  ///
+  /// In zh, this message translates to:
+  /// **'插入'**
+  String get canvasSearchInsert;
+
+  /// No description provided for @canvasSearchNoLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有可用的引用'**
+  String get canvasSearchNoLink;
+
+  /// No description provided for @mdFormatBold.
+  ///
+  /// In zh, this message translates to:
+  /// **'加粗'**
+  String get mdFormatBold;
+
+  /// No description provided for @mdFormatItalic.
+  ///
+  /// In zh, this message translates to:
+  /// **'斜体'**
+  String get mdFormatItalic;
+
+  /// No description provided for @mdFormatStrike.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除线'**
+  String get mdFormatStrike;
+
+  /// No description provided for @mdFormatHeading.
+  ///
+  /// In zh, this message translates to:
+  /// **'标题'**
+  String get mdFormatHeading;
+
+  /// No description provided for @mdFormatCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'行内代码'**
+  String get mdFormatCode;
+
+  /// No description provided for @mdFormatUnderline.
+  ///
+  /// In zh, this message translates to:
+  /// **'下划线'**
+  String get mdFormatUnderline;
+
+  /// No description provided for @mdFormatClear.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除标记'**
+  String get mdFormatClear;
+
+  /// No description provided for @mdYellow.
+  ///
+  /// In zh, this message translates to:
+  /// **'黄色高亮'**
+  String get mdYellow;
+
+  /// No description provided for @mdGreen.
+  ///
+  /// In zh, this message translates to:
+  /// **'绿色高亮'**
+  String get mdGreen;
+
+  /// No description provided for @mdBlue.
+  ///
+  /// In zh, this message translates to:
+  /// **'蓝色高亮'**
+  String get mdBlue;
+
+  /// No description provided for @mdPurple.
+  ///
+  /// In zh, this message translates to:
+  /// **'紫色高亮'**
+  String get mdPurple;
+
+  /// No description provided for @drawerModelAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'请到设置中重新连接模型账号，然后再次发送。'**
+  String get drawerModelAuth;
+
+  /// No description provided for @drawerModelLimit.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求过于频繁，请稍后重试。'**
+  String get drawerModelLimit;
+
+  /// No description provided for @drawerModelMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先在设置中选择可用的模型。'**
+  String get drawerModelMissing;
+
+  /// No description provided for @drawerModelFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'回答未完成，请检查模型连接后重试。'**
+  String get drawerModelFailed;
+
+  /// No description provided for @canvasNameRequired.
+  ///
+  /// In zh, this message translates to:
+  /// **'请输入画布名称'**
+  String get canvasNameRequired;
+
+  /// No description provided for @syncScanHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用另一台设备扫码，或在同步设置中输入下方配对码。'**
+  String get syncScanHint;
+
+  /// No description provided for @syncManualCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看配对码'**
+  String get syncManualCode;
+
+  /// No description provided for @syncCheckConnection.
+  ///
+  /// In zh, this message translates to:
+  /// **'同步未完成，请检查连接和资料库访问权限。'**
+  String get syncCheckConnection;
+
+  /// No description provided for @actionPermission.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前没有访问权限，请检查账号或资料库权限。'**
+  String get actionPermission;
+
+  /// No description provided for @actionMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到这项内容，请刷新后重试。'**
+  String get actionMissing;
+
+  /// No description provided for @actionConflict.
+  ///
+  /// In zh, this message translates to:
+  /// **'内容已发生变化，请刷新后重试。'**
+  String get actionConflict;
+
+  /// No description provided for @actionTooLarge.
+  ///
+  /// In zh, this message translates to:
+  /// **'内容过大，请缩小范围后重试。'**
+  String get actionTooLarge;
+
+  /// No description provided for @actionRate.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求过于频繁，请稍后重试。'**
+  String get actionRate;
+
+  /// No description provided for @actionFileAccess.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读写文件，请检查访问权限和可用空间。'**
+  String get actionFileAccess;
+
+  /// No description provided for @canvasNoUndo.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有可以撤销的操作'**
+  String get canvasNoUndo;
+
+  /// No description provided for @canvasNoRedo.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有可以重做的操作'**
+  String get canvasNoRedo;
+
+  /// No description provided for @canvasNoPrevious.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有更早的视图'**
+  String get canvasNoPrevious;
+
+  /// No description provided for @canvasNoNext.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有更新的视图'**
+  String get canvasNoNext;
+
+  /// No description provided for @proposalCardExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'这张卡片已过期，请让助手重新生成。'**
+  String get proposalCardExpired;
+
+  /// No description provided for @syncAccountRejected.
+  ///
+  /// In zh, this message translates to:
+  /// **'WebDAV 账号或应用密码不正确'**
+  String get syncAccountRejected;
 }
 
 class _AppLocalizationsDelegate

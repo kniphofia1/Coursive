@@ -8,16 +8,27 @@ import 'package:flutter/material.dart';
 
 import '../../core/api.dart';
 import '../../core/desktop_window.dart';
+import '../../theme/tokens.dart';
+import '../../l10n/l10n.dart';
 import 'study_brush.dart';
 import 'study_ink.dart';
 import 'study_theme.dart';
 
+// Stable values written to study.brush-presets.v1.
 const brushNames = {
   'ballpoint': '圆珠笔',
   'fountain': '钢笔',
   'pencil': '铅笔',
   'brush': '软笔',
   'highlighter': '荧光笔',
+};
+
+Map<String, String> get localizedBrushNames => {
+  'ballpoint': l10n.canvasBallpoint,
+  'fountain': l10n.canvasFountain,
+  'pencil': l10n.canvasPencil,
+  'brush': l10n.canvasBrush,
+  'highlighter': l10n.canvasHighlighter,
 };
 
 const penPalette = [
@@ -47,11 +58,11 @@ const penPalette = [
   0xffcbd4e4,
 ];
 
-const paperColors = {
-  0xffffffff: '白色',
-  0xfffff6dd: '米色',
-  0xffeef5e8: '浅绿',
-  0xffeef0f4: '浅灰',
+Map<int, String> get paperColors => {
+  0xffffffff: l10n.canvasPaperWhite,
+  0xfffff6dd: l10n.canvasPaperWarm,
+  0xffeef5e8: l10n.canvasPaperGreen,
+  0xffeef0f4: l10n.canvasPaperGrey,
 };
 
 class CanvasBrushPreview extends CustomPainter {
@@ -116,9 +127,7 @@ ButtonStyle canvasToolFeedback(BuildContext context, {Color? color, bool alert =
     foregroundColor: foreground,
     overlayColor: const WidgetStatePropertyAll(Colors.transparent),
     splashFactory: NoSplash.splashFactory,
-    animationDuration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 100),
+    animationDuration: Motion.durationOf(context, Motion.short2),
   );
 }
 
@@ -133,12 +142,12 @@ Widget artworkFeedback(BuildContext context, Set<WidgetState> states, Widget? ch
   return DecoratedBox(
     position: DecorationPosition.foreground,
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: Corners.all(Corners.xs),
       border: focused ? Border.all(color: Theme.of(context).colorScheme.primary) : null,
     ),
     child: AnimatedOpacity(
       opacity: opacity,
-      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 100),
+      duration: Motion.durationOf(context, Motion.short2),
       child: child,
     ),
   );
@@ -239,4 +248,49 @@ class _DocumentReadingPositionState extends State<DocumentReadingPosition> {
 
   @override
   Widget build(BuildContext context) => widget.buildPage(_initial, (m) => unawaited(_write(m)));
+}
+
+String canvasHex(int color) => (color & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase();
+
+/// Shared by recoloring a lasso selection and saving a pen preset.
+class CanvasSwatches extends StatelessWidget {
+  const CanvasSwatches({super.key, required this.onPick, this.selected});
+  final ValueChanged<int> onPick;
+  final int? selected;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      children: [
+        for (final color in penPalette)
+          Semantics(
+            selected: color == selected,
+            child: IconButton(
+              tooltip: l10n.canvasColorHint(canvasHex(color)),
+              style: canvasToolFeedback(context).copyWith(backgroundBuilder: artworkFeedback),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+              onPressed: () => onPick(color),
+              icon: Container(
+                width: Space.xxl,
+                height: Space.xxl,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(color),
+                  border: Border.all(color: cs.outlineVariant),
+                ),
+                child: color == selected
+                    ? Icon(
+                        Icons.check_rounded,
+                        size: 18,
+                        color: Color(color).computeLuminance() > .18 ? Colors.black : Colors.white,
+                      )
+                    : null,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

@@ -4,13 +4,14 @@ import {CanvasRunner} from "./canvas-agent.mjs";
 import {parseInkBlocks} from "./ink-beautify.mjs";
 
 const ink = ["a","b"].map((id,i)=>({id,cluster:i,color:12,bounds:[0,0,1,1]}));
-const block = {kind:"text",indices:[0],text:"swtch PCB fork() μs",shape:"",uncertainSpans:["PCB"]};
-const formula = {...block,kind:"math",indices:[1],text:"-x_i^2 = 3",uncertainSpans:[]};
+const glyph = {char:"s",indices:[0],confidence:.99};
+const block = {kind:"text",indices:[0],confidence:.98,shape:"",glyphs:[glyph]};
+const formula = {...block,kind:"inline_math",indices:[1],glyphs:[{char:"−",indices:[1],confidence:.42}]};
 const json = (...blocks)=>JSON.stringify({blocks});
 
 test("reject invented geometry, duplicates, combined marginalia and guesses",()=>{
-  for(const output of ["{}", "invalid",json({...block,indices:[0,1]}),json(block,block),
-    json({...block,indices:[2]}), json({...block,uncertainSpans:["switch"]}),json({...block,bounds:[0]})]){
+  for(const output of ["{}", "invalid",json(block),json({...block,indices:[0,1]}),json(block,block),
+    json({...block,indices:[2]}), json({...block,glyphs:[{...glyph,char:"switch"}]}), json({...block,glyphs:[{...glyph,indices:[1]}]}), json({...block,confidence:1.1}),json({...block,bounds:[0]})]){
     assert.throws(()=>parseInkBlocks(output,ink));
   }
 });
@@ -38,9 +39,20 @@ test("one consented visual run sees both images and preserves wrong signs, spell
  await runner.jobs.get(id).done;
  const result=runner.status(id);
  assert.equal(result.state,"done",result.error);
- assert.equal(result.blocks[0].text,block.text);
- assert.equal(result.blocks[1].text,formula.text);
- assert.deepEqual(result.blocks[1].uncertainSpans,["-","_","^"]);
+ assert.deepEqual(result.blocks[0].glyphs,[{char:"s",sourceStrokeIds:["a"],confidence:.99}]);
+ assert.deepEqual(result.blocks[1].glyphs,[{char:"−",sourceStrokeIds:["b"],confidence:.42}]);
  assert.equal(calls,1);
  assert.deepEqual(result.operations,[]);
+ pipeline.runtime.completeSimple=async()=>({stopReason:"error",errorMessage:"Error: 401 secret"});
+ const failed=await runner.start(request);
+ await runner.jobs.get(failed.id).done;
+ const auth=runner.status(failed.id);
+ assert.equal(auth.state,"error");
+ assert.equal(auth.error_code,"auth");
+ assert.match(auth.error,/设置/);
+ assert.doesNotMatch(JSON.stringify(auth),/secret/);
+ pipeline.currentModel=async()=>null;
+ const missing=await runner.start(request);
+ await runner.jobs.get(missing.id).done;
+ assert.equal(runner.status(missing.id).error_code,"unavailable");
 });

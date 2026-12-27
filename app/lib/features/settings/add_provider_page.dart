@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -28,7 +29,7 @@ class _AddProviderPageState extends State<AddProviderPage> {
     context.read<AssistantController>().catalogProviders().then((v) {
       if (mounted) setState(() => _catalog = v);
     }, onError: (Object e) {
-      if (mounted) setState(() => _catalogError = '$e');
+      if (mounted) setState(() => _catalogError = errorText(e));
     });
   }
 

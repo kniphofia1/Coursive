@@ -288,6 +288,6 @@ Future<void> addCourseItems(
       );
     }
   } catch (e) {
-    if (context.mounted) showToast(context, '$e', kind: ToastKind.error);
+    if (context.mounted) showToast(context, errorText(e), kind: ToastKind.error);
   }
 }

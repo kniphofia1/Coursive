@@ -398,7 +398,7 @@ class ImportExportService extends ImportExportBase with StudySelectionExport, Ca
         await import(dropped: files, at: at);
       }
     } catch (e) {
-      if (mounted) toast(l10n.studyImportError('$e'), kind: ToastKind.error);
+      if (mounted) toast(l10n.studyImportError(errorText(e)), kind: ToastKind.error);
     } finally {
       for (final bookmark in access) {
         try {

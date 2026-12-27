@@ -20,7 +20,7 @@ import 'study_document.dart';
 
 String recordingTitle(DateTime time) {
   String two(int value) => value.toString().padLeft(2, '0');
-  return '录音 ${time.year}-${two(time.month)}-${two(time.day)} '
+  return '${l10n.drawerRecordLabel} ${time.year}-${two(time.month)}-${two(time.day)} '
       '${two(time.hour)}-${two(time.minute)}.m4a';
 }
 
@@ -96,7 +96,7 @@ mixin CanvasAudio on MediaBase {
       d.changed();
       await canvasScope.mount.flush(commitEditor: false);
     } catch (e) {
-      if (mounted) toast(l10n.studyImportError('$e'), kind: ToastKind.error);
+      if (mounted) toast(errorText(e, fallback: l10n.drawerRecordingFailure), kind: ToastKind.error);
     } finally {
       if (!owned) await closeMicrophone(recorder);
       if (mounted) update(() => recordingTransition = false);
@@ -118,7 +118,7 @@ mixin CanvasAudio on MediaBase {
       final card = d.cards.where((c) => c.id == id).firstOrNull;
       if (card != null) await _publishTake(d, card);
     } catch (e) {
-      if (mounted) toast(l10n.studyImportError('$e'), kind: ToastKind.error);
+      if (mounted) toast(errorText(e, fallback: l10n.drawerRecordingFailure), kind: ToastKind.error);
     } finally {
       if (mounted) update(() => recordingTransition = false);
     }
@@ -239,7 +239,7 @@ class _DrawerVoiceState extends State<DrawerVoice> with WidgetsBindingObserver {
       }, onError: (Object error) => unawaited(_release(cancel: true)));
       _limit = Timer(const Duration(seconds: 60), _release);
     } catch (e) {
-      if (mounted) widget.warn('$e');
+      if (mounted) widget.warn(errorText(e, fallback: l10n.drawerVoiceFailure));
     } finally {
       if (_stream == null && _recorder == mic) {
         _recorder = null;
@@ -263,7 +263,7 @@ class _DrawerVoiceState extends State<DrawerVoice> with WidgetsBindingObserver {
       await mic.stop();
       if (!cancel && mounted && _pcm.length >= 3200) await _transcribe(base64Encode(_pcm.takeBytes()));
     } catch (e) {
-      if (mounted) widget.warn('$e');
+      if (mounted) widget.warn(errorText(e, fallback: l10n.drawerVoiceFailure));
     } finally {
       await stream.cancel();
       await mic.dispose();
@@ -290,7 +290,7 @@ class _DrawerVoiceState extends State<DrawerVoice> with WidgetsBindingObserver {
         setState(() => _retry = audio);
         widget.warn(l10n.drawerCloudOnce);
       } else {
-        widget.warn('$e');
+        widget.warn(errorText(e, fallback: l10n.drawerVoiceFailure));
       }
     } finally {
       if (mounted) setState(() => _waiting = false);
@@ -317,7 +317,7 @@ class _DrawerVoiceState extends State<DrawerVoice> with WidgetsBindingObserver {
     if (retry != null) {
       return PopupMenuButton<bool>(
         tooltip: l10n.drawerCloudOnce,
-        icon: const Icon(Icons.cloud_upload_outlined, size: 19),
+        icon: const Icon(Icons.cloud_upload_outlined, size: 18),
         onSelected: (allowed) {
           if (allowed) {
             unawaited(_transcribe(retry, cloud: true));
@@ -351,8 +351,8 @@ class _DrawerVoiceState extends State<DrawerVoice> with WidgetsBindingObserver {
                 : _pressed
                 ? Icons.mic
                 : Icons.mic_none,
-            color: _pressed ? Theme.of(context).colorScheme.error : null,
-            size: 19,
+            color: !widget.enabled ? Theme.of(context).disabledColor : _pressed ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.onSurfaceVariant,
+            size: 18,
           ),
         ),
       ),

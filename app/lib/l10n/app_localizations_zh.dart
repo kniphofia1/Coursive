@@ -62,7 +62,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String drawerExtract(int count) {
-    return '✦ 提炼这 $count 轮追问';
+    return '提炼这 $count 轮追问';
   }
 
   @override
@@ -11417,7 +11417,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get widgetHtmlSummary => 'HTML 交互演示，请在 Coursive 中打开并运行。';
 
   @override
-  String get drawerDemo => '✨ 生成交互图卡';
+  String get drawerDemo => '生成交互图卡';
 
   @override
   String get drawerManageShortcuts => '管理快捷指令';
@@ -11483,77 +11483,505 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inkBeautyView => '整理本区笔迹';
 
   @override
-  String get inkBeautyEdit => '编辑整理稿';
-
-  @override
   String get inkBeautyConsent =>
-      '将发送选中笔迹、周围画布截图（可能包含其他笔记）及邻近标题和文字给识图模型。只转写原文，结果经你确认才应用。';
+      '识图模型将收到所选笔迹、周围截图和附近的标题与文字，可能包含其他笔记。仅重写字形明确的字，存疑处保留原笔画。整理后可一次撤销。';
 
   @override
   String get inkBeautyBusy => '正在整理笔迹，可继续书写';
 
   @override
-  String get inkBeautyRaw => '原稿';
-
-  @override
-  String get inkBeautyClean => '整理稿';
-
-  @override
-  String get inkBeautyHold => '按住看原稿';
-
-  @override
-  String get inkBeautyUndo => '还原为原笔迹';
-
-  @override
-  String get inkBeautySketch => '手绘感';
-
-  @override
-  String get inkBeautyAligned => '原笔迹整理';
-
-  @override
-  String get inkBeautyHand => '自然手写';
-
-  @override
-  String get inkBeautyPrint => '清晰排版';
-
-  @override
-  String get inkBeautyApply => '应用';
-
-  @override
-  String inkBeautyUncertain(Object count) {
-    return '发现 $count 处待确认';
-  }
-
-  @override
-  String get inkBeautyReview => '校对文字或 LaTeX';
-
-  @override
-  String get inkBeautyFonts => '笔记与手写字体';
-
-  @override
-  String get inkBeautyCjk => '霞鹜文楷';
-
-  @override
-  String get inkBeautyFallback => '暂用系统字体，可在设置中下载手写字体包';
-
-  @override
-  String get inkBeautyCache => '移除缓存';
-
-  @override
-  String get inkBeautyDownload => '下载手写字体包';
-
-  @override
   String get inkBeautyLimit => '请分区整理，每次最多 1500 笔';
 
   @override
-  String get inkBeautyLocal => '仅在本机拉直';
+  String get inkBeautyLocal => '仅在本机整理';
 
   @override
   String get inkBeautyPdf => '导出批注 PDF';
 
   @override
-  String get inkBeautyPreview => '预览整理稿';
+  String get inkBeautyEmpty => '没有可整理的笔迹，已保留原稿';
 
   @override
-  String get inkBeautyEmpty => '没有可整理的笔迹，已保留原稿';
+  String get canvasPageList => '页面与材料';
+
+  @override
+  String get canvasPaper => '纸张背景';
+
+  @override
+  String get canvasPaperPlain => '空白';
+
+  @override
+  String get canvasPaperRules => '横线';
+
+  @override
+  String get canvasPaperGrid => '方格';
+
+  @override
+  String get canvasPaperDots => '点阵';
+
+  @override
+  String get canvasPaperFill => '底色';
+
+  @override
+  String get canvasPaperWhite => '白色';
+
+  @override
+  String get canvasPaperWarm => '米色';
+
+  @override
+  String get canvasPaperGreen => '浅绿';
+
+  @override
+  String get canvasPaperGrey => '浅灰';
+
+  @override
+  String get canvasApplyPaper => '完成';
+
+  @override
+  String get canvasKeepLocal => '保留本机';
+
+  @override
+  String get canvasUseRemote => '采用另一端';
+
+  @override
+  String get canvasMenuLabel => '画布菜单';
+
+  @override
+  String get canvasDefaultTitle => '学习画布';
+
+  @override
+  String get canvasOrganizeNow => '整理当前画布';
+
+  @override
+  String get canvasOrganizeStatus => '查看整理进度';
+
+  @override
+  String get canvasBrushSettings => '画笔与橡皮设置';
+
+  @override
+  String get canvasEditLinks => '管理知识关联';
+
+  @override
+  String get canvasCourseFiles => '课程资料';
+
+  @override
+  String get canvasNoDestination => '没有其他匹配的画布';
+
+  @override
+  String canvasSectionCount(int count) {
+    return '$count 张卡片';
+  }
+
+  @override
+  String get canvasPortalLoading => '正在查找来源…';
+
+  @override
+  String get canvasPortalInvalid => '请选择其他画布卡片';
+
+  @override
+  String get canvasPdfReload => '重载此页';
+
+  @override
+  String get canvasPdfPageFailed => '这一页未能加载';
+
+  @override
+  String get canvasPdfOpenFailed => '无法打开这份 PDF';
+
+  @override
+  String get canvasPdfSaveFailed => '批注尚未保存，请重试';
+
+  @override
+  String get canvasPdfExpand => '在画布展开为一列';
+
+  @override
+  String get canvasPdfResume => '继续展开整列';
+
+  @override
+  String canvasDockHint(String label) {
+    return '拖动$label，松手贴边';
+  }
+
+  @override
+  String canvasColorHint(String hex) {
+    return '切换笔色 #$hex';
+  }
+
+  @override
+  String canvasPenWidth(String width) {
+    return '笔宽 $width';
+  }
+
+  @override
+  String get canvasPenBox => '笔盒';
+
+  @override
+  String get canvasShowPens => '展开笔盒';
+
+  @override
+  String get canvasHidePens => '收起笔盒';
+
+  @override
+  String get canvasEraserHint => '橡皮：再点设置';
+
+  @override
+  String get canvasLasso => '套索';
+
+  @override
+  String get canvasFreeLasso => '自由套索';
+
+  @override
+  String get canvasBoxLasso => '矩形框选';
+
+  @override
+  String get canvasFavorite => '收藏为新预设';
+
+  @override
+  String canvasPresetCount(int count) {
+    return '收藏 $count/20';
+  }
+
+  @override
+  String get canvasPresetRemove => '删除当前收藏';
+
+  @override
+  String get canvasCloseSettings => '关闭设置';
+
+  @override
+  String get canvasErasePart => '局部';
+
+  @override
+  String get canvasEraseStroke => '整笔';
+
+  @override
+  String get canvasEraseArea => '圈选';
+
+  @override
+  String get canvasErasePartLabel => '局部擦除';
+
+  @override
+  String get canvasEraseStrokeLabel => '整笔擦除';
+
+  @override
+  String get canvasEraseAreaLabel => '圈选整笔';
+
+  @override
+  String get canvasEraseRadius => '橡皮半径';
+
+  @override
+  String get canvasErasePressure => '压感橡皮';
+
+  @override
+  String get canvasPreviewInk => '实时笔迹预览';
+
+  @override
+  String get canvasShapeAssist => '一笔成形';
+
+  @override
+  String get canvasShapeHint => '画完停住约 0.7 秒；支持箭头和多边形';
+
+  @override
+  String get canvasStylusSettings => '手写笔与预测';
+
+  @override
+  String get canvasBrushWidth => '笔刷粗细';
+
+  @override
+  String get canvasPressure => '压感';
+
+  @override
+  String get canvasOpacity => '不透明度';
+
+  @override
+  String get canvasSmoothing => '平滑程度';
+
+  @override
+  String get canvasBrushMore => '更多画笔设置';
+
+  @override
+  String get canvasBrushTab => '笔刷';
+
+  @override
+  String get canvasColorTab => '颜色';
+
+  @override
+  String get canvasWidthTab => '粗细';
+
+  @override
+  String get canvasShapeAdjustHint => '画完停住约 0.7 秒；继续按住可调整';
+
+  @override
+  String get canvasPressureResponse => '压感响应';
+
+  @override
+  String get canvasNibRound => '圆头';
+
+  @override
+  String get canvasNibFlat => '平头';
+
+  @override
+  String get canvasBrushHint => '圆珠笔与荧光笔保持均匀宽度；钢笔、铅笔与软笔响应压力。鼠标使用固定压力。';
+
+  @override
+  String get canvasCustomHex => '自定义 HEX 颜色';
+
+  @override
+  String get canvasWidthHint => '宽度使用画布坐标；缩放画布时已有笔迹保持比例。';
+
+  @override
+  String get canvasPressureEraserHint => '落笔时原地重压停留，临时擦除；画出笔迹后停留用于成形';
+
+  @override
+  String get canvasPressureThreshold => '触发压力（越小越灵敏）';
+
+  @override
+  String get canvasEraserModesHint =>
+      '整笔模式会移除同一次落笔的全部分段；圈选模式在抬笔后擦除圈内笔画。锁定或隐藏图层保持不变。';
+
+  @override
+  String get canvasPenSaveFailed => '画笔偏好暂未保存；画布与笔迹仍可正常保存';
+
+  @override
+  String get canvasBallpoint => '圆珠笔';
+
+  @override
+  String get canvasFountain => '钢笔';
+
+  @override
+  String get canvasPencil => '铅笔';
+
+  @override
+  String get canvasBrush => '软笔';
+
+  @override
+  String get canvasHighlighter => '荧光笔';
+
+  @override
+  String get canvasWidgetFailed => '互动卡片未能加载';
+
+  @override
+  String get canvasWidgetLoading => '正在加载互动内容…';
+
+  @override
+  String get canvasWidgetCoverRetry => '重新加载预览';
+
+  @override
+  String get canvasEraserTab => '橡皮';
+
+  @override
+  String get drawerPanelCard => '画布卡片';
+
+  @override
+  String get drawerPanelNote => '追加批注';
+
+  @override
+  String get drawerPanelArchive => '问答归档';
+
+  @override
+  String get drawerPanelCardHint => '小 C 将提炼本话题中的问答，生成一张知识卡。';
+
+  @override
+  String get drawerPanelNoteHint => '将提炼结果作为折叠批注放在所引原文旁。';
+
+  @override
+  String get drawerPanelNoteDisabled => '对话中引用原文段落后，即可追加批注。';
+
+  @override
+  String get drawerPanelArchiveHint => '勾选要原样保留的问答，直接在本机归档。';
+
+  @override
+  String get drawerPanelProgress => '正在提炼本话题…';
+
+  @override
+  String get drawerPanelSaving => '正在保存到画布…';
+
+  @override
+  String get drawerPanelFailed => '未能完成提炼，请检查模型连接后重试，或选择问答归档。';
+
+  @override
+  String get drawerPanelSaved => '已保存并定位到新卡片';
+
+  @override
+  String get drawerPanelSources => '引用来源';
+
+  @override
+  String get drawerPanelNoSources => '所选问答没有可关联的画布来源';
+
+  @override
+  String get drawerPanelPreview => '内容预览';
+
+  @override
+  String drawerRemaining(int count) {
+    return '还可输入 $count 字';
+  }
+
+  @override
+  String get drawerOpenModel => '切换模型';
+
+  @override
+  String get drawerVoiceFailure => '语音识别未完成，请检查麦克风权限和语音模型后重试。';
+
+  @override
+  String get drawerRecordingFailure => '无法保存录音，请检查麦克风权限和存储空间。';
+
+  @override
+  String get drawerRecordLabel => '录音';
+
+  @override
+  String get drawerCaptureFailure => '无法获取笔迹截图，请重新圈选后重试。';
+
+  @override
+  String get drawerSaveFailed => '无法保存对话，请检查连接后重试。';
+
+  @override
+  String get drawerCode => '代码';
+
+  @override
+  String get inkAuth => '已在本机整理。识图授权已过期，请在设置中重连对应账号。';
+
+  @override
+  String get inkLength => '已在本机整理。识图结果过长，请缩小圈选范围。';
+
+  @override
+  String get inkTimeout => '识图超时，已在本机整理。请检查网络后重试。';
+
+  @override
+  String get inkRate => '识图请求过于频繁，已在本机整理。请稍后再试。';
+
+  @override
+  String get inkNoNetwork => '暂时无法连接识图服务，已在本机整理。';
+
+  @override
+  String get inkOffline => '已在本机整理。可在设置中配置识图模型，启用标准字形。';
+
+  @override
+  String get inkLocalDone => '已在本机整理，保留原笔画。';
+
+  @override
+  String get inkTooWide => '选区过大，部分笔画可能无法辨认。请缩小范围后重试。';
+
+  @override
+  String get inkCancelled => '已取消整理，原笔迹未变。';
+
+  @override
+  String get canvasSearchCommands => '画布命令';
+
+  @override
+  String get canvasSearchHere => '当前画布';
+
+  @override
+  String get canvasSearchLessons => '课程与讲义';
+
+  @override
+  String get canvasSearchOther => '其他画布';
+
+  @override
+  String get canvasSearchCards => '其他画布中的卡片';
+
+  @override
+  String get canvasSearchClipboard => '剪贴板引用';
+
+  @override
+  String get canvasSearchUnavailable => '加载失败，点击重试';
+
+  @override
+  String get canvasSearchRun => '执行';
+
+  @override
+  String get canvasSearchInsert => '插入';
+
+  @override
+  String get canvasSearchNoLink => '没有可用的引用';
+
+  @override
+  String get mdFormatBold => '加粗';
+
+  @override
+  String get mdFormatItalic => '斜体';
+
+  @override
+  String get mdFormatStrike => '删除线';
+
+  @override
+  String get mdFormatHeading => '标题';
+
+  @override
+  String get mdFormatCode => '行内代码';
+
+  @override
+  String get mdFormatUnderline => '下划线';
+
+  @override
+  String get mdFormatClear => '清除标记';
+
+  @override
+  String get mdYellow => '黄色高亮';
+
+  @override
+  String get mdGreen => '绿色高亮';
+
+  @override
+  String get mdBlue => '蓝色高亮';
+
+  @override
+  String get mdPurple => '紫色高亮';
+
+  @override
+  String get drawerModelAuth => '请到设置中重新连接模型账号，然后再次发送。';
+
+  @override
+  String get drawerModelLimit => '请求过于频繁，请稍后重试。';
+
+  @override
+  String get drawerModelMissing => '请先在设置中选择可用的模型。';
+
+  @override
+  String get drawerModelFailed => '回答未完成，请检查模型连接后重试。';
+
+  @override
+  String get canvasNameRequired => '请输入画布名称';
+
+  @override
+  String get syncScanHint => '用另一台设备扫码，或在同步设置中输入下方配对码。';
+
+  @override
+  String get syncManualCode => '查看配对码';
+
+  @override
+  String get syncCheckConnection => '同步未完成，请检查连接和资料库访问权限。';
+
+  @override
+  String get actionPermission => '当前没有访问权限，请检查账号或资料库权限。';
+
+  @override
+  String get actionMissing => '找不到这项内容，请刷新后重试。';
+
+  @override
+  String get actionConflict => '内容已发生变化，请刷新后重试。';
+
+  @override
+  String get actionTooLarge => '内容过大，请缩小范围后重试。';
+
+  @override
+  String get actionRate => '请求过于频繁，请稍后重试。';
+
+  @override
+  String get actionFileAccess => '无法读写文件，请检查访问权限和可用空间。';
+
+  @override
+  String get canvasNoUndo => '还没有可以撤销的操作';
+
+  @override
+  String get canvasNoRedo => '还没有可以重做的操作';
+
+  @override
+  String get canvasNoPrevious => '没有更早的视图';
+
+  @override
+  String get canvasNoNext => '没有更新的视图';
+
+  @override
+  String get proposalCardExpired => '这张卡片已过期，请让助手重新生成。';
+
+  @override
+  String get syncAccountRejected => 'WebDAV 账号或应用密码不正确';
 }

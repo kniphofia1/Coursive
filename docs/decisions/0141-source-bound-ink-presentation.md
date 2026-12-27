@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [0142](0142-native-ink-cleanup.md)
 Class: architecture
 
 ## Context and Problem Statement

@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'canvas_ports.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
@@ -18,7 +19,7 @@ mixin StudyCardMemory on EditingBase {
     try {
       memory = ((await widget.api.canvasMemory(canvasId) as Map)['cards'] as Map?)?[card.id] ?? const {};
     } catch (e) {
-      if (mounted) toast(l10n.commonActionFailed('$e'), kind: ToastKind.error);
+      if (mounted) toast(l10n.commonActionFailed(errorText(e)), kind: ToastKind.error);
       return;
     }
     if (!context.mounted) return;
@@ -31,7 +32,7 @@ mixin StudyCardMemory on EditingBase {
       await widget.api.patchCardMemory(canvasId, card.id, changes);
       if (mounted && changes.containsKey('mastery')) await canvasScope.evidence.refreshMastery();
     } catch (e) {
-      if (mounted) toast(l10n.commonSaveFailed('$e'), kind: ToastKind.error);
+      if (mounted) toast(l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 }

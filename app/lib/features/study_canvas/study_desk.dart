@@ -83,7 +83,7 @@ class DeskController extends DeskBase with CanvasRichDeskPreview {
       await widget.api.delete('/api/desk-bridge/sessions/${Uri.encodeComponent(id)}');
       if (mounted) toast(l10n.bridgeRevoked);
     } catch (error) {
-      if (mounted) toast('$error', kind: ToastKind.error);
+      if (mounted) toast(errorText(error), kind: ToastKind.error);
     }
   }
 
@@ -328,7 +328,7 @@ class DeskController extends DeskBase with CanvasRichDeskPreview {
         await _finishDesk(run);
         await loadDeskDrafts();
       } catch (e) {
-        if (mounted) toast(l10n.deskCancelFailed('$e'), kind: ToastKind.error);
+        if (mounted) toast(l10n.deskCancelFailed(errorText(e)), kind: ToastKind.error);
       }
     }
   }
@@ -386,7 +386,7 @@ class DeskController extends DeskBase with CanvasRichDeskPreview {
           if (mounted) {
             _undoneFolderReceipts.add(id);
             update(() => document?.removeReceiptUndo(key));
-            toast(l10n.deskUndoFailed('$error'), kind: ToastKind.error);
+            toast(l10n.deskUndoFailed(errorText(error)), kind: ToastKind.error);
           }
         } finally {
           if (mounted) update(() => _deskBusy = false);
@@ -442,7 +442,7 @@ class DeskController extends DeskBase with CanvasRichDeskPreview {
           _deskBaselines.remove(task);
           update(() => document?.removeReceiptUndo('draft/$task'));
         }
-        toast(l10n.deskUpdateFailed('$e'), kind: ToastKind.error);
+        toast(l10n.deskUpdateFailed(errorText(e)), kind: ToastKind.error);
       }
     } finally {
       changingDraft = null;
@@ -670,7 +670,7 @@ class _DeskDialogState extends State<_DeskDialog> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        notice = l10n.deskStartFailed('$e');
+        notice = l10n.deskStartFailed(errorText(e));
         sending = false;
       });
     }

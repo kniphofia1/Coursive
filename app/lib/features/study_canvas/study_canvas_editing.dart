@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import '../../widgets/markdown_editing.dart';
 import 'reference_picker.dart';
 import 'study_ink_cluster.dart';
@@ -177,7 +178,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
       document!.changed();
       await canvasScope.mount.flush();
     } catch (e) {
-      if (mounted) toast('$e', kind: ToastKind.error);
+      if (mounted) toast(errorText(e), kind: ToastKind.error);
     }
   }
 
@@ -257,7 +258,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
       document!.collapsePDFColumn(id);
       await canvasScope.mount.flush();
     } catch (e) {
-      if (mounted) toast('$e', kind: ToastKind.error);
+      if (mounted) toast(errorText(e), kind: ToastKind.error);
     }
   }
 
@@ -317,7 +318,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
             d.changed();
           }
         } catch (e) {
-          if (mounted && request == _textOpenRequest) toast('$e', kind: ToastKind.error);
+          if (mounted && request == _textOpenRequest) toast(errorText(e), kind: ToastKind.error);
           return;
         }
       } else {
@@ -472,7 +473,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
         }) as Map;
         text = saved['body'] as String? ?? '';
       } catch (e) {
-        if (mounted) toast('$e', kind: ToastKind.error);
+        if (mounted) toast(errorText(e), kind: ToastKind.error);
         return false;
       } finally {
         if (mounted) update(() => textSaving = false);

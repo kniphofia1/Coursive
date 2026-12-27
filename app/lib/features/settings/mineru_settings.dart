@@ -93,7 +93,7 @@ class _MinerUSettingsState extends State<MinerUSettings> {
       _test = _testOk! ? l10n.commonConnectionOk : '${r['error']}';
     } catch (e) {
       _testOk = false;
-      _test = '$e';
+      _test = errorText(e);
     }
     if (mounted) setState(() => _busy = false);
   }

@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'canvas_ports.dart';
 import 'study_ui_fabric_bridge.dart';
 import '../chat/chat_session_adapter.dart';
@@ -183,7 +184,7 @@ class DrawerController extends DrawerBase with StudyAgentUI, StudyAssistant, Stu
       }
       drawer.attach(focus, snapshot);
     } catch (error) {
-      if (mounted) toast('$error', kind: ToastKind.error);
+      if (mounted) toast(errorText(error), kind: ToastKind.error);
       return;
     } finally {
       if (drawer.mounted) drawer.finishFocus();

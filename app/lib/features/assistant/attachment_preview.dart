@@ -240,7 +240,7 @@ class _PreviewState extends State<AttachmentPreview> {
         if (widget.place != null) Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => busy = false);
     }

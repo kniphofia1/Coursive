@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'canvas_ports.dart';
 import 'study_conversation_ui.dart';
 import '../../core/chat_core.dart';
@@ -140,7 +141,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
         await refreshContext();
       }
     } catch (e) {
-      if (mounted) change(() => error = '$e');
+      if (mounted) change(() => error = errorText(e));
     }
   }
 
@@ -215,7 +216,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
         return true;
       } catch (e) {
         if (mounted) {
-          change(() => error = l10n.studyConversationSaveFailed('$e'));
+          change(() => error = l10n.studyConversationSaveFailed(errorText(e)));
         }
         return false;
       }
@@ -243,7 +244,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
       }
       await save();
     } catch (e) {
-      if (mounted) change(() => error = '$e');
+      if (mounted) change(() => error = errorText(e));
     } finally {
       if (mounted) change(() {});
     }
@@ -342,7 +343,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
     } catch (e) {
       if (mounted) {
         change(() {
-          error = '$e';
+          error = errorText(e);
           preview = null;
         });
       }
@@ -407,7 +408,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
       final snapshot = await owner.transfer.prepareSelectionSnapshot();
       if (mounted) await attachSnapshot(snapshot);
     } catch (e) {
-      if (mounted) change(() => error = '$e');
+      if (mounted) change(() => error = errorText(e));
     }
   }
 
@@ -453,7 +454,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
       if (mounted) {
         change(() {
           busy = false;
-          error = '$e';
+          error = errorText(e);
         });
       }
       return;
@@ -523,7 +524,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
         if (mounted) {
           change(() {
             busy = false;
-            error = '$e';
+            error = errorText(e);
           });
         }
         return;
@@ -633,11 +634,11 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
       await poll(turn);
     } catch (e) {
       turn['state'] = 'error';
-      turn['error'] = '$e';
+      turn['error'] = errorText(e);
       if (mounted) {
         change(() {
           busy = false;
-          error = '$e';
+          error = errorText(e);
         });
       }
       await save();
@@ -652,7 +653,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
     try {
       await owner.widget.api.cancelCanvasRun(id);
     } catch (e) {
-      if (mounted) change(() => error = '$e');
+      if (mounted) change(() => error = errorText(e));
     }
   }
 
@@ -694,7 +695,7 @@ class CanvasThreadSession extends CanvasThreadSessionBase with CanvasThreadPrese
       }
     } catch (e) {
       turn['state'] = 'error';
-      turn['error'] = '$e';
+      turn['error'] = errorText(e);
       if (mounted) change(() => busy = false);
       await save();
     }

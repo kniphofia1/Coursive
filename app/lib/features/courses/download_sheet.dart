@@ -47,7 +47,7 @@ Future<void> showDownloadSheet(BuildContext context, List<String> lectureIds, {S
     final jobs = await app.enqueue(lectureIds, picked);
     if (context.mounted) showToast(context, l10n.downloadQueued(jobs.length), kind: ToastKind.success);
   } catch (e) {
-    if (context.mounted) showToast(context, l10n.downloadQueueFailed(e), kind: ToastKind.error);
+    if (context.mounted) showToast(context, l10n.downloadQueueFailed(errorText(e)), kind: ToastKind.error);
   }
 }
 

@@ -1,3 +1,5 @@
+import '../../widgets/ui_fabric/fabric_chrome.dart';
+import '../player/pdf_notice.dart';
 import 'canvas_pointer_policy.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
@@ -23,7 +25,7 @@ class CanvasPDFBody extends StatefulWidget {
 
 class _PDFBodyState extends State<CanvasPDFBody> {
   bool busy = false;
-  String? error;
+  int? failedPage;
   String? _preview;
 
   @override
@@ -40,7 +42,7 @@ class _PDFBodyState extends State<CanvasPDFBody> {
     if (busy || number < 1 || number > widget.card.pageCount) return;
     setState(() {
       busy = true;
-      error = null;
+      failedPage = null;
     });
     try {
       final out = await widget.owner.edits.loadPDFPage(widget.card, number);
@@ -56,8 +58,8 @@ class _PDFBodyState extends State<CanvasPDFBody> {
         ..text = '${out['text']}'
         ..textBoxes = (out['boxes'] as List? ?? []).cast<Map>();
       d.changed();
-    } catch (e) {
-      if (mounted) setState(() => error = '$e');
+    } catch (_) {
+      if (mounted) setState(() => failedPage = number);
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -71,21 +73,34 @@ class _PDFBodyState extends State<CanvasPDFBody> {
         Expanded(
           child: Stack(
             children: [
-              Positioned.fill(
-                child: Image(
-                  image: ResizeImage(
-                    NetworkImage(widget.owner.widget.api.fileUrl(_preview ?? card.path)),
-                    width: 1500,
-                    height: 1500,
-                    policy: ResizeImagePolicy.fit,
-                  ),
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, e, s) => Center(
-                    child: TextButton(onPressed: () => page(card.page), child: const Text('重载此页')),
+              const Positioned.fill(child: ColoredBox(color: Colors.white)),
+              if (failedPage == null && (_preview != null || card.path.isNotEmpty))
+                Positioned.fill(
+                  child: Image(
+                    image: ResizeImage(
+                      NetworkImage(widget.owner.widget.api.fileUrl(_preview ?? card.path)),
+                      width: 1500,
+                      height: 1500,
+                      policy: ResizeImagePolicy.fit,
+                    ),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, e, s) => Center(
+                      child: PdfNotice(
+                        l10n.canvasPdfPageFailed,
+                        () => page(card.page),
+                        label: l10n.canvasPdfReload,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-              if (!busy && widget.owner.tools.activeTool == StudyTool.select && card.pageAspect > 0)
+              if (failedPage case final number?)
+                Center(
+                  child: PdfNotice(l10n.canvasPdfPageFailed, () => page(number), label: l10n.canvasPdfReload),
+                ),
+              if (!busy &&
+                  failedPage == null &&
+                  widget.owner.tools.activeTool == StudyTool.select &&
+                  card.pageAspect > 0)
                 Positioned.fill(
                   child: Center(
                     child: AspectRatio(
@@ -98,20 +113,23 @@ class _PDFBodyState extends State<CanvasPDFBody> {
             ],
           ),
         ),
-        if (error != null) Text(error!, maxLines: 2, style: const TextStyle(fontSize: 11, color: Colors.red)),
         SizedBox(
           height: 36,
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                tooltip: '上一页',
+                tooltip: l10n.pdfCardPrevious,
                 style: canvasToolFeedback(context),
                 onPressed: busy || card.page <= 1 ? null : () => page(card.page - 1),
                 icon: const Icon(Icons.chevron_left, size: 18),
               ),
-              Text('${card.page} / ${card.pageCount}', style: const TextStyle(fontSize: 12)),
+              Text(
+                '${card.page} / ${card.pageCount}',
+                style: fabricFigures(Theme.of(context).textTheme.labelMedium!),
+              ),
               IconButton(
-                tooltip: '下一页',
+                tooltip: l10n.pdfCardNext,
                 style: canvasToolFeedback(context),
                 onPressed: busy || card.page >= card.pageCount ? null : () => page(card.page + 1),
                 icon: const Icon(Icons.chevron_right, size: 18),
@@ -230,8 +248,10 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
     final lease = widget.owner.edits.acquirePaper(widget.root ?? widget.card);
     _lease = lease;
     try {
-      final pdf=await lease.document;
-      if(mounted && widget.owner.document!=null)pdf.bindCanvas(widget.owner.document!,(widget.root??widget.card).id);
+      final pdf = await lease.document;
+      if (mounted && widget.owner.document != null) {
+        pdf.bindCanvas(widget.owner.document!, (widget.root ?? widget.card).id);
+      }
       return pdf;
     } catch (_) {
       await lease.release();
@@ -244,12 +264,7 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
     future: opening,
     builder: (context, s) {
       if (s.hasError) {
-        return Center(
-          child: TextButton(
-            onPressed: () => setState(() => opening = _open()),
-            child: Text('${s.error}\n${l10n.commonRetry}'),
-          ),
-        );
+        return Center(child: PdfNotice(l10n.canvasPdfOpenFailed, () => setState(() => opening = _open())));
       }
       if (!s.hasData) return const Center(child: CircularProgressIndicator());
       _doc = s.data!;

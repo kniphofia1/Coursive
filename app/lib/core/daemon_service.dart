@@ -31,6 +31,7 @@ class DaemonService extends ChangeNotifier {
 
   Process? _proc;
   int _restarts = 0;
+  Completer<void>? _retry;
   bool _disposed = false;
   Completer<void> _ready = Completer();
 
@@ -227,6 +228,7 @@ class DaemonService extends ChangeNotifier {
     });
     unawaited(proc.exitCode.then((code) async {
       if (_disposed) return;
+      if (_proc == proc) _proc = null;
       _log('daemon exited with code $code');
       state = DaemonState.starting;
       notifyListeners();
@@ -235,7 +237,12 @@ class DaemonService extends ChangeNotifier {
         _fail(l10n.daemonKeepsExiting(code));
         return;
       }
-      await Future.delayed(Duration(milliseconds: 400 * _restarts * _restarts));
+      final retry = _retry = Completer<void>();
+      await retry.future.timeout(
+        Duration(milliseconds: 400 * _restarts * _restarts),
+        onTimeout: () {},
+      );
+      _retry = null;
       if (!_disposed) {
         _ready = Completer();
         await _spawn();
@@ -271,6 +278,12 @@ class DaemonService extends ChangeNotifier {
       _ready.completeError(msg);
     }
     notifyListeners();
+  }
+
+  // Wake a pending retry without starting two owners of the same library.
+  void retryStartup() {
+    final retry = _retry;
+    if (retry != null && !retry.isCompleted) retry.complete();
   }
 
   Future<void> restart() async {

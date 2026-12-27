@@ -220,6 +220,17 @@ class AppState extends ChangeNotifier
       upgrade['state'] == 'quiescing' ||
       upgrade['state'] == 'switching';
 
+  Future<void> retryConnection() async {
+    _reconnectTimer?.cancel();
+    if (daemon.state == DaemonState.failed) {
+      await daemon.restart();
+    } else if (daemon.state == DaemonState.starting) {
+      daemon.retryStartup();
+    } else if (daemon.state == DaemonState.ready) {
+      await _onDaemon();
+    }
+  }
+
   Future<void> _onDaemon() async {
     if (daemon.state != DaemonState.ready) {
       notifyListeners();

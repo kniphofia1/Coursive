@@ -1,3 +1,7 @@
+import '../../theme/glass.dart';
+import '../../theme/tokens.dart';
+import 'canvas_tool_widgets.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -18,23 +22,11 @@ Rect studyImagePaper(StudyCard card, Size pixels, double border) {
     math.max(1, frame.width),
     math.max(1, frame.bottom - 16 * card.contentScale - top),
   );
-  return Alignment.center.inscribe(
-    applyBoxFit(BoxFit.contain, pixels, body.size).destination,
-    body,
-  );
+  return Alignment.center.inscribe(applyBoxFit(BoxFit.contain, pixels, body.size).destination, body);
 }
 
-Widget studyImageViewport({
-  required Widget child,
-  bool drawing = false,
-  Key? key,
-}) => InteractiveViewer(
-  key: key,
-  maxScale: 12,
-  panEnabled: !drawing,
-  scaleEnabled: !drawing,
-  child: child,
-);
+Widget studyImageViewport({required Widget child, bool drawing = false, Key? key}) =>
+    InteractiveViewer(key: key, maxScale: 12, panEnabled: !drawing, scaleEnabled: !drawing, child: child);
 
 class StudyImageReader extends StatefulWidget {
   const StudyImageReader({
@@ -124,10 +116,7 @@ class _StudyImageReaderState extends State<StudyImageReader> {
     if (!(Offset.zero & size).contains(at)) return;
     final card = widget.card;
     final world = card.mapWorld(
-      Offset(
-        paper.left + at.dx * paper.width / size.width,
-        paper.top + at.dy * paper.height / size.height,
-      ),
+      Offset(paper.left + at.dx * paper.width / size.width, paper.top + at.dy * paper.height / size.height),
       card.rotation + card.quarterTurns * math.pi / 2,
     );
     if (_points.isNotEmpty && (_points.last.p - world).distanceSquared < .01) {
@@ -194,11 +183,7 @@ class _StudyImageReaderState extends State<StudyImageReader> {
       children: [
         LayoutBuilder(
           builder: (context, box) {
-            final size = applyBoxFit(
-              BoxFit.contain,
-              pixels,
-              box.biggest,
-            ).destination;
+            final size = applyBoxFit(BoxFit.contain, pixels, box.biggest).destination;
             return studyImageViewport(
               key: const ValueKey('study-image-zoom'),
               drawing: _drawing,
@@ -211,17 +196,11 @@ class _StudyImageReaderState extends State<StudyImageReader> {
                     onPointerMove: (e) => _sample(e, size, paper),
                     onPointerUp: (e) => _finish(e.pointer),
                     onPointerCancel: (e) => _finish(e.pointer, cancel: true),
-                    child: CustomPaint(
-                      foregroundPainter: _ImageInk(
-                        widget,
-                        paper,
-                        _points,
-                        _paint,
-                      ),
-                      child: RawImage(
-                        image: image,
-                        fit: BoxFit.fill,
-                        filterQuality: FilterQuality.high,
+                    child: ColoredBox(
+                      color: Colors.white,
+                      child: CustomPaint(
+                        foregroundPainter: _ImageInk(widget, paper, _points, _paint),
+                        child: RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.high),
                       ),
                     ),
                   ),
@@ -231,27 +210,29 @@ class _StudyImageReaderState extends State<StudyImageReader> {
           },
         ),
         Positioned(
-          top: 8,
-          right: 8,
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-            shape: const StadiumBorder(),
+          top: Space.sm,
+          right: Space.sm,
+          child: GlassSurface(
+            radius: Corners.full,
+            depth: GlassDepth.float,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
                   key: const ValueKey('study-image-annotate'),
                   tooltip: l10n.studyImageAnnotate,
+                  style: canvasToolFeedback(context),
+                  iconSize: 18,
                   icon: const Icon(Icons.draw_outlined),
                   isSelected: _drawing,
-                  onPressed:
-                      !d.editable(widget.card.layer) ||
-                          !d.editable(d.activeLayer)
+                  onPressed: !d.editable(widget.card.layer) || !d.editable(d.activeLayer)
                       ? null
                       : () => setState(() => _drawing = !_drawing),
                 ),
                 IconButton(
                   tooltip: l10n.commonUndo,
+                  style: canvasToolFeedback(context),
+                  iconSize: 18,
                   icon: const Icon(Icons.undo),
                   onPressed: d.canUndo ? d.undo : null,
                 ),
@@ -265,8 +246,7 @@ class _StudyImageReaderState extends State<StudyImageReader> {
 }
 
 class _ImageInk extends CustomPainter {
-  _ImageInk(this.reader, this.paper, this.draft, Listenable repaint)
-    : super(repaint: repaint);
+  _ImageInk(this.reader, this.paper, this.draft, Listenable repaint) : super(repaint: repaint);
   final StudyImageReader reader;
   final Rect paper;
   final List<InkPoint> draft;
@@ -280,8 +260,7 @@ class _ImageInk extends CustomPainter {
     canvas.rotate(-card.rotation - card.quarterTurns * math.pi / 2);
     canvas.translate(-center.dx, -center.dy);
     for (final stroke in reader.document.inkOnCard(card.id)) {
-      if (reader.document.visible(stroke.layer) &&
-          (stroke.page == 0 || stroke.page == card.page)) {
+      if (reader.document.visible(stroke.layer) && (stroke.page == 0 || stroke.page == card.page)) {
         stroke.paint(canvas);
       }
     }

@@ -74,6 +74,7 @@ Future<void> allowImages(WidgetTester t) async {
 }
 
 Future<void> send(WidgetTester t, SelectionApi api) async {
+  await t.pump();
   await t.tap(find.byTooltip('发送问题'));
   await t.pump();
   await t.pump(const Duration(milliseconds: 400));

@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:flutter/material.dart';
 
 import '../../core/format.dart';
@@ -274,7 +275,7 @@ class _TaskEditorState extends State<_TaskEditor> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _error = '$e';
+        _error = errorText(e);
       });
     }
   }

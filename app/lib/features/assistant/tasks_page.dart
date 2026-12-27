@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -138,7 +139,7 @@ class _TasksPageState extends State<TasksPage> {
       await _call('PUT', '/agent/tasks/${t['id']}', {'enabled': on});
       _load();
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     }
   }
 
@@ -634,7 +635,7 @@ class _TaskDetailViewState extends State<TaskDetailView> {
       await action();
       if (mounted && done != null) showToast(context, done);
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     }
     await _load();
     widget.onChanged?.call();
@@ -658,7 +659,7 @@ class _TaskDetailViewState extends State<TaskDetailView> {
       widget.onDeleted?.call();
       widget.onChanged?.call();
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     }
   }
 

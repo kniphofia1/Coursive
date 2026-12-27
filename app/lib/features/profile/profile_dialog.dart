@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -42,7 +43,7 @@ class _ProfileDialogState extends State<_ProfileDialog> {
     try {
       await context.read<UserProfile>().setFile(f.path);
     } catch (e) {
-      if (mounted) showToast(context, l10n.profileImageFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.profileImageFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 

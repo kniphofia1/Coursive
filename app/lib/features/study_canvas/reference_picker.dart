@@ -9,6 +9,9 @@ import '../player/lecture_player.dart';
 import '../../core/study_reference.dart';
 import '../../l10n/l10n.dart';
 import '../../widgets/markdown_editing.dart';
+import '../../theme/glass.dart';
+import '../../theme/tokens.dart';
+import 'canvas_search_panel.dart';
 import 'study_document.dart';
 import 'study_transform.dart';
 
@@ -66,6 +69,7 @@ Future<MarkdownLink?> pickReference(
   LecturePlayer? player,
   Map<String, int> videoTimes = const {},
   bool draggable = true,
+  bool canvasOnly = false,
 }) {
   // Popping a dialog route cancels every active pointer, including a drag
   // that needs to continue into the editor. Use a dismissible overlay instead.
@@ -93,16 +97,17 @@ Future<MarkdownLink?> pickReference(
 
   history = LocalHistoryEntry(onRemove: remove, impliesAppBarDismissal: false);
   entry = OverlayEntry(
-    builder: (_) => Stack(
+    builder: (context) => Stack(
       children: [
-        ModalBarrier(color: Colors.black54, dismissible: true, onDismiss: () => choose(null)),
+        ModalBarrier(
+          color: Theme.of(context).colorScheme.scrim.withValues(alpha: .4),
+          dismissible: true,
+          onDismiss: () => choose(null),
+        ),
         SafeArea(
           child: FocusScope(
             autofocus: true,
-            child: CallbackShortcuts(
-              bindings: {const SingleActivator(LogicalKeyboardKey.escape): () => choose(null)},
-              child: _Picker(api, doc, canvas, playheadMs, player, videoTimes, draggable, choose),
-            ),
+            child: _Picker(api, doc, canvas, playheadMs, player, videoTimes, draggable, canvasOnly, choose),
           ),
         ),
       ],
@@ -125,14 +130,18 @@ class ReferenceHandle extends StatelessWidget {
     rootOverlay: true,
     dragAnchorStrategy: pointerDragAnchorStrategy,
     onDragStarted: onStart,
-    feedback: Material(
-      elevation: 3,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(padding: const EdgeInsets.all(8), child: Text(link.label.characters.take(36).toString())),
+    feedback: GlassSurface(
+      depth: GlassDepth.float,
+      radius: Corners.md,
+      padding: const EdgeInsets.all(Space.sm),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .7),
+        child: Text(link.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
     ),
     child: Tooltip(
       message: l10n.mdDrag,
-      child: const Padding(padding: EdgeInsets.all(6), child: Icon(Icons.add_link, size: 18)),
+      child: const Padding(padding: EdgeInsets.all(Space.sm), child: Icon(Icons.add_link, size: 18)),
     ),
   );
 }
@@ -146,6 +155,7 @@ class _Picker extends StatefulWidget {
     this.player,
     this.videoTimes,
     this.draggable,
+    this.canvasOnly,
     this.close,
   );
   final Api api;
@@ -154,83 +164,138 @@ class _Picker extends StatefulWidget {
   final int playheadMs;
   final LecturePlayer? player;
   final Map<String, int> videoTimes;
-  final bool draggable;
+  final bool draggable, canvasOnly;
   final ValueChanged<MarkdownLink?> close;
   @override
   State<_Picker> createState() => _PickerState();
 }
 
-class _PickerState extends State<_Picker> {
-  final remote = <String, List<StudyCard>>{};
-  List<Map> rows = [], hits = [];
-  MarkdownLink hitLink(Map h) =>
-      MarkdownLink(h['title'] ?? h['card_id'], CanvasRef(h['canvas_id'], h['card_id']).external.toString());
-  Future<void> search(int token) async {
-    if (query.isEmpty) return;
-    try {
-      final all = await widget.api.unifiedSearch(query, canvasId: widget.canvas) as List;
-      if (!mounted || token != generation) return;
-      setState(
-        () => hits = all
-            .whereType<Map>()
-            .where((h) => h['kind'] == 'card' && h['canvas_id'] != widget.canvas && h['card_id'] is String)
-            .toList(),
-      );
-    } catch (_) {
-      /* Local references remain available offline. */
-    }
-  }
+/// Keep the state of each request independent. In particular paging through
+/// canvas titles must not invalidate a slower full-text search.
+class _Results<T> {
+  bool loading = true, failed = false;
+  List<T> rows = [];
+  String get status => loading
+      ? l10n.commonLoading
+      : !failed && rows.isEmpty
+      ? l10n.readerNoMatches
+      : '';
+}
 
-  MarkdownLink? clip;
-  Timer? delay;
-  String query = '';
-  int generation = 0;
-  bool more = false, failed = false;
+class _PickerState extends State<_Picker> {
+  final _clipboard = _Results<MarkdownLink>();
+  final _expanded = <String, _Results<StudyCard>>{};
+  var _canvases = _Results<Map>();
+  var _hits = _Results<Map>();
+  Timer? _delay;
+  String _query = '';
+  int _offset = 0;
+  bool _more = false;
+
   @override
   void initState() {
     super.initState();
-    fetch();
-    Clipboard.getData(Clipboard.kTextPlain).then((data) {
-      if (mounted) setState(() => clip = MarkdownLink.clipboard(data?.text));
-    });
-  }
-
-  Future<void> fetch({bool next = false}) async {
-    final token = ++generation;
-    if (!next) unawaited(search(token));
-    try {
-      final raw = await widget.api.listCanvases(query: query, limit: 40, offset: next ? rows.length : 0) as List;
-      if (!mounted || generation != token) return;
-      setState(() {
-        failed = false;
-        more = raw.length == 40;
-        rows = [if (next) ...rows, ...raw.whereType<Map>()];
-      });
-    } catch (_) {
-      if (mounted && token == generation) setState(() => failed = true);
-    }
-  }
-
-  Future<void> load(String id) async {
-    if (remote.containsKey(id)) return;
-    try {
-      final raw = await widget.api.studyCanvas(id);
-      if (!mounted) return;
-      final doc = StudyDocument.fromJson(raw);
-      setState(() => remote[id] = doc.cards.where((c) => doc.visible(c.layer)).toList());
-      doc.dispose();
-    } catch (_) {
-      if (mounted) setState(() => failed = true);
-    }
+    _readClipboard();
+    _listCanvases();
   }
 
   @override
   void dispose() {
-    delay?.cancel();
+    _delay?.cancel();
     super.dispose();
   }
 
-  void choose(MarkdownLink link) => widget.close(link);
+  void _search(String input) {
+    _delay?.cancel();
+    setState(() {
+      _query = input.trim();
+      _canvases = _Results<Map>();
+      _hits = _Results<Map>();
+      _expanded.clear();
+      _offset = 0;
+      _more = false;
+    });
+    _delay = Timer(Motion.short3, () {
+      if (_query.isNotEmpty) _findCards();
+      _listCanvases();
+    });
+  }
+
+  Future<void> _load<T>(_Results<T> target, Future<List<T>> Function() request) async {
+    if (!target.loading) {
+      setState(() {
+        target.loading = true;
+        target.failed = false;
+      });
+    }
+    try {
+      final rows = await request();
+      if (!mounted) return;
+      setState(() {
+        target.rows = rows;
+        target.loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        target.loading = false;
+        target.failed = true;
+      });
+    }
+  }
+
+  void _readClipboard() => _load(_clipboard, () async {
+    final text = await Clipboard.getData(Clipboard.kTextPlain);
+    final link = MarkdownLink.clipboard(text?.text);
+    return [if (link != null && (!widget.canvasOnly || CoursiveRef.parse(link.url) is CanvasRef)) link];
+  });
+
+  void _findCards() => _load(_hits, () async {
+    final raw = await widget.api.unifiedSearch(_query, canvasId: widget.canvas) as List;
+    final seen = <(String, String)>{};
+    return [
+      for (final row in raw.whereType<Map>())
+        if (row case {'kind': 'card', 'canvas_id': String id, 'card_id': String card})
+          if (id != widget.canvas && id.isNotEmpty && card.isNotEmpty && seen.add((id, card))) row,
+    ];
+  });
+
+  void _listCanvases() {
+    final target = _canvases;
+    _load(target, () async {
+      const pageSize = 40;
+      final raw = await widget.api.listCanvases(query: _query, limit: pageSize, offset: _offset) as List;
+      if (target != _canvases) return [];
+      _more = raw.length == pageSize;
+      _offset += raw.length;
+      final ids = {widget.canvas, for (final row in target.rows) row['id']};
+      return [
+        ...target.rows,
+        for (final row in raw.whereType<Map>())
+          if (row['id'] case String id when id.isNotEmpty && ids.add(id)) row,
+      ];
+    });
+  }
+
+  void _toggleCanvas(String id) {
+    if (_expanded.containsKey(id)) {
+      setState(() => _expanded.remove(id));
+      return;
+    }
+    setState(() => _expanded[id] = _Results<StudyCard>());
+    _loadCanvas(id);
+  }
+
+  void _loadCanvas(String id) => _load(_expanded[id]!, () async {
+    final raw = await widget.api.studyCanvas(id);
+    final doc = StudyDocument.fromJson(raw);
+    try {
+      return doc.cards.where((c) => doc.visible(c.layer)).toList();
+    } finally {
+      doc.dispose();
+    }
+  });
+
   Widget? drag(MarkdownLink link) => widget.draggable ? ReferenceHandle(link, onStart: () => widget.close(null)) : null;
   MarkdownLink forCard(String canvas, StudyCard c) => cardLink(
     canvas,
@@ -238,13 +303,16 @@ class _PickerState extends State<_Picker> {
     ms: canvas != widget.canvas ? 0 : widget.videoTimes[c.id] ?? (c.type == 'lecture' ? widget.playheadMs : 0),
   );
 
-  Widget thumbnail(String url) => Image.network(
-    url,
-    width: 54,
-    height: 40,
-    cacheWidth: 108,
-    fit: BoxFit.cover,
-    errorBuilder: (_, _, _) => const Icon(Icons.image_not_supported_outlined),
+  Widget thumbnail(String url) => ClipRRect(
+    borderRadius: Corners.all(Corners.sm),
+    child: Image.network(
+      url,
+      width: 44,
+      height: 32,
+      cacheWidth: 88,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => const Icon(Icons.image_not_supported_outlined, size: 18),
+    ),
   );
 
   // Use the lecture player's existing cache and authorized image loader.
@@ -276,239 +344,232 @@ class _PickerState extends State<_Picker> {
     }
   }
 
-  Widget tile(StudyCard c, String canvas) {
+  CanvasSearchEntry _card(StudyCard c, String canvas) {
     final link = forCard(canvas, c);
-    final pdf = ['pdf', 'pdfdoc'].contains(c.type), media = ['video', 'lecture', 'audio'].contains(c.type);
-    return ListTile(
-      leading: c.type == 'image' && c.path.isNotEmpty
-          ? thumbnail(widget.api.fileUrl(c.path))
-          : Icon(
-              pdf
-                  ? Icons.picture_as_pdf
-                  : media
-                  ? Icons.play_circle_outline
-                  : Icons.article_outlined,
-            ),
-      title: Text(link.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      onTap: () => choose(link),
-      trailing: pdf || media
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 86,
-                  child: TextField(
-                    key: ValueKey('$canvas/${c.id}'),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: InputDecoration(hintText: pdf ? l10n.mdPage : l10n.mdSecond, isDense: true),
-                    onSubmitted: (value) {
-                      final n = int.tryParse(value);
-                      if (n == null ||
-                          n < 0 ||
-                          (media && n > 604800) ||
-                          (pdf &&
-                              (n == 0 ||
-                                  n > 5000 ||
-                                  c.pageCount > 0 && n > c.pageCount ||
-                                  c.type == 'pdf' && n != c.page))) {
-                        return;
-                      }
-                      choose(cardLink(canvas, c, page: n, ms: n * 1000));
-                    },
-                  ),
+    final pdf = c.type == 'pdf' || c.type == 'pdfdoc';
+    final media = ['video', 'lecture', 'audio'].contains(c.type);
+    return CanvasSearchEntry(
+      'card/${Uri.encodeComponent(canvas)}/${c.id}',
+      link.label,
+      pdf
+          ? Icons.picture_as_pdf_outlined
+          : media
+          ? Icons.play_circle_outline
+          : Icons.article_outlined,
+      () => widget.close(link),
+      leading: c.type == 'image' && c.path.isNotEmpty ? (_) => thumbnail(widget.api.fileUrl(c.path)) : null,
+      trailing: (_) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (pdf || media)
+            SizedBox(
+              width: 88,
+              child: TextField(
+                key: ValueKey('$canvas/${c.id}'),
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: Theme.of(context).textTheme.bodySmall,
+                decoration: InputDecoration(
+                  contentPadding: const EdgeInsets.all(Space.sm),
+                  hintText: pdf ? l10n.mdPage : l10n.mdSecond,
+                  isDense: true,
                 ),
-                ?drag(link),
-              ],
-            )
-          : drag(link),
+                onSubmitted: (value) {
+                  final n = int.tryParse(value);
+                  if (n == null ||
+                      n < 0 ||
+                      (media && n > 604800) ||
+                      (pdf &&
+                          (n == 0 ||
+                              n > 5000 ||
+                              c.pageCount > 0 && n > c.pageCount ||
+                              c.type == 'pdf' && n != c.page))) {
+                    return;
+                  }
+                  widget.close(cardLink(canvas, c, page: n, ms: n * 1000));
+                },
+              ),
+            ),
+          ?drag(link),
+        ],
+      ),
     );
+  }
+
+  Iterable<CanvasSearchEntry> _otherCanvases() sync* {
+    if (_query.isNotEmpty) {
+      yield CanvasSearchEntry.header(l10n.canvasSearchCards, _hits.status);
+      for (final h in _hits.rows) {
+        final link = MarkdownLink(
+          h['title'] ?? h['card_id'],
+          CanvasRef(h['canvas_id'], h['card_id']).external.toString(),
+        );
+        yield CanvasSearchEntry(
+          'hit/${link.url}',
+          link.label,
+          Icons.article_outlined,
+          () => widget.close(link),
+          detail: h['canvas_title'] ?? '',
+          trailing: (_) => drag(link) ?? const SizedBox.shrink(),
+        );
+      }
+      if (_hits.failed) yield CanvasSearchEntry.retry('cards', _findCards);
+    }
+
+    yield CanvasSearchEntry.header(l10n.canvasSearchOther, _canvases.status);
+    for (final row in _canvases.rows) {
+      final id = row['id'] as String;
+      final contents = _expanded[id];
+      yield CanvasSearchEntry(
+        'canvas/$id',
+        row['title'] ?? id,
+        Icons.dashboard_outlined,
+        () => _toggleCanvas(id),
+        detail: contents?.status ?? '',
+        trailing: (_) => Icon(contents == null ? Icons.expand_more_rounded : Icons.expand_less_rounded, size: 18),
+      );
+      if (contents == null) continue;
+      if (contents.failed) yield CanvasSearchEntry.retry('canvas/$id', () => _loadCanvas(id));
+      for (final card in contents.rows) {
+        yield _card(card, id);
+      }
+    }
+    if (_canvases.failed) {
+      yield CanvasSearchEntry.retry('canvases', _listCanvases);
+    } else if (_more && !_canvases.loading) {
+      yield CanvasSearchEntry('more', l10n.studySelectionMore, Icons.expand_more_rounded, _listCanvases);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final lessons = lectureItems().where((e) => e.link.label.toLowerCase().contains(query.toLowerCase())).toList();
-    final local =
-        widget.doc?.cards
-            .where(
-              (c) =>
-                  widget.doc!.visible(c.layer) &&
-                  [c.title, c.headerTitle, c.text, c.type].any((v) => v.toLowerCase().contains(query.toLowerCase())),
-            )
-            .toList() ??
-        [];
-    return AlertDialog(
-      title: Text(l10n.mdReference),
-      content: SizedBox(
-        width: 480,
-        height: 420,
-        child: Column(
-          children: [
-            TextField(
-              autofocus: true,
-              decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: l10n.mdReferenceSearch),
-              onChanged: (v) {
-                delay?.cancel();
-                generation++;
-                setState(() {
-                  query = v.trim();
-                  hits = [];
-                });
-                delay = Timer(const Duration(milliseconds: 180), fetch);
-              },
-              onSubmitted: (_) {
-                if (local.isNotEmpty) {
-                  choose(forCard(widget.canvas, local.first));
-                  return;
-                }
-                if (lessons.isNotEmpty) {
-                  choose(lessons.first.link);
-                  return;
-                }
-                if (hits.isNotEmpty) {
-                  choose(hitLink(hits.first));
-                  return;
-                }
-                for (final entry in remote.entries) {
-                  for (final c in entry.value) {
-                    if (cardLink(entry.key, c).label.toLowerCase().contains(query.toLowerCase())) {
-                      choose(cardLink(entry.key, c));
-                      return;
-                    }
-                  }
-                }
-              },
+    final needle = _query.toLowerCase();
+    bool matches(String value) => value.toLowerCase().contains(needle);
+    final local = widget.doc?.cards.where(
+      (c) => widget.doc!.visible(c.layer) && [c.title, c.headerTitle, c.text, c.type].any(matches),
+    );
+    final lessons = lectureItems().indexed.where((pair) => matches(pair.$2.link.label));
+    final clip = _clipboard.rows.where((link) => matches(link.label)).firstOrNull;
+    return CanvasSearchPanel(
+      fieldKey: const ValueKey('canvas-reference-search'),
+      hint: l10n.mdReferenceSearch,
+      action: widget.canvasOnly ? l10n.commonChoose : l10n.canvasSearchInsert,
+      onClose: () => widget.close(null),
+      onQuery: _search,
+      entries: [
+        if (local != null) ...[
+          CanvasSearchEntry.header(l10n.canvasSearchHere, local.isEmpty ? l10n.readerNoMatches : ''),
+          for (final card in local) _card(card, widget.canvas),
+        ],
+        if (!widget.canvasOnly && widget.player != null) ...[
+          CanvasSearchEntry.header(l10n.canvasSearchLessons, lessons.isEmpty ? l10n.readerNoMatches : ''),
+          for (final (index, lesson) in lessons)
+            CanvasSearchEntry(
+              'lesson/$index',
+              lesson.link.label,
+              Icons.bookmark_outline,
+              () => widget.close(lesson.link),
+              leading: lesson.thumbnail == null ? null : (_) => thumbnail(lesson.thumbnail!()),
+              trailing: widget.draggable ? (_) => drag(lesson.link)! : null,
             ),
-            if (clip != null)
-              ListTile(
-                leading: const Icon(Icons.content_paste),
-                title: Text(l10n.mdPasteRef),
-                onTap: () => choose(clip!),
-              ),
-            Expanded(
-              child: ListView.builder(
-                itemCount: local.length + rows.length + hits.length + lessons.length + 1,
-                itemBuilder: (_, i) {
-                  if (i < local.length) return tile(local[i], widget.canvas);
-                  if (i < local.length + lessons.length) {
-                    final entry = lessons[i - local.length];
-                    return ListTile(
-                      leading: entry.thumbnail == null
-                          ? const Icon(Icons.bookmark_border)
-                          : thumbnail(entry.thumbnail!()),
-                      title: Text(entry.link.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      trailing: drag(entry.link),
-                      onTap: () => choose(entry.link),
-                    );
-                  }
-                  i -= lessons.length;
-                  if (i < local.length + hits.length) {
-                    final h = hits[i - local.length];
-                    return ListTile(
-                      leading: const Icon(Icons.dashboard_outlined),
-                      title: Text(hitLink(h).label),
-                      subtitle: Text(h['canvas_title'] ?? ''),
-                      trailing: drag(hitLink(h)),
-                      onTap: () => choose(hitLink(h)),
-                    );
-                  }
-                  i -= hits.length;
-                  if (i == local.length + rows.length) {
-                    return more || failed
-                        ? TextButton(
-                            onPressed: () => fetch(next: !failed),
-                            child: Text(failed ? l10n.commonRetry : l10n.studySelectionMore),
-                          )
-                        : const SizedBox.shrink();
-                  }
-                  final row = rows[i - local.length], id = row['id'] as String;
-                  if (id == widget.canvas) return const SizedBox.shrink();
-                  return ExpansionTile(
-                    key: PageStorageKey(id),
-                    title: Text(row['title'] ?? id),
-                    onExpansionChanged: (open) {
-                      if (open) load(id);
-                    },
-                    children: [
-                      if (!remote.containsKey(id) && !failed) const LinearProgressIndicator(),
-                      for (final c in remote[id] ?? const <StudyCard>[]) tile(c, id),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
+        ],
+        ..._otherCanvases(),
+        CanvasSearchEntry.header(
+          l10n.canvasSearchClipboard,
+          _clipboard.loading
+              ? l10n.commonLoading
+              : clip == null && !_clipboard.failed
+              ? l10n.canvasSearchNoLink
+              : '',
         ),
-      ),
+        if (_clipboard.failed) CanvasSearchEntry.retry('clipboard', _readClipboard),
+        if (clip != null)
+          CanvasSearchEntry('clipboard', clip.label, Icons.content_paste_rounded, () => widget.close(clip)),
+      ],
     );
   }
 }
 
+enum _RefAction { jump, rename, rebind, copy, unlink }
+
 Future<String?> editReference(
   BuildContext context,
   MarkdownLink entry,
+  Offset anchor,
   VoidCallback jump,
   Future<MarkdownLink?> Function() pick,
 ) async {
-  var label = entry.label, url = entry.url;
-  return showDialog<String>(
+  final overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+  final point = overlay.globalToLocal(anchor);
+  final action = await showMenu<_RefAction>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, update) => AlertDialog(
-        title: Text(l10n.mdReference),
-        content: SizedBox(
-          width: 380,
-          child: Column(
+    position: RelativeRect.fromRect(point & Size.zero, Offset.zero & overlay.size),
+    elevation: 0,
+    color: Theme.of(context).colorScheme.surfaceContainerHigh,
+    shape: RoundedSuperellipseBorder(
+      borderRadius: Corners.all(Corners.lg),
+      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+    ),
+    items: [
+      for (final (value, icon, title) in [
+        (_RefAction.jump, Icons.open_in_new_rounded, l10n.mdJump),
+        (_RefAction.rename, Icons.edit_outlined, l10n.commonRename),
+        (_RefAction.rebind, Icons.link_rounded, l10n.mdTarget),
+        (_RefAction.copy, Icons.copy_rounded, l10n.mdCopy),
+        (_RefAction.unlink, Icons.link_off_rounded, l10n.mdUnlink),
+      ])
+        PopupMenuItem(
+          value: value,
+          height: 44,
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextFormField(
-                initialValue: label,
-                onChanged: (value) => label = value,
-                decoration: InputDecoration(labelText: l10n.mdLabel),
-              ),
-              ListTile(
-                leading: const Icon(Icons.open_in_new),
-                title: Text(l10n.mdJump),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  jump();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.link),
-                title: Text(l10n.mdTarget),
-                subtitle: Text(Uri.tryParse(url)?.host ?? '', maxLines: 1),
-                onTap: () async {
-                  final replacement = await pick();
-                  if (ctx.mounted && replacement != null) update(() => url = replacement.url);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.copy),
-                title: Text(l10n.mdCopy),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(text: url));
-                  Navigator.pop(ctx);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.link_off),
-                title: Text(l10n.mdUnlink),
-                onTap: () => Navigator.pop(ctx, label),
-              ),
+              Icon(icon, size: 16),
+              const SizedBox(width: Space.md),
+              Flexible(child: Text(title, style: Theme.of(context).textTheme.bodyMedium)),
             ],
           ),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-          FilledButton(
-            onPressed: () {
-              if (label.trim().isNotEmpty) Navigator.pop(ctx, MarkdownLink(label, url).source);
-            },
-            child: Text(l10n.commonSave),
-          ),
-        ],
-      ),
-    ),
+    ],
   );
+  if (!context.mounted || action == null) return null;
+  switch (action) {
+    case _RefAction.jump:
+      jump();
+      return null;
+    case _RefAction.copy:
+      await Clipboard.setData(ClipboardData(text: entry.url));
+      return null;
+    case _RefAction.unlink:
+      return entry.label;
+    case _RefAction.rebind:
+      final next = await pick();
+      return next == null ? null : MarkdownLink(entry.label, next.url).source;
+    case _RefAction.rename:
+      var label = entry.label;
+      return showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, update) {
+            void save() {
+              if (label.isNotEmpty) Navigator.pop(ctx, MarkdownLink(label, entry.url).source);
+            }
+
+            return AlertDialog(
+              title: Text(l10n.mdLabel),
+              content: TextFormField(
+                autofocus: true,
+                initialValue: label,
+                onChanged: (value) => update(() => label = value.trim()),
+                onFieldSubmitted: (_) => save(),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
+                FilledButton(onPressed: label.isEmpty ? null : save, child: Text(l10n.commonSave)),
+              ],
+            );
+          },
+        ),
+      );
+  }
 }

@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -71,7 +72,7 @@ class _ObsidianPageState extends State<ObsidianPage> {
       await _save(_vault.text.trim(), _folder.text.trim());
       if (!quiet && mounted) showToast(context, l10n.commonSaved, kind: ToastKind.success);
     } catch (e) {
-      if (mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 
@@ -94,7 +95,7 @@ class _ObsidianPageState extends State<ObsidianPage> {
       if (r['vault'] != true) parts.add(l10n.obsidianNotVault);
       showToast(context, parts.join(l10n.listSemicolon));
     } catch (e) {
-      if (mounted) showToast(context, l10n.commonExportFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.commonExportFailed(errorText(e)), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -124,7 +125,7 @@ class _ObsidianPageState extends State<ObsidianPage> {
       if (!mounted) return;
       showToast(context, r.exitCode == 0 ? l10n.linkRegistered : l10n.linkRegisterPartial(name, r.stderr), kind: r.exitCode == 0 ? ToastKind.success : ToastKind.warning);
     } catch (e) {
-      if (mounted) showToast(context, l10n.linkRegisterFailed(e), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.linkRegisterFailed(errorText(e)), kind: ToastKind.error);
     }
   }
 
@@ -141,7 +142,6 @@ class _ObsidianPageState extends State<ObsidianPage> {
         return SettingsSubpage(title: 'Obsidian', children: [
           IntegrationHeader(
             mark: const BrandMark('assets/brands/obsidian.svg', size: 56),
-            title: 'Obsidian',
             on: vault.isNotEmpty,
             status: vault.isEmpty ? l10n.obsidianNoVault : l10n.obsidianStatus(p.basename(vault), auto ? l10n.commonAutoSuffix : ''),
             body: l10n.obsidianBody,
@@ -176,7 +176,7 @@ class _ObsidianPageState extends State<ObsidianPage> {
                 try {
                   await widget.settings.put('obsidian.mermaid', on);
                 } catch (e) {
-                  if (context.mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+                  if (context.mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
                 }
               },
             ),
@@ -189,7 +189,7 @@ class _ObsidianPageState extends State<ObsidianPage> {
                 try {
                   await widget.settings.put('obsidian.auto', on);
                 } catch (e) {
-                  if (context.mounted) showToast(context, l10n.commonSaveFailed(e), kind: ToastKind.error);
+                  if (context.mounted) showToast(context, l10n.commonSaveFailed(errorText(e)), kind: ToastKind.error);
                 }
               },
             ),

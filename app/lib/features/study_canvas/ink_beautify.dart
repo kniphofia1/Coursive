@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'dart:convert';
 import 'dart:ui';
 
-import 'study_geometry.dart';
 import 'study_ink.dart';
 
 enum InkStyle {
@@ -30,14 +29,14 @@ class InkBeautifyItem {
   final Rect bounds;
   final int color;
   final List<String> uncertainSpans;
-  InkBeautifyItem copy({String? correction, bool? sketch, Rect? bounds, int? color}) => InkBeautifyItem(
+  InkBeautifyItem copy({Rect? bounds, int? color}) => InkBeautifyItem(
     kind,
     bounds ?? this.bounds,
     color ?? this.color,
-    text: correction ?? text,
+    text: text,
     shape: shape,
-    sketch: sketch ?? this.sketch,
-    uncertainSpans: correction == null ? uncertainSpans : const [],
+    sketch: sketch,
+    uncertainSpans: uncertainSpans,
   );
   Map<String, dynamic> json() => {
     'kind': kind,
@@ -51,8 +50,8 @@ class InkBeautifyItem {
   };
 }
 
-/// One independently reversible group per semantic block. Recompute geometry
-/// from the actual samples, including after loading a synchronized document.
+/// Compatibility only. Keep version-10 annotations on a round trip while
+/// their sources survive. They never control rendering or selection.
 class InkBeautifyGroup {
   const InkBeautifyGroup(
     this.id,
@@ -70,29 +69,28 @@ class InkBeautifyGroup {
   final InkStyle mode;
   final bool original;
   final InkBeautifyItem item;
-  InkBeautifyGroup copy({
-    InkStyle? mode,
-    String? fontFamily,
-    bool? original,
-    InkBeautifyItem? item,
-    String? layer,
-  }) => InkBeautifyGroup(
-    id,
-    layer ?? layerId,
-    space,
-    sourceStrokeIds,
-    item ?? this.item,
-    mode: mode ?? this.mode,
-    fontFamily: fontFamily ?? this.fontFamily,
-    original: original ?? this.original,
-  );
+  InkBeautifyGroup copy({InkBeautifyItem? item, String? layer}) =>
+      InkBeautifyGroup(
+        id,
+        layer ?? layerId,
+        space,
+        sourceStrokeIds,
+        item ?? this.item,
+        mode: mode,
+        fontFamily: fontFamily,
+        original: original,
+      );
   static Rect box(Iterable<StudyStroke> strokes) =>
       strokes.map((s) => s.bounds).reduce((a, b) => a.expandToInclude(b));
 
-  static InkBeautifyGroup parse(Map row, Map<String, StudyStroke> strokes, {bool persisted = false}) {
+  static InkBeautifyGroup parse(Map row, Map<String, StudyStroke> strokes) {
     final ids = List<String>.unmodifiable(row['sourceStrokeIds'] as List);
-    if (ids.isEmpty || ids.length > 1500 || ids.toSet().length != ids.length) throw const FormatException();
-    final sources = [for (final id in ids) strokes[id] ?? (throw const FormatException())];
+    if (ids.isEmpty || ids.length > 1500 || ids.toSet().length != ids.length) {
+      throw const FormatException();
+    }
+    final sources = [
+      for (final id in ids) strokes[id] ?? (throw const FormatException()),
+    ];
     final s = sources.first;
     if (sources.any(
       (v) =>
@@ -105,28 +103,38 @@ class InkBeautifyGroup {
     )) {
       throw const FormatException();
     }
-    final block = persisted ? (row['blocks'] as List).single as Map : row;
+    final block = (row['blocks'] as List).single as Map;
     final kind = block['kind'] as String;
     final text = block['text'] as String? ?? '';
     final shape = block['shape'] as String? ?? '';
-    final uncertain = List<String>.unmodifiable(block['uncertainSpans'] as List? ?? []);
+    final uncertain = List<String>.unmodifiable(
+      block['uncertainSpans'] as List? ?? [],
+    );
     final font = row['fontFamily'] as String? ?? 'lxgw';
     if (!{'lxgw', 'caveat', 'excalifont'}.contains(font) ||
         !{'text', 'math', 'shape', 'keep_raw'}.contains(kind) ||
         (kind == 'shape'
-            ? !{'arrow', 'line', 'circle', 'ellipse', 'rectangle'}.contains(shape)
+            ? !{
+                'arrow',
+                'line',
+                'circle',
+                'ellipse',
+                'rectangle',
+              }.contains(shape)
             : shape.isNotEmpty) ||
         (kind == 'text' || kind == 'math'
             ? text.trim().isEmpty && row['mode'] != 'aligned_ink'
             : text.isNotEmpty) ||
         utf8.encode(text).length > 8192 ||
         uncertain.length > 64 ||
-        uncertain.any((v) => v.isEmpty || !text.contains(v) || utf8.encode(v).length > 256) ||
-        persisted && (row['layerId'] != s.layer || row['space'] != s.space.wire)) {
+        uncertain.any(
+          (v) => v.isEmpty || !text.contains(v) || utf8.encode(v).length > 256,
+        ) ||
+        (row['layerId'] != s.layer || row['space'] != s.space.wire)) {
       throw const FormatException();
     }
     return InkBeautifyGroup(
-      persisted ? row['id'] as String : studyId(),
+      row['id'] as String,
       s.layer,
       s.space,
       ids,
@@ -140,7 +148,7 @@ class InkBeautifyGroup {
         uncertainSpans: uncertain,
       ),
       fontFamily: font,
-      mode: persisted ? InkStyle.values.firstWhere((m) => m.wire == row['mode']) : InkStyle.handwritten,
+      mode: InkStyle.values.firstWhere((m) => m.wire == row['mode']),
       original: row['original'] == true,
     );
   }
@@ -159,83 +167,16 @@ class InkBeautifyGroup {
 
 typedef InkLookup = StudyStroke? Function(String);
 
-/// Preview lives outside history, recovery drafts and synchronization.
 class InkReview {
-  List<InkBeautifyGroup> _saved = const [];
-  List<InkBeautifyGroup> get saved => _saved;
-  set saved(List<InkBeautifyGroup> value) {
-    _saved = List.unmodifiable(value);
-    _index();
-  }
-
-  bool original = false, compare = false;
-  List<InkBeautifyGroup>? preview;
-  bool busy = false;
+  List<InkBeautifyGroup> saved = const [];
   void Function()? cancel;
-  Map<String, StudyStroke> snapshot = const {};
-  final _byStroke = <String, InkBeautifyGroup>{};
-  void _index() {
-    _byStroke.clear();
-    for (final g in _saved) {
-      for (final id in g.sourceStrokeIds) {
-        _byStroke[id] = g;
-      }
-    }
-  }
-
-  InkBeautifyGroup? owner(String id) => _byStroke[id];
-  Iterable<InkBeautifyGroup> get visible sync* {
-    for (final g in _saved) {
-      if (original ||
-          g.original ||
-          g.item.kind == 'keep_raw' ||
-          preview != null && snapshot.containsKey(g.sourceStrokeIds.first)) {
-        continue;
-      }
-      yield g;
-    }
-    if (!compare && preview != null) yield* preview!.where((g) => !g.original && g.item.kind != 'keep_raw');
-  }
-
-  Set<String> expand(Iterable<String> ids) => {
-    for (final id in ids)
-      ...(original || owner(id)?.original == true ? [id] : owner(id)?.sourceStrokeIds ?? [id]),
-  };
-  void reset() {
-    busy = false;
-    cancel = null;
-    preview = null;
-    snapshot = const {};
-    compare = false;
-  }
-
-  void duplicate(Map<String, StudyStroke> copies) {
-    if (saved.isEmpty) return;
-    final additions = <InkBeautifyGroup>[];
-    for (final g in saved) {
-      final src = g.sourceStrokeIds.map((id) => copies[id]).nonNulls.toList();
-      if (src.length != g.sourceStrokeIds.length) continue;
-      additions.add(
-        InkBeautifyGroup(
-          studyId(),
-          src.first.layer,
-          g.space,
-          [for (final s in src) s.id],
-          g.item.copy(bounds: InkBeautifyGroup.box(src)),
-          fontFamily: g.fontFamily,
-          mode: g.mode,
-          original: g.original,
-        ),
-      );
-    }
-    if (additions.isNotEmpty) saved = [...saved, ...additions];
-  }
+  bool get busy => cancel != null;
 
   void reconcile(InkLookup lookup) {
-    if (_saved.isEmpty) return;
+    if (saved.isEmpty) return;
     final next = <InkBeautifyGroup>[];
     var dirty = false;
-    for (final g in _saved) {
+    for (final g in saved) {
       final src = g.sourceStrokeIds.map(lookup).nonNulls.toList();
       if (src.length != g.sourceStrokeIds.length ||
           src.any(
@@ -250,7 +191,9 @@ class InkReview {
         continue;
       }
       final bounds = InkBeautifyGroup.box(src);
-      if (bounds != g.item.bounds || src.first.color != g.item.color || src.first.layer != g.layerId) {
+      if (bounds != g.item.bounds ||
+          src.first.color != g.item.color ||
+          src.first.layer != g.layerId) {
         next.add(
           g.copy(
             item: g.item.copy(bounds: bounds, color: src.first.color),
@@ -272,7 +215,7 @@ class InkReview {
     final groups = <InkBeautifyGroup>[];
     for (final row in rows) {
       try {
-        final g = InkBeautifyGroup.parse(row as Map, sources, persisted: true);
+        final g = InkBeautifyGroup.parse(row as Map, sources);
         if (g.sourceStrokeIds.any(taken.contains) || !ids.add(g.id)) continue;
         groups.add(g);
         taken.addAll(g.sourceStrokeIds);
@@ -286,14 +229,9 @@ class InkReview {
 
 mixin InkReviewHost on ChangeNotifier {
   bool get reviewErasing;
-  bool editable(String id);
   bool visible(String id);
-  void changed();
-  void checkpoint();
   StudyStroke? strokeById(String id);
   StudyStroke worldStroke(StudyStroke stroke);
-  List<StudyStroke> get strokes;
-  int strokeSlot(String id);
   final review = InkReview();
   bool refreshingReview = false;
   void refreshReview() {
@@ -305,27 +243,11 @@ mixin InkReviewHost on ChangeNotifier {
     }
   }
 
-  bool applyInkReview({bool restore = false}) {
-    final r = review;
-    if (reviewErasing ||
-        r.preview == null ||
-        r.snapshot.isEmpty ||
-        r.snapshot.entries.any((e) => !identical(strokeById(e.key), e.value) || !editable(e.value.layer))) {
-      return false;
-    }
-    checkpoint();
-    r.saved = [
-      for (final g in r.saved)
-        if (!g.sourceStrokeIds.any(r.snapshot.containsKey)) g,
-      if (!restore) ...r.preview!,
-    ];
-    r.reset();
-    r.original = false;
-    changed();
-    return true;
-  }
-
-  Rect? linkedInkBounds(Iterable<String> ids, {Rect? region, Rect Function(StudyStroke)? project}) {
+  Rect? linkedInkBounds(
+    Iterable<String> ids, {
+    Rect? region,
+    Rect Function(StudyStroke)? project,
+  }) {
     Rect? bounds;
     for (final id in ids) {
       final stroke = strokeById(id);
@@ -340,20 +262,5 @@ mixin InkReviewHost on ChangeNotifier {
       region.width * bounds.width,
       region.height * bounds.height,
     ).intersect(bounds);
-  }
-
-  void expandReviewCuts(List<(int, List<StudyStroke>)> cuts) {
-    if (!review.original && review.saved.isNotEmpty) {
-      final ids = review.expand(cuts.map((c) => strokes[c.$1].id));
-      final slots = <int>{};
-      for (final id in ids) {
-        final g = review.owner(id);
-        final slot = strokeSlot(id);
-        if (slot >= 0 && g != null && !g.original && editable(g.layerId)) slots.add(slot);
-      }
-      cuts.removeWhere((c) => slots.contains(c.$1));
-      cuts.addAll([for (final i in slots) (i, <StudyStroke>[])]);
-      cuts.sort((a, b) => a.$1.compareTo(b.$1));
-    }
   }
 }

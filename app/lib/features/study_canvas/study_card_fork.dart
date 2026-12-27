@@ -96,7 +96,7 @@ mixin StudyCardFork on EditingBase {
       if (mounted) {
         final reason = e is FormatException || e is TypeError || e is RangeError
             ? l10n.studyForkInvalid
-            : '$e';
+            : errorText(e);
         toast(l10n.studyForkCardFailed(reason), kind: ToastKind.error);
       }
     }

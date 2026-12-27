@@ -1,0 +1,3 @@
+# Preserve the original license notices byte for byte.
+ARPHICPL.TXT -text -diff
+hershey-fonts.notes -text -diff

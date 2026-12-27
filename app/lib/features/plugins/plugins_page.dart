@@ -508,7 +508,7 @@ class _PluginsPageState extends State<PluginsPage> {
           else if (_catalogError != null ||
               indexProblem.isNotEmpty ||
               errors.isNotEmpty)
-            ErrorState(error: l10n.pluginCatalogFailed, onRetry: _refresh),
+            ErrorState(error: UserFacingError(l10n.pluginCatalogFailed), onRetry: _refresh),
           SearchBar(
             hintText: l10n.pluginsSearch,
             constraints: const BoxConstraints(minHeight: 52, maxWidth: 640),
@@ -653,7 +653,7 @@ class _PluginsPageState extends State<PluginsPage> {
     if (sources.isEmpty && store.installed.isEmpty) {
       if (!store.loaded) return const CenteredLoader();
       if (store.error != null) {
-        return ErrorState(error: l10n.pluginCatalogFailed, onRetry: store.load);
+        return ErrorState(error: UserFacingError(l10n.pluginCatalogFailed), onRetry: store.load);
       }
       return EmptyState(
         icon: Icons.extension_outlined,

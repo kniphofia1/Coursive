@@ -350,6 +350,7 @@ void main() {
     await t.pumpAndSettle();
     expect(state.document!.cards.where((c)=>c.canvasAside),isEmpty);
     await t.enterText(find.byKey(const ValueKey('drawer-input')), '这是什么意思？');
+    await t.pump();
     await t.tap(find.byTooltip('发送问题'));await t.pumpAndSettle();
     final chip=api.request!['drawer']['chips'].single;
     expect((chip['object_id'],chip['quote']),('md','process'));
@@ -763,6 +764,7 @@ void main() {
     await t.tap(find.text('旁问'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), '在这句话里是什么意思');
+    await t.pump();
     await t.tap(find.byTooltip('发送问题'));
     for (var i = 0; i < 10 && api.polls == 0; i++) {
       await t.pump(const Duration(milliseconds: 100));
@@ -808,6 +810,7 @@ void main() {
         for (var i = 1; i <= 40; i++) '用于模拟较长回复的第 $i 段。',
       ].join('\n\n');
       await t.enterText(input, question);
+      await t.pump();
       await t.tap(send);
       await t.pumpAndSettle();
 
@@ -998,7 +1001,7 @@ void main() {
     );
     expect(reopened.currentState!.document!.cards.where((c)=>c.canvasAside),isEmpty);
     final input=find.byKey(const ValueKey('drawer-input'));
-    await t.enterText(input,'进程是什么？');await t.tap(find.byTooltip('发送问题'));await t.pumpAndSettle();
+    await t.enterText(input,'进程是什么？');await t.pump();await t.tap(find.byTooltip('发送问题'));await t.pumpAndSettle();
     final turn=api.conversations.values.single['turns'].single;
     expect(turn['chips'].single['anchor']['start'],raw.indexOf('process')+'# 新标题\n\n'.length);
     expect(turn['answer'],'旁问回答：进程是什么？');
@@ -1641,7 +1644,7 @@ void main() {
       await t.pumpAndSettle();
       final input=find.byKey(const ValueKey('drawer-input'));
       expect(t.widget<TextField>(input).controller!.text,isEmpty);
-      await t.enterText(input,'这是什么意思？');await t.tap(find.byTooltip('发送问题'));await t.pumpAndSettle();
+      await t.enterText(input,'这是什么意思？');await t.pump();await t.tap(find.byTooltip('发送问题'));await t.pumpAndSettle();
       final chip=api.request!['drawer']['chips'].single;
       expect((chip['object_id'],chip['quote']),(a.objectId,'process and'));
       expect((chip['anchor']['start'],chip['anchor']['end']),(a.start,a.end));

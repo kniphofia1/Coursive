@@ -175,12 +175,12 @@ class BrandMark extends StatelessWidget {
   }
 }
 
-/// The top of an integration's page: its mark, name, a status line and
+/// The top of an integration's page shows its mark, status and
 /// what it does.
 class IntegrationHeader extends StatelessWidget {
-  const IntegrationHeader({super.key, required this.mark, required this.title, required this.status, required this.body, this.on = false});
+  const IntegrationHeader({super.key, required this.mark, required this.status, required this.body, this.on = false});
   final Widget mark;
-  final String title, status, body;
+  final String status, body;
 
   /// Whether the integration is set up; tints the status.
   final bool on;
@@ -195,8 +195,6 @@ class IntegrationHeader extends StatelessWidget {
         const SizedBox(width: Space.lg),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: tt.headlineSmall),
-            const SizedBox(height: Space.xxs),
             Row(children: [
               Container(width: 8, height: 8, decoration: BoxDecoration(color: on ? cs.primary : cs.outline, shape: BoxShape.circle)),
               const SizedBox(width: Space.sm),

@@ -1,3 +1,4 @@
+import '../../core/api.dart' show errorText;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -59,7 +60,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
     await widget.ctl.generateOutline(detailed: context.read<UiPrefs>().outlineDetailed);
     if (!mounted) return;
     final e = widget.ctl.outlineError;
-    if (e != null) showToast(context, l10n.outlineFailed(e), kind: ToastKind.error);
+    if (e != null) showToast(context, l10n.outlineFailed(errorText(e)), kind: ToastKind.error);
   }
 
   /// Changes how finely outlines are cut; an existing outline is rewritten
@@ -74,7 +75,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
     final saved = await ctl.generateOutline(detailed: detailed);
     if (!mounted) return;
     final e = ctl.outlineError;
-    if (e != null) return showToast(context, l10n.outlineFailed(e), kind: ToastKind.error);
+    if (e != null) return showToast(context, l10n.outlineFailed(errorText(e)), kind: ToastKind.error);
     if (saved == null) return;
     showToast(
       context,
@@ -96,7 +97,7 @@ class _OutlineTabState extends State<OutlineTab> with AutomaticKeepAliveClientMi
       await widget.ctl.restoreOutline(previous, expected);
       return true;
     } catch (error) {
-      if (mounted) showToast(context, l10n.outlineFailed('$error'), kind: ToastKind.error);
+      if (mounted) showToast(context, l10n.outlineFailed(errorText(error)), kind: ToastKind.error);
       return false;
     }
   }

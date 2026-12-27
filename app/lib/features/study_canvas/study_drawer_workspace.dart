@@ -1,12 +1,17 @@
 import 'canvas_config.dart';
 import '../../theme/prefs.dart';
+
 import 'package:provider/provider.dart';
+
 import 'canvas_ports.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/tokens.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 
 import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -18,14 +23,18 @@ import 'study_ink_cluster.dart';
 import 'study_snapshot_capture.dart' show captureInk;
 
 mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
-  @override bool get visuals => context.read<UiPrefs?>()?.drawerVisuals ?? localVisuals;
-  @override bool get autoApply => context.read<UiPrefs?>()?.drawerAutoApply ?? localAutoApply;
-  @override void setVisuals(bool on) {
+  @override
+  bool get visuals => context.read<UiPrefs?>()?.drawerVisuals ?? localVisuals;
+  @override
+  bool get autoApply => context.read<UiPrefs?>()?.drawerAutoApply ?? localAutoApply;
+  @override
+  void setVisuals(bool on) {
     context.read<UiPrefs?>()?.update((p) => p.drawerVisuals = on);
     setState(() => localVisuals = on);
   }
 
-  @override void toggleDelivery() {
+  @override
+  void toggleDelivery() {
     final on = !autoApply;
     context.read<UiPrefs?>()?.update((p) => p.drawerAutoApply = on);
     setState(() => localAutoApply = on);
@@ -64,8 +73,8 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
         },
       ], shot);
       if (snapshots.containsKey(id)) resizeInk(null);
-    } catch (e) {
-      if (mounted) owner.toast('$e');
+    } catch (_) {
+      if (mounted) owner.toast(l10n.drawerCaptureFailure);
     }
   }
 
@@ -74,7 +83,13 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
     final d = owner.document;
     if (d == null || busy) return;
     final edit = d.edit;
-    final shot = await captureInk(d, ink);
+    final StudySnapshot shot;
+    try {
+      shot = await captureInk(d, ink);
+    } catch (_) {
+      if (mounted) owner.toast(l10n.drawerCaptureFailure);
+      return;
+    }
     if (!mounted || d != owner.document || !context.mounted) return;
     if (chips.any((c) => c['kind'] == 'region') ||
         snapshots.isNotEmpty ||
@@ -145,8 +160,10 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
       sources: [source],
     );
     final originals = source.strokeIds.map(d.strokeById).whereType<StudyStroke>().toList();
-    final canReplace = shot.query?['local_ink_edit']==d.edit && r!=null &&
-        originals.every((s)=>r.contains(s.bounds.topLeft) && r.contains(s.bounds.bottomRight));
+    final canReplace =
+        shot.query?['local_ink_edit'] == d.edit &&
+        r != null &&
+        originals.every((s) => r.contains(s.bounds.topLeft) && r.contains(s.bounds.bottomRight));
     d.checkpoint();
     d.cards.add(card);
     d.changed();
@@ -182,18 +199,32 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
     await owner.mount.flush();
   }
 
-  Future<void> collectAnswer(StudyDocument doc, StudyCard? target, Map turn,
-      List<Map> archived, Object? ambient, Map<String, StudySnapshot?> images) async {
+  Future<void> collectAnswer(
+    StudyDocument doc,
+    StudyCard? target,
+    Map turn,
+    List<Map> archived,
+    Object? ambient,
+    Map<String, StudySnapshot?> images,
+  ) async {
     if (turn['result']?['recovery_action'] != null) return;
-    final appended = !owner.repository.persistence.remotePending && owner.edits.textCard == null &&
+    final appended =
+        !owner.repository.persistence.remotePending &&
+        owner.edits.textCard == null &&
         owner.edits.selectionTransform.transformSession == null &&
-        collectDrawerAnswer(doc, canvas, target, turn,
-          [...archived, if (ambient is Map) ambient], [
+        collectDrawerAnswer(
+          doc,
+          canvas,
+          target,
+          turn,
+          [...archived, if (ambient is Map) ambient],
+          [
             for (final chip in archived)
               if (chip['attachment_id'] != null)
                 if (images[chip['id']] case final StudySnapshot shot)
                   ...(shot.selection['sources'] as List? ?? const []).whereType<Map>(),
-          ]);
+          ],
+        );
     if (!appended) {
       owner.toast(l10n.drawerShortcutUnavailable);
       return;
@@ -211,40 +242,57 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
   }
 
   @override
-  bool shortcutsHidden=false;
+  bool shortcutsHidden = false;
   List<DrawerShortcut> _shortcuts = [];
   @override
   Future<void> shortcutAction(String key) async {
-    final d=owner.document;
-    if(d==null)return;
-    if(key=='manage')return _manageShortcuts(d);
-    if(key=='reset'){
-      final defaults=defaultShortcuts();
-      final custom=_shortcuts.where((s)=>!defaults.any((v)=>v['label']==s['label'] && v['promptTemplate']==s['promptTemplate']));
-      await writeShortcuts(canvas,[...defaults,...custom]);
+    final doc = owner.document;
+    if (doc == null) return;
+    if (key == 'manage') return _manageShortcuts(doc);
+    try {
+      if (key == 'reset' && !await writeShortcuts(canvas, restoredShortcuts(_shortcuts))) {
+        if (mounted) owner.toast(l10n.drawerShortcutError);
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setBool('canvas.shortcuts.hidden.$canvas', key == 'hide')) {
+        if (mounted) owner.toast(l10n.drawerShortcutError);
+      }
+      if (mounted) await loadShortcuts();
+    } catch (_) {
+      if (mounted) owner.toast(l10n.drawerShortcutError);
     }
-    final prefs=await SharedPreferences.getInstance();
-    await prefs.setBool('canvas.shortcuts.hidden.$canvas',key=='hide');
-    if(mounted)await loadShortcuts();
   }
-  Future<void> _shortcutMenu(DrawerShortcut row,Offset where)async{
-    final overlay=Overlay.of(context).context.findRenderObject() as RenderBox;
-    final op=await showMenu<String>(context:context,position:RelativeRect.fromRect(
-      overlay.globalToLocal(where)&Size.zero,Offset.zero&overlay.size),
-      items:[PopupMenuItem(value:'delete',child:Text(l10n.commonDelete)),PopupMenuItem(value:'hide',child:Text(l10n.commonHide))]);
-    if(!mounted||op==null)return;
-    if(op=='hide')return shortcutAction(op);
-    final next=List.of(_shortcuts)..remove(row);
-    if(await writeShortcuts(canvas,next) && mounted)setState(()=>_shortcuts=next);
+
+  Future<void> _shortcutMenu(DrawerShortcut row, Offset where) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final op = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(overlay.globalToLocal(where) & Size.zero, Offset.zero & overlay.size),
+      items: [
+        PopupMenuItem(
+          value: 'delete',
+          child: Text(l10n.commonDelete, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ),
+        PopupMenuItem(value: 'hide', child: Text(l10n.commonHide)),
+      ],
+    );
+    if (!mounted || op == null) return;
+    if (op == 'hide') return shortcutAction(op);
+    final next = List.of(_shortcuts)..remove(row);
+    await _saveShortcuts(next);
   }
+
   Future<void> loadShortcuts() async {
     try {
       final rows = await readShortcuts(canvas);
-      final prefs=await SharedPreferences.getInstance();
-      if(mounted){setState((){
-        shortcutsHidden=prefs.getBool('canvas.shortcuts.hidden.$canvas')??false;
-        _shortcuts=rows;
-      });}
+      final prefs = await SharedPreferences.getInstance();
+      if (mounted) {
+        setState(() {
+          shortcutsHidden = prefs.getBool('canvas.shortcuts.hidden.$canvas') ?? false;
+          _shortcuts = rows;
+        });
+      }
     } catch (_) {
       // The drawer remains usable if preference storage is unavailable.
     }
@@ -256,6 +304,10 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
       builder: (_) => DrawerShortcutManager(rows: _shortcuts, doc: doc),
     );
     if (!mounted || rows == null || owner.document != doc) return;
+    await _saveShortcuts(rows);
+  }
+
+  Future<void> _saveShortcuts(List<DrawerShortcut> rows) async {
     try {
       final saved = await writeShortcuts(canvas, rows);
       if (!mounted) return;
@@ -283,40 +335,109 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
         final ink = chips.any((c) => c['kind'] == 'region');
         final video = type == 'lecture' || type == 'video' || chip?['kind'] == 'lesson';
         final quote = chip?['kind'] == 'passage' || const {'text', 'pdf', 'pdfdoc'}.contains(type);
-        final scope = ink ? 'ink' : video ? 'video' : quote ? 'quote' : '';
-        final preview=previewInk;
-        Widget button(String label,VoidCallback tap,[DrawerShortcut? row])=>GestureDetector(
-          onSecondaryTapUp:row==null?null:(e)=>_shortcutMenu(row,e.globalPosition),
-          onLongPressStart:row==null?null:(e)=>_shortcutMenu(row,e.globalPosition),
-          child:TextButton(style:TextButton.styleFrom(minimumSize:Size.zero,padding:const EdgeInsets.symmetric(horizontal:Space.sm),
-            tapTargetSize:MaterialTapTargetSize.shrinkWrap,foregroundColor:Theme.of(context).colorScheme.onSurfaceVariant),
-            onPressed:busy?null:tap,child:Text(label,style:Theme.of(context).textTheme.labelSmall)));
-        final items=<Widget>[
-          if(preview!=null)...[
-            button(l10n.drawerConfirmInk,()=>_addInk(preview)),
-            button(l10n.drawerLasso,(){resizeInk(null);owner.edits.lassoRectangle=false;owner.tools.chooseTool(StudyTool.region);dismiss();}),
-            button(l10n.commonCancel,()=>resizeInk(null)),
-          ]else if(!shortcutsHidden && _shortcuts.isNotEmpty)...[
-            if(_copiedInk!=null && d.cardById(_copiedInk!.$1.id)==_copiedInk!.$1)button(l10n.inkReplace,_replaceOriginal),
-            if(recent!=null&&!ink)button('+ ${l10n.drawerRecentInk}',()=>resizeInk(recent)),
-            if(candidates.length>1)for(final card in candidates)button(_cardFocus(card)['label'] as String,()=>attach([_cardFocus(card)],null)),
-            for(final row in _shortcuts)
-              if((row['scope']=='all'||row['scope']==scope) && (row['outputMode']!='widget'||studyMode=='propose'||studyMode=='handout'))
-              button(row['label'],(){
-                if(ink&&(!visuals||snapshots.keys.any((id)=>!approvedImages.contains(id)))){owner.toast(l10n.drawerApproveInk);return;}
-                final intent=row['intent'];
-                if(const {'translate','parse','logic','hint','check','solve','explain','example','quiz'}.contains(intent)){
-                  send(preset:row['label'],intent:intent as String);
-                }else if(row['outputMode']=='transcribe'){
-                  send(preset:row['label'],intent:'transcribe');
-                }else{
-                  send(preset:row['label'],intent:'custom',shortcut:row);
-                }
-              },row),
+        final scope = ink
+            ? 'ink'
+            : video
+            ? 'video'
+            : quote
+            ? 'quote'
+            : '';
+        final preview = previewInk;
+        final theme = Theme.of(context);
+        Widget button(String label, VoidCallback tap, [DrawerShortcut? row]) => GestureDetector(
+          onSecondaryTapUp: row == null ? null : (e) => _shortcutMenu(row, e.globalPosition),
+          onLongPressStart: row == null ? null : (e) => _shortcutMenu(row, e.globalPosition),
+          child: TextButton(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.standard,
+              foregroundColor: theme.colorScheme.onSurfaceVariant,
+              textStyle: theme.textTheme.labelMedium,
+            ),
+            onPressed: busy ? null : tap,
+            child: row?['outputMode'] == 'widget'
+                ? Row(
+                    spacing: Space.xs,
+                    children: [const Icon(Icons.widgets_outlined, size: 16), Text(label, maxLines: 1)],
+                  )
+                : Text(label, maxLines: 1),
+          ),
+        );
+        final items = <Widget>[
+          if (preview != null) ...[
+            button(l10n.drawerConfirmInk, () => _addInk(preview)),
+            button(l10n.drawerLasso, () {
+              resizeInk(null);
+              owner.edits.lassoRectangle = false;
+              owner.tools.chooseTool(StudyTool.region);
+              dismiss();
+            }),
+            button(l10n.commonCancel, () => resizeInk(null)),
+          ] else if (!shortcutsHidden && _shortcuts.isNotEmpty) ...[
+            if (_copiedInk != null && d.cardById(_copiedInk!.$1.id) == _copiedInk!.$1)
+              button(l10n.inkReplace, _replaceOriginal),
+            if (recent != null && !ink) button('+ ${l10n.drawerRecentInk}', () => resizeInk(recent)),
+            if (candidates.length > 1)
+              for (final card in candidates)
+                button(_cardFocus(card)['label'] as String, () => attach([_cardFocus(card)], null)),
+            for (final row in _shortcuts)
+              if ((row['scope'] == 'all' || row['scope'] == scope) &&
+                  (row['outputMode'] != 'widget' || studyMode == 'propose' || studyMode == 'handout'))
+                button(row['label'], () {
+                  if (ink && (!visuals || snapshots.keys.any((id) => !approvedImages.contains(id)))) {
+                    owner.toast(l10n.drawerApproveInk);
+                    return;
+                  }
+                  final intent = row['intent'];
+                  if (const {
+                    'translate',
+                    'parse',
+                    'logic',
+                    'hint',
+                    'check',
+                    'solve',
+                    'explain',
+                    'example',
+                    'quiz',
+                  }.contains(intent)) {
+                    send(preset: row['label'], intent: intent as String);
+                  } else if (row['outputMode'] == 'transcribe') {
+                    send(preset: row['label'], intent: 'transcribe');
+                  } else {
+                    send(preset: row['label'], intent: 'custom', shortcut: row);
+                  }
+                }, row),
           ],
         ];
-        if(items.isEmpty)return const SizedBox.shrink();
-        return SizedBox(key:const ValueKey('drawer-shortcuts'),height:26,child:ListView(scrollDirection:Axis.horizontal,children:items));
+        if (items.isEmpty) return const SizedBox.shrink();
+        return SizedBox(
+          key: const ValueKey('drawer-shortcuts'),
+          height: 40,
+          child: FabricSideScroll(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+              child: Row(
+                spacing: Space.xs,
+                children: [
+                  ...items,
+                  if (preview == null)
+                    PopupMenuButton<String>(
+                      key: const ValueKey('drawer-shortcuts-options'),
+                      tooltip: l10n.drawerManageShortcuts,
+                      onSelected: shortcutAction,
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(value: 'manage', child: Text(l10n.drawerManageShortcuts)),
+                        PopupMenuItem(value: 'reset', child: Text(l10n.drawerDefaults)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
       },
     );
   }
@@ -410,8 +531,8 @@ mixin CanvasDrawerWorkspace<W extends StatefulWidget> on CanvasDrawerBase<W> {
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: math.min(196, MediaQuery.sizeOf(context).height * .24)),
       child: Material(
+        shape: fabricSurface(context, radius: Corners.md).shape,
         color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(Corners.md),
         child: ListView(
           shrinkWrap: true,
           padding: const EdgeInsets.symmetric(horizontal: Space.sm),

@@ -100,7 +100,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('撤销').first);
     await t.pumpAndSettle();
-    expect(find.textContaining('receipt unavailable'), findsOneWidget);
+    expect(find.textContaining('receipt unavailable'), findsNothing);
+    expect(find.textContaining('未能撤销此次操作'), findsOneWidget);
     expect(doc.strokes, hasLength(1));
     await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.keyZ);

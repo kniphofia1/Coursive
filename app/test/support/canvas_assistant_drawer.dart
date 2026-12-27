@@ -139,6 +139,7 @@ Future<void> show(WidgetTester t) async {
 
 Future<void> query(WidgetTester t, String question) async {
   await t.enterText(byKey('drawer-input'), question);
+  await t.pump();
   await t.tap(find.byTooltip('发送问题'));
   await t.pump();
   await t.pump(const Duration(milliseconds: 400));

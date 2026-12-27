@@ -177,7 +177,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
       await assistant.loadModels();
       if (mounted) _key.clear();
     } catch (e) {
-      if (mounted) showToast(context, '$e', kind: ToastKind.error);
+      if (mounted) showToast(context, errorText(e), kind: ToastKind.error);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -292,7 +292,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
       }
     } catch (e) {
       if (current()) {
-        setState(() => _modelsError = e is ApiError ? e.message : '$e');
+        setState(() => _modelsError = errorText(e));
       }
     } finally {
       if (current()) setState(() => _loadingModels = false);
@@ -405,7 +405,7 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
       if (mounted) {
         showToast(
           context,
-          e is ApiError ? e.message : '$e',
+          errorText(e),
           kind: ToastKind.error,
         );
       }

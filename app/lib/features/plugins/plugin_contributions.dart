@@ -356,7 +356,7 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
     } catch (e) {
       if (!mounted) return;
       PluginViewPatchScope.maybeOf(context)?.onFailure?.call();
-      _say(l10n.pluginActionFailed(_title(action), '$e'));
+      _say(l10n.pluginActionFailed(_title(action), errorText(e)));
     }
   }
 
@@ -392,7 +392,7 @@ class _PluginDeclarativeViewState extends State<PluginDeclarativeView> {
         _say(l10n.pluginActionFailed(proposal.summary, failure.message));
       }
     } catch (e) {
-      _say(l10n.pluginActionFailed(proposal.summary, '$e'));
+      _say(l10n.pluginActionFailed(proposal.summary, errorText(e)));
     }
   }
 

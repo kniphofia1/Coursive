@@ -124,8 +124,11 @@ void main() {
         } else {
           expect(find.byType(AlertDialog), findsNothing);
           if (mode == 'failure') {
+            expect(find.textContaining('fixture import failed'), findsNothing);
             expect(
-              find.textContaining('fixture import failed'),
+              find.textContaining(
+                l10n.backupRestoreFailed(l10n.commonTryAgain),
+              ),
               findsOneWidget,
             );
           }

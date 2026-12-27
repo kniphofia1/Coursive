@@ -90,7 +90,7 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
         _error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = l10n.localVideosPickFailed('$e'));
+      if (mounted) setState(() => _error = l10n.localVideosPickFailed(errorText(e)));
     }
   }
 
@@ -110,7 +110,7 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
           _course = '${course['id']}';
         } catch (e) {
           if (mounted) {
-            setState(() => _error = l10n.localCourseCreateFailed('$e'));
+            setState(() => _error = l10n.localCourseCreateFailed(errorText(e)));
           }
           return;
         }
@@ -141,7 +141,7 @@ class _LocalCourseDialogState extends State<LocalCourseDialog> {
       if (mounted) {
         setState(
           () =>
-              _error = l10n.localVideoImportFailed(_files[_done].$1.name, '$e'),
+              _error = l10n.localVideoImportFailed(_files[_done].$1.name, errorText(e)),
         );
       }
     } finally {

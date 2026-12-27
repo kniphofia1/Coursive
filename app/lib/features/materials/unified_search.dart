@@ -155,7 +155,7 @@ class _UnifiedResultsState extends State<UnifiedResults> {
     if (loading) return const Center(child: CircularProgressIndicator());
     if (error != null) {
       return ErrorState(
-        error: l10n.shelfSearchFailed,
+        error: UserFacingError(l10n.shelfSearchFailed),
         onRetry: () => setState(schedule),
       );
     }

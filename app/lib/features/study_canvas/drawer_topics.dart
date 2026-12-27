@@ -2,7 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../core/api.dart';
 import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
+import '../../widgets/states.dart';
+import 'drawer_topic_panel.dart';
 import 'canvas_ports.dart';
 import 'study_citations.dart';
 import 'study_document.dart';
@@ -33,7 +37,13 @@ String _focus(Iterable items) => jsonEncode([
     ],
 ]);
 
-String topicFor(List<Map<String, dynamic>> history, List selection, Object? ambient, String question, String id) {
+String topicFor(
+  List<Map<String, dynamic>> history,
+  List selection,
+  Object? ambient,
+  String question,
+  String id,
+) {
   if (history.isEmpty ||
       RegExp(r'^(换个话题|另一个问题|新问题|换个问题|new topic\b)', caseSensitive: false).hasMatch(question.trimLeft())) {
     return id;
@@ -78,72 +88,70 @@ mixin DrawerTopics<W extends StatefulWidget> on CanvasDrawerBase<W> {
   Widget topicActions() {
     final group = topicTurns(turns);
     if (group.length < 2 || busy) return const SizedBox.shrink();
-    final passage = group
-        .expand((t) => (t['chips'] as List? ?? []).whereType<Map>())
-        .any((c) => c['kind'] == 'passage');
     return Align(
       alignment: Alignment.centerLeft,
-      child: PopupMenuButton<String>(
-        onSelected: (action) => _extract(group, action),
-        itemBuilder: (_) => [
-          PopupMenuItem(value: 'card', child: Text(l10n.drawerDigestCard)),
-          if (passage) PopupMenuItem(value: 'note', child: Text(l10n.drawerDigestNote)),
-          PopupMenuItem(value: 'archive', child: Text(l10n.drawerArchive)),
-        ],
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Text(l10n.drawerExtract(group.length), style: Theme.of(context).textTheme.labelMedium),
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: Space.md),
+          minimumSize: const Size(0, 36),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: Theme.of(context).textTheme.labelMedium,
         ),
+        onPressed: () => _openPanel(group),
+        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+        label: Text(l10n.drawerExtract(group.length)),
       ),
     );
   }
 
-  Future<void> _extract(List<Map<String, dynamic>> group, String action) async {
+  Future<void> _openPanel(List<Map<String, dynamic>> group) async {
     final doc = owner.document;
-    if (doc == null || busy || !doc.editable(doc.activeLayer) || group.first['topicId'] != turns.lastOrNull?['topicId']) {
-      return;
-    }
-    final selected = group.toSet();
-    String body;
-    final sources = <Map>[...group];
-    if (action == 'archive') {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, refresh) => AlertDialog(
-            title: Text(l10n.drawerArchive),
-            content: SizedBox(
-              width: 420,
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final t in group)
-                    CheckboxListTile(
-                      value: selected.contains(t),
-                      title: Text(t['question']),
-                      onChanged: (v) => refresh(() {
-                        if (v == true) {
-                          selected.add(t);
-                        } else {
-                          selected.remove(t);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.commonCancel)),
-              FilledButton(
-                onPressed: selected.isEmpty ? null : () => Navigator.pop(ctx, true),
-                child: Text(l10n.commonSave),
-              ),
-            ],
-          ),
-        ),
+    if (doc == null || busy) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => DrawerTopicPanel(
+        group: group,
+        doc: doc,
+        canvas: canvas,
+        stop: () {
+          if (mounted && busy) stop();
+        },
+        save: (target, rows, saving) => _extract(doc, rows, target, saving),
+      ),
+    );
+    if (mounted && saved != null) {
+      owner.toast(
+        saved ? l10n.drawerPanelSaved : l10n.studySaveFailed,
+        kind: saved ? ToastKind.success : ToastKind.warning,
       );
-      if (ok != true || !mounted) return;
-      sources.removeWhere((t) => !selected.contains(t));
+    }
+  }
+
+  Future<bool> _extract(
+    StudyDocument doc,
+    List<Map<String, dynamic>> group,
+    TopicTarget target,
+    VoidCallback saving,
+  ) async {
+    final layer = doc.activeLayer;
+    void checkDestination() {
+      if (!mounted ||
+          doc != owner.document ||
+          layer != doc.activeLayer ||
+          !doc.editable(layer) ||
+          owner.repository.persistence.remotePending ||
+          !group.every(turns.contains) ||
+          group.first['topicId'] != turns.lastOrNull?['topicId']) {
+        throw UserFacingError(l10n.studySelectionChanged);
+      }
+      if (!doc.canAddObjects()) throw UserFacingError(l10n.studyCardLimit);
+    }
+
+    checkDestination();
+    if (busy) throw UserFacingError(l10n.drawerBusy);
+    final sources = <Map>[...group];
+    String body;
+    if (target == TopicTarget.archive) {
       body = archiveMarkdown(sources);
     } else {
       final count = turns.length;
@@ -153,29 +161,22 @@ mixin DrawerTopics<W extends StatefulWidget> on CanvasDrawerBase<W> {
           turns.last['state'] != 'done' ||
           turns.last['digest'] != true ||
           turns.last['result']?['recovery_action'] != null) {
-        return;
+        throw UserFacingError(l10n.drawerPanelFailed);
       }
       sources.add(turns.last);
       body = studyCanvasAnswer(turns.last['answer']);
     }
-    if (!mounted ||
-        doc != owner.document ||
-        !doc.editable(doc.activeLayer) ||
-        !doc.canAddObjects() ||
-        body.trim().isEmpty ||
-        owner.repository.persistence.remotePending) {
-      return;
-    }
-    final anchors = <String, StudyAnchor>{
-      for (final turn in sources)
-        for (final a in studyAnswerSources(turn, doc.cards, canvas)) jsonEncode(a.json()): a,
-    }.values.take(24).toList();
-    final note = action == 'note';
-    final original = anchors.isEmpty ? null : doc.cardById(anchors.first.objectId);
-    if (note && original == null) {
-      owner.toast(l10n.studyEvidenceMissing);
-      return;
-    }
+    checkDestination();
+    if (body.trim().isEmpty) throw UserFacingError(l10n.drawerPanelFailed);
+    final anchors = topicSources(sources, doc, canvas);
+    final note = target == TopicTarget.note;
+    final original = note
+        ? topicPassage(group, doc)
+        : anchors.isEmpty
+        ? null
+        : doc.cardById(anchors.first.objectId);
+    if (note && original == null) throw UserFacingError(l10n.studyEvidenceMissing);
+    saving();
     // The active drawer ID is reused by New chat. Record just the selected
     // questions and answers under a stable ID, excluding drafts and uploads.
     final archive = 'topic-${studyId()}';
@@ -188,33 +189,22 @@ mixin DrawerTopics<W extends StatefulWidget> on CanvasDrawerBase<W> {
     );
     body += '\n\n[${l10n.drawerReturnTopic}]($back)';
     if (utf8.encode(body).length > 800000) {
-      owner.toast(l10n.studyCardLimit);
-      return;
+      throw UserFacingError(l10n.studyCardLimit);
     }
-    try {
-      await api.saveStudyConversation(workspace, archive, {
-        'id': archive,
-        'version': 2,
-        'revision': 0,
-        'context_scope': 'selected',
-        'turns': [
-          for (final t in history)
-            {
-              for (final key in ['id', 'topicId', 'question', 'answer', 'state']) key: t[key],
-            },
-        ],
-      });
-    } catch (error) {
-      if (mounted) owner.toast(l10n.studyConversationSaveFailed('$error'));
-      return;
-    }
-    if (!mounted ||
-        doc != owner.document ||
-        !doc.editable(doc.activeLayer) ||
-        owner.repository.persistence.remotePending ||
-        !doc.canAddObjects()) {
-      return;
-    }
+    await api.saveStudyConversation(workspace, archive, {
+      'id': archive,
+      'version': 2,
+      'revision': 0,
+      'context_scope': 'selected',
+      'turns': [
+        for (final t in history)
+          {
+            for (final key in ['id', 'topicId', 'question', 'answer', 'state']) key: t[key],
+          },
+      ],
+    });
+    checkDestination();
+    if (note && topicPassage(group, doc) != original) throw UserFacingError(l10n.studyEvidenceMissing);
     final title = (sources.first['question'] as String).characters.take(60).toString();
     final card = StudyCard(
       id: studyId(),
@@ -232,6 +222,6 @@ mixin DrawerTopics<W extends StatefulWidget> on CanvasDrawerBase<W> {
     if (note) owner.scene.setCardCollapsed(card, true);
     doc.changed();
     owner.drawer.revealCard(card);
-    if (!await owner.mount.flush() && mounted) owner.toast(l10n.studySaveFailed);
+    return owner.mount.flush();
   }
 }

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
 import '../core/study_reference.dart';
+import '../theme/glass.dart';
+import '../theme/tokens.dart';
 
 class MarkdownLink {
   const MarkdownLink(this.label, this.url);
@@ -22,6 +24,36 @@ class MarkdownLink {
 }
 
 enum MarkdownOp { bold, italic, code, highlight, strike, link, h1, h2, h3, indent, outdent, newline, paste, undo, redo }
+
+int _heading(TextEditingValue value) {
+  if (!value.selection.isValid) return 0;
+  final start = value.selection.textBefore(value.text).lastIndexOf('\n') + 1;
+  return RegExp(r'(#{1,6}) ').matchAsPrefix(value.text, start)?[1]?.length ?? 0;
+}
+
+// Match a complete pair on the caret's own line. A single '*' must not
+// accidentally light up (or strip half of) a '**' pair.
+final _pairs = {
+  MarkdownOp.bold: RegExp(r'\*\*(.+?)\*\*'),
+  MarkdownOp.italic: RegExp(r'(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)'),
+  MarkdownOp.highlight: RegExp(r'==(.+?)=='),
+  MarkdownOp.strike: RegExp(r'~~(.+?)~~'),
+  MarkdownOp.code: RegExp(r'`([^`]+)`'),
+  MarkdownOp.link: RegExp(r'\[([^\]]+)\]\([^)]+\)'),
+};
+
+bool _activeFormat(TextEditingValue value, MarkdownOp op) {
+  final s = value.selection;
+  if (!s.isValid) return false;
+  final raw = value.text;
+  final start = s.textBefore(raw).lastIndexOf('\n') + 1;
+  final end = raw.indexOf('\n', s.start);
+  final line = raw.substring(start, end < 0 ? raw.length : end);
+  bool within(RegExpMatch match) => start + match.start < s.start && start + match.end > s.end;
+  if (op != MarkdownOp.code && _pairs[MarkdownOp.code]!.allMatches(line).any(within)) return false;
+  if (op == MarkdownOp.italic && RegExp(r'\*\*\*(.+?)\*\*\*').allMatches(line).any(within)) return true;
+  return _pairs[op]!.allMatches(line).any(within);
+}
 
 TextEditingValue? markdownEdit(TextEditingValue v, MarkdownOp op, {MarkdownLink? link}) {
   if (!v.composing.isCollapsed || !v.selection.isValid) return null;
@@ -44,7 +76,10 @@ TextEditingValue? markdownEdit(TextEditingValue v, MarkdownOp op, {MarkdownLink?
   };
   final tag = tags[op];
   if (tag != null) {
-    if (s.textBefore(raw).endsWith(tag) && s.textAfter(raw).startsWith(tag)) {
+    final before = s.textBefore(raw), after = s.textAfter(raw);
+    final insideBold =
+        op == MarkdownOp.italic && before.endsWith('**') && after.startsWith('**') && !before.endsWith('***');
+    if (!insideBold && before.endsWith(tag) && after.startsWith(tag)) {
       return replace(s.start - tag.length, s.end + tag.length, selected, 0, selected.length);
     }
     return replace(s.start, s.end, '$tag$selected$tag', tag.length, selected.length);
@@ -198,31 +233,162 @@ class _MarkdownEditingState extends State<MarkdownEditing> {
     if (prefix.endsWith('[[') || prefix.endsWith('@')) run(MarkdownOp.link, trigger: prefix.endsWith('@') ? 1 : 2);
   }
 
-  Widget menu(BuildContext context, EditableTextState state) => AdaptiveTextSelectionToolbar(
-    anchors: state.contextMenuAnchors,
-    children: [
-      for (final (op, icon) in [
-        (MarkdownOp.bold, Icons.format_bold),
-        (MarkdownOp.italic, Icons.format_italic),
-        (MarkdownOp.code, Icons.code),
-        (MarkdownOp.highlight, Icons.highlight),
-        (MarkdownOp.strike, Icons.strikethrough_s),
-        (MarkdownOp.link, Icons.link),
-        (MarkdownOp.h1, Icons.looks_one_outlined),
-        (MarkdownOp.h2, Icons.looks_two_outlined),
-        (MarkdownOp.h3, Icons.looks_3_outlined),
-      ])
-        IconButton(
-          visualDensity: VisualDensity.compact,
-          icon: Icon(icon, size: 17),
-          onPressed: () {
-            state.hideToolbar();
-            run(op);
-          },
+  Widget menu(BuildContext context, EditableTextState state) {
+    if (widget.readOnly || state.widget.readOnly) {
+      return AdaptiveTextSelectionToolbar.buttonItems(
+        anchors: state.contextMenuAnchors,
+        buttonItems: state.contextMenuButtonItems
+            .where(
+              (item) =>
+                  item.type == ContextMenuButtonType.copy ||
+                  item.type == ContextMenuButtonType.selectAll ||
+                  item.type == ContextMenuButtonType.share,
+            )
+            .toList(),
+      );
+    }
+    final apple = {TargetPlatform.iOS, TargetPlatform.macOS}.contains(Theme.of(context).platform);
+    final modifier = apple ? '⌘' : 'Ctrl+';
+    final shift = apple ? '⇧' : 'Shift+';
+    final alt = apple ? '⌥' : 'Alt+';
+    final cs = Theme.of(context).colorScheme;
+    final touch = {TargetPlatform.android, TargetPlatform.iOS}.contains(Theme.of(context).platform);
+    final side = touch ? 44.0 : 36.0;
+
+    void perform(MarkdownOp op) {
+      state.hideToolbar();
+      run(op);
+    }
+
+    Widget button(MarkdownOp op, IconData icon, String label, String shortcut) {
+      final selected = _activeFormat(c.value, op);
+      return IconButton(
+        key: ValueKey(op),
+        tooltip: '$label  $modifier$shortcut',
+        isSelected: selected,
+        style: IconButton.styleFrom(
+          padding: EdgeInsets.zero,
+          fixedSize: Size.square(side),
+          minimumSize: Size.square(side),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedSuperellipseBorder(borderRadius: Corners.all(Corners.sm)),
+          backgroundColor: selected ? cs.secondaryContainer : null,
+          foregroundColor: selected ? cs.onSecondaryContainer : cs.onSurface,
         ),
-      ...AdaptiveTextSelectionToolbar.getAdaptiveButtons(context, state.contextMenuButtonItems),
-    ],
-  );
+        icon: Icon(icon, size: 18),
+        onPressed: () => perform(op),
+      );
+    }
+
+    Future<void> headingMenu(BuildContext button) async {
+      // Freeze the anchor before the transient selection overlay is rebuilt
+      // by the new menu route. A live anchor can disappear mid-layout.
+      final overlay = Navigator.of(button).overlay!.context.findRenderObject() as RenderBox;
+      final box = button.findRenderObject() as RenderBox;
+      const rowHeight = 44.0;
+      const menuHeight = 3 * rowHeight + 2 * Space.sm;
+      final top = box.localToGlobal(Offset.zero, ancestor: overlay);
+      final above = top.dy > menuHeight + Space.xl && top.dy < state.contextMenuAnchors.primaryAnchor.dy;
+      final offset = top.translate(0, above ? -menuHeight - Space.md : box.size.height + Space.md);
+      final value = c.value;
+      final action = await showMenu<MarkdownOp>(
+        menuPadding: const EdgeInsets.symmetric(vertical: Space.sm),
+        context: button,
+        requestFocus: false,
+        position: RelativeRect.fromRect(offset & Size.zero, Offset.zero & overlay.size),
+        elevation: 0,
+        color: cs.surfaceContainerHigh,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: Corners.all(Corners.lg),
+          side: BorderSide(color: cs.outlineVariant),
+        ),
+        items: [
+          for (final (index, op) in [MarkdownOp.h1, MarkdownOp.h2, MarkdownOp.h3].indexed)
+            PopupMenuItem(
+              value: op,
+              height: rowHeight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('${l10n.mdFormatHeading} ${index + 1}'),
+                  const SizedBox(width: Space.lg),
+                  Text('$modifier$alt${index + 1}', style: Theme.of(context).textTheme.labelSmall),
+                ],
+              ),
+            ),
+        ],
+      );
+      if (action != null && mounted && state.mounted && c.value == value) perform(action);
+    }
+
+    final level = _heading(c.value);
+    final divider = SizedBox(
+      height: Space.lg,
+      child: VerticalDivider(width: Space.sm, color: cs.outlineVariant),
+    );
+    return MarkdownToolbar(
+      anchors: state.contextMenuAnchors,
+      actions: state.contextMenuButtonItems,
+      tools: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            button(MarkdownOp.bold, Icons.format_bold, l10n.mdFormatBold, 'B'),
+            button(MarkdownOp.italic, Icons.format_italic, l10n.mdFormatItalic, 'I'),
+            button(MarkdownOp.strike, Icons.strikethrough_s, l10n.mdFormatStrike, '${shift}S'),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            divider,
+            button(MarkdownOp.highlight, Icons.highlight, l10n.mdHighlight, '${shift}H'),
+            button(MarkdownOp.code, Icons.code, l10n.mdFormatCode, 'E'),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            divider,
+            Builder(
+              builder: (button) => Tooltip(
+                message: '${l10n.mdFormatHeading}  $modifier${alt}1–3',
+                child: InkWell(
+                  key: const ValueKey('md-heading'),
+                  onTap: () => headingMenu(button),
+                  borderRadius: Corners.all(Corners.sm),
+                  child: Container(
+                    height: side,
+                    decoration: ShapeDecoration(
+                      color: level == 0 ? Colors.transparent : cs.secondaryContainer,
+                      shape: RoundedSuperellipseBorder(borderRadius: Corners.all(Corners.sm)),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          level == 0 ? l10n.mdFormatHeading : 'H$level',
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(color: level == 0 ? cs.onSurface : cs.onSecondaryContainer),
+                        ),
+                        const Icon(Icons.arrow_drop_down_rounded, size: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [divider, button(MarkdownOp.link, Icons.link, l10n.mdReference, 'K')],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Focus(
     canRequestFocus: false,
@@ -244,5 +410,45 @@ class _MarkdownEditingState extends State<MarkdownEditing> {
       },
       builder: (_, _, _) => widget.builder(menu, changed),
     ),
+  );
+}
+
+/// Keep formatting controls together when Flutter moves excess selection
+/// actions into the overflow menu. Reading and editing use the same surface.
+class MarkdownToolbar extends StatelessWidget {
+  const MarkdownToolbar({
+    super.key,
+    required this.anchors,
+    required this.tools,
+    this.actions = const [],
+    this.extensions = const [],
+  });
+  final TextSelectionToolbarAnchors anchors;
+  final List<Widget> tools, extensions;
+  final List<ContextMenuButtonItem> actions;
+
+  @override
+  Widget build(BuildContext context) => TextSelectionToolbar(
+    anchorAbove: anchors.primaryAnchor,
+    anchorBelow: anchors.secondaryAnchor ?? anchors.primaryAnchor,
+    toolbarBuilder: (_, child) => GlassSurface(
+      radius: Corners.lg,
+      depth: GlassDepth.float,
+      padding: const EdgeInsets.all(Space.xs),
+      child: child,
+    ),
+    children: [
+      ...tools,
+      for (final item in actions)
+        TextButton(
+          onPressed: item.onPressed,
+          child: Text(
+            AdaptiveTextSelectionToolbar.getButtonLabel(context, item),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ...extensions,
+    ],
   );
 }

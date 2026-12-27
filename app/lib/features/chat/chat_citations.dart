@@ -19,7 +19,7 @@ import 'chat_cards.dart';
 
 /// Keep verified references out of model-supplied links. A tool action can
 /// only be dispatched by a session which owns the corresponding command.
-class ChatCitations extends StatelessWidget {
+class ChatCitations extends StatefulWidget {
   const ChatCitations({
     super.key,
     required this.model,
@@ -34,6 +34,21 @@ class ChatCitations extends StatelessWidget {
   final bool live;
   final int fabricPrefix;
   final Map<int,int> fabricRepeats;
+  @override
+  State<ChatCitations> createState() => _ChatCitationsState();
+}
+
+class _ChatCitationsState extends State<ChatCitations> {
+  static const _previewCount = 2;
+  bool _expanded = false;
+  ChatMessageModel get model => widget.model;
+
+  @override
+  void didUpdateWidget(ChatCitations oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model.id != model.id) _expanded = false;
+  }
+
   Widget? _resolve(BuildContext context, String kind, String id) {
     final result = model.turn?['result'] as Map?;
     if (result?['quiz'] case final Map quiz when kind == 'quiz') {
@@ -85,10 +100,10 @@ class ChatCitations extends StatelessWidget {
         : null;
     final cite = links?.cite;
     final body = CoursiveMarkdown(
-      text,
+      widget.text,
       allowRemoteImages: false,
-      fabricPrefix: fabricPrefix,
-      fabricRepeats: fabricRepeats,
+      fabricPrefix: widget.fabricPrefix,
+      fabricRepeats: widget.fabricRepeats,
       fabric: UiFabricContext(
         turn == null ? UiFabricSurface.assistant : links?.reader == true ? UiFabricSurface.reader : links?.aside == true ? UiFabricSurface.aside : UiFabricSurface.sidebar,
         scopeId: model.fabricScope ?? model.id,
@@ -105,12 +120,12 @@ class ChatCitations extends StatelessWidget {
           if (ref != null) cite == null ? owner.followEvidence(ref) : cite(ref);
         },
         onSeek: owner?.seekRecording ?? (onAction == null ? null : (seconds) =>
-          onAction({'kind': 'seek', 'lecture_id': lecture, 'seconds': seconds})),
+          onAction({'kind': 'seek', 'lecture_id': widget.lecture, 'seconds': seconds})),
       ),
-      isStreaming: live,
+      isStreaming: widget.live,
       style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.65),
       compactHeadings: turn != null,
-      lectureId: lecture,
+      lectureId: widget.lecture,
       animation: prefs == null || prefs.reduceMotion ? GptMarkdownAnimation.none : prefs.streamAnimation,
       codeBuilder: (context, name, code, closed) =>
           (closed && onAction != null ? coursiveViewBlock(context, name, code) : null) ??
@@ -139,15 +154,16 @@ class ChatCitations extends StatelessWidget {
                 : openRef(
                     context,
                     r,
-                    lectureId: lecture,
+                    lectureId: widget.lecture,
                     onSeek: (t) => onAction({
                       'kind': 'seek',
-                      'lecture_id': t.lectureId.isEmpty ? lecture : t.lectureId,
+                      'lecture_id': t.lectureId.isEmpty ? widget.lecture : t.lectureId,
                       'seconds': t.seconds,
                     }),
                   ),
     );
     if (owner == null) return body;
+    final chips = refs == null ? sources.toList() : cite == null ? const <Map>[] : refs;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -164,12 +180,12 @@ class ChatCitations extends StatelessWidget {
           )
         else if (pin != null)
           Align(alignment: AlignmentDirectional.centerEnd, child: pin),
-        if (cite != null && refs != null || sources.isNotEmpty)
+        if (chips.isNotEmpty)
           Wrap(
             spacing: Space.xs,
             runSpacing: Space.xs,
             children: [
-              for (final ref in refs ?? sources)
+              for (final ref in _expanded ? chips : chips.take(_previewCount))
                 MouseRegion(
                   onEnter: (_) => links?.onHover?.call('${ref['object_id'] ?? ''}'),
                   onExit: (_) => links?.onHover?.call(null),
@@ -179,6 +195,7 @@ class ChatCitations extends StatelessWidget {
                         ? cs.secondaryContainer
                         : null,
                     avatar: const Icon(Icons.my_location_rounded, size: 16),
+                    tooltip: '${ref['label'] ?? ref['id'] ?? l10n.studySourceShow}',
                     label: Text(
                       '${ref['label'] ?? ref['id'] ?? l10n.studySourceShow}',
                       maxLines: 1,
@@ -188,6 +205,14 @@ class ChatCitations extends StatelessWidget {
                         ? cite(ref)
                         : owner.focusSource(StudyAnchor.fromJson(ref)),
                   ),
+                ),
+              if (chips.length > _previewCount)
+                ActionChip(
+                  key: ValueKey('drawer-sources-${model.id}'),
+                  tooltip: _expanded ? l10n.studySourcesHide : l10n.studySourcesShow,
+                  visualDensity: VisualDensity.compact,
+                  label: Text(_expanded ? l10n.commonCollapse : '+${chips.length - _previewCount}'),
+                  onPressed: () => setState(() => _expanded = !_expanded),
                 ),
             ],
           ),

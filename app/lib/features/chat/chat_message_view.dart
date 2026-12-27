@@ -19,6 +19,7 @@ import '../assistant/bot_op_history.dart';
 import 'chat_approval_card.dart';
 import '../../l10n/l10n.dart';
 import 'chat_cards.dart';
+import 'drawer_failure.dart';
 import 'chat_tool_card.dart';
 import 'assistant_actions.dart';
 
@@ -37,6 +38,7 @@ import 'chat_session_adapter.dart';
 import 'chat_turn_actions.dart';
 import 'chat_citations.dart';
 import '../../widgets/ui_fabric/fabric_parser.dart';
+import '../../widgets/ui_fabric/fabric_chrome.dart';
 
 class ChatMessageView extends StatelessWidget {
   const ChatMessageView({super.key, required this.model, required this.busy, this.attachments});
@@ -82,11 +84,7 @@ class ChatMessageView extends StatelessWidget {
         Container(
           key: ValueKey('drawer-thinking-$turnId'),
           margin: const EdgeInsets.only(bottom: Space.xs),
-          decoration: BoxDecoration(
-            color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(Corners.md),
-            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
-          ),
+          decoration: fabricSurface(context, radius: Corners.md),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -94,11 +92,11 @@ class ChatMessageView extends StatelessWidget {
                 borderRadius: BorderRadius.circular(Corners.md),
                 onTap: links?.toggleThinking,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.sm),
                   child: Row(
                     children: [
-                      Icon(Icons.psychology_outlined, size: 15, color: cs.onSurfaceVariant),
-                      const SizedBox(width: 6),
+                      Icon(Icons.psychology_outlined, size: 16, color: cs.onSurfaceVariant),
+                      const SizedBox(width: Space.xs),
                       Expanded(
                         child: Text(
                           pending && answer.isEmpty
@@ -284,12 +282,12 @@ class ChatMessageView extends StatelessWidget {
       if (drawer && pending && answer.isNotEmpty)
         Padding(
           key: const ValueKey('drawer-generating'),
-          padding: const EdgeInsets.only(top: 2, bottom: 2),
+          padding: const EdgeInsets.only(top: Space.xxs, bottom: Space.xxs),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const ExpressiveLoader(size: 14),
-              const SizedBox(width: 6),
+              const ExpressiveLoader(size: 16),
+              const SizedBox(width: Space.xs),
               Text(l10n.drawerGenerating, style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
             ],
           ),
@@ -344,7 +342,8 @@ class ChatMessageView extends StatelessWidget {
               const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(
-                  model.error!.isEmpty ? l10n.studyTurnInterrupted : model.error!,
+                  model.error!.isEmpty ? l10n.studyTurnInterrupted
+                      : drawer ? drawerFailure(model.error!) : model.error!,
                   style: tt.bodySmall?.copyWith(color: cs.onErrorContainer),
                 ),
               ),
@@ -358,18 +357,29 @@ class ChatMessageView extends StatelessWidget {
     if (msg != null && !pending) {
       children.add(AssistantTurnActions(key: ObjectKey(msg), reply: msg, user: model.user));
     }
-    if ((!pending || card) && links?.branch != null) children.add(ChatTurnActions.branch(links!.branch!));
+    if (!drawer && (!pending || card) && links?.branch != null) children.add(ChatTurnActions.branch(links!.branch!));
     if (drawer && !pending) {
       final review = studyAnswerNeedsDraft(turn);
       final binding = links!.binding;
-      children.addAll([
-        if (!pending && (answer.isNotEmpty || state == 'error' || state == 'cancelled'))
+      final style = IconButton.styleFrom(
+        minimumSize: const Size.square(36),
+        fixedSize: const Size.square(36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        foregroundColor: cs.onSurfaceVariant,
+        iconSize: 17,
+        padding: EdgeInsets.zero,
+      );
+      if (answer.isNotEmpty || state == 'error' || state == 'cancelled' || links.branch != null) {
+        children.add(
           Wrap(
+            key: ValueKey('drawer-message-actions-$turnId'),
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (links.branch case final branch?) ChatTurnActions.branch(branch),
               if (answer.isNotEmpty)
                 IconButton(
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
+                  style: style,
                   tooltip: l10n.commonCopy,
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: studyPlainAnswer(answer)));
@@ -382,8 +392,7 @@ class ChatMessageView extends StatelessWidget {
                   turn['result']?['canvas_receipt'] == null &&
                   turn['result']?['quiz'] == null)
                 IconButton(
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 18,
+                  style: style,
                   tooltip: review ? l10n.drawerReview : l10n.drawerPaste,
                   onPressed: links.keep,
                   icon: Icon(review ? Icons.preview_outlined : Icons.note_add_outlined),
@@ -391,8 +400,7 @@ class ChatMessageView extends StatelessWidget {
               if (question.isNotEmpty)
                 IconButton(
                   key: ValueKey('drawer-regenerate-$turnId'),
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 17,
+                  style: style,
                   tooltip: state == 'error' ? l10n.drawerRetry : l10n.drawerRegenerate,
                   onPressed: (busy || binding) ? null : links.regenerate,
                   icon: const Icon(Icons.refresh_rounded),
@@ -400,8 +408,8 @@ class ChatMessageView extends StatelessWidget {
               if (answer.isNotEmpty && state == 'done')
                 PopupMenuButton<String>(
                   tooltip: l10n.drawerCorrection,
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+                  style: style,
+                  icon: const Icon(Icons.bookmark_add_outlined),
                   onSelected: links.correct,
                   itemBuilder: (_) => [
                     for (final pair in [('canvas', l10n.drawerCanvas), ('course', l10n.drawerCourse)])
@@ -410,7 +418,8 @@ class ChatMessageView extends StatelessWidget {
                 ),
             ],
           ),
-      ]);
+        );
+      }
     }
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -496,7 +505,7 @@ class _Question extends StatelessWidget {
       children: [
         Flexible(
           child: Container(
-            margin: const EdgeInsets.only(top: Space.md, bottom: Space.sm, left: 40),
+            margin: const EdgeInsets.only(top: Space.md, bottom: Space.sm, left: Space.xxl),
             padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
             decoration: BoxDecoration(
               color: cs.primaryContainer,
@@ -517,7 +526,7 @@ class _Question extends StatelessWidget {
                     children: [
                       for (final c in archivedChips)
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: 2),
+                          padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xxs),
                           decoration: BoxDecoration(
                             color: cs.surface.withValues(alpha: 0.45),
                             borderRadius: BorderRadius.circular(Corners.full),
@@ -533,11 +542,11 @@ class _Question extends StatelessWidget {
                     const SizedBox(height: Space.xs),
                     for (final q in archivedQuotes)
                       Container(
-                        margin: const EdgeInsets.only(bottom: 2),
+                        margin: const EdgeInsets.only(bottom: Space.xxs),
                         padding: const EdgeInsets.only(left: Space.sm),
                         decoration: BoxDecoration(
                           border: Border(
-                            left: BorderSide(color: cs.onPrimaryContainer.withValues(alpha: 0.35), width: 2),
+                            left: BorderSide(color: cs.onPrimaryContainer.withValues(alpha: 0.35), width: Space.xxs),
                           ),
                         ),
                         child: Text(
