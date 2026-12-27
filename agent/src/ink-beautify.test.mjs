@@ -24,9 +24,14 @@ test("one consented visual run sees both images and preserves wrong signs, spell
      assert.match(input.messages[0].content[0].text,/绝不改错/);
      return {content:[{type:"text",text:json(block,formula)}]};
    }}};
- const runner=new CanvasRunner(pipeline,{call:async()=>({sources:[{kind:"ink",id:"selected-ink",anchor:{stroke_ids:["a","b"]}}]})});
+ const runner=new CanvasRunner(pipeline,{call:async(method,path,body)=>{
+   assert.equal(method,"POST");
+   assert.equal(path,"/api/canvases/board/context");
+   assert.equal(body.revision,7);
+   return {revision:7,sources:[{kind:"ink",id:"selected-ink",anchor:{stroke_ids:["a","b"]}}]};
+ }});
  const request={task:"ink_beautify",lecture_id:"course",canvas_id:"board",question:"整理",keywords:"PCB",ink,
-   selection:{selection:{stroke_ids:["a","b"]}},allow_images:true,
+   selection:{revision:7,selection:{stroke_ids:["a","b"]}},allow_images:true,
    visuals:["selected-ink","ink-context"].map(source_id=>({source_id,mime_type:"image/png",data:"iVBORw0KGgo="}))};
  await assert.rejects(runner.start({...request,allow_images:false}));
  const {id}=await runner.start(request);

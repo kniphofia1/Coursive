@@ -71,20 +71,26 @@ class ReviewApi extends ToolsApi {
   };
 }
 
+Future<void> openReview(WidgetTester t) async {
+  await select(t, const Rect.fromLTRB(240, 280, 400, 320));
+  await t.tap(find.byTooltip(l10n.inkBeauty));
+  await t.pump(const Duration(milliseconds: 350));
+}
+
 void main() {
   testWidgets('two approved PNGs preview in place, correct locally, compare and undo', (t) async {
-    final api = ReviewApi(doc().json());
+    final api = ReviewApi((doc()..revision = 7).json());
     final key = await fixture.open(t, api);
     final d = key.currentState!.document!;
     final original = d.strokes.single;
-    await select(t, const Rect.fromLTRB(240, 280, 400, 320));
-    await t.tap(find.byTooltip(l10n.inkBeauty));
-    await t.pump(const Duration(milliseconds: 350));
+    await openReview(t);
     expect(api.starts, 0);
     await t.tap(find.text(l10n.studyRecognizeStart));
     await settleAsync(t);
     expect(api.starts, 1);
     expect(api.request!['task'], 'ink_beautify');
+    expect(d.revision, 7);
+    expect(api.request!['selection']['revision'], d.revision);
     expect(api.request!['visuals'].length, 2);
     expect(api.request!['keywords'], contains('Source'));
     expect(d.review.saved, isEmpty);
@@ -126,14 +132,58 @@ void main() {
     expect(d.strokes.single, same(original));
     await fixture.close(t);
   });
+  testWidgets('ink review sends the revision returned by the pending save', (t) async {
+    final api = ReviewApi((doc()..revision = 7).json());
+    final key = await fixture.open(t, api);
+    final d = key.currentState!.document!;
+    await openReview(t);
+    d.cards.single.text = 'Pending save';
+    d.changed();
+    expect(d.revision, 7);
+    await t.tap(find.text(l10n.studyRecognizeStart));
+    await settleAsync(t);
+    expect(api.starts, 1);
+    expect(d.revision, 8);
+    expect(api.doc['revision'], d.revision);
+    expect(api.request!['selection']['revision'], d.revision);
+    await fixture.close(t);
+  });
+
+  for (final change in ['edit', 'revision']) {
+    testWidgets('ink review rejects a changed $change during capture before upload', (t) async {
+      final api = ReviewApi((doc()..revision = 7).json());
+      final key = await fixture.open(t, api);
+      final d = key.currentState!.document!;
+      final original = d.strokes.single;
+      await openReview(t);
+      d.changed();
+      await t.tap(find.text(l10n.studyRecognizeStart));
+      // Drain the save microtasks before allowing the asynchronous PNG raster to finish.
+      await t.pump();
+      expect(d.revision, 8);
+      expect(d.review.busy, isTrue);
+      if (change == 'edit') {
+        d.cards.single.text = 'Changed during capture';
+        d.changed();
+      } else {
+        d.revision++;
+      }
+      await settleAsync(t);
+      expect(api.starts, 0);
+      expect(find.text(l10n.studySelectionChanged), findsOneWidget);
+      expect(d.review.busy, isFalse);
+      expect(d.review.preview, isNull);
+      expect(d.strokes.single, same(original));
+      await fixture.close(t);
+    });
+  }
+
   testWidgets('vision failure leaves all samples untouched and no preview', (t) async {
     final api = ReviewApi(doc().json())..offline = true;
     final key = await fixture.open(t, api);
     final d = key.currentState!.document!;
     final original = d.strokes.single;
-    await select(t, const Rect.fromLTRB(240, 280, 400, 320));
-    await t.tap(find.byTooltip(l10n.inkBeauty));
-    await t.pump(const Duration(milliseconds: 350));
+    await openReview(t);
     await t.tap(find.text(l10n.studyRecognizeStart));
     await settleAsync(t);
     expect(api.starts, 1);
@@ -312,7 +362,7 @@ void main() {
   testWidgets(
     'recognition requires consent and insertion confirms corrected text',
     (t) async {
-      final api = ToolsApi(doc().json());
+      final api = ToolsApi((doc()..revision = 9).json());
       final key = await fixture.open(t, api);
       await select(t, const Rect.fromLTRB(240, 280, 400, 320));
       await menu(t, l10n.studyRecognizeInk);
@@ -321,6 +371,7 @@ void main() {
       await t.tap(find.text('开始识别'));
       await settleAsync(t);
       expect(api.starts, 1);
+      expect(api.request!['selection']['revision'], 9);
       expect(api.request!['selection']['objects'], isEmpty);
       expect(api.request!['visuals'].single['source_id'], 'selected-ink');
       expect(key.currentState!.document!.cards.length, 1);

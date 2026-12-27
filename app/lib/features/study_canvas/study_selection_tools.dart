@@ -454,6 +454,8 @@ mixin StudySelectionTools on EditingBase {
             .map((c) => '${c.title} ${String.fromCharCodes(c.text.runes.take(110))}')
             .join('\n');
         if (!await canvasScope.mount.flush() || !active()) throw FormatException(l10n.studySelectionChanged);
+        final requestRevision = d.revision;
+        final requestEdit = d.edit;
         final crop = await _inkRaster(request.projected, bounds, beautify: true);
         if (!active()) return;
         Uint8List? surroundings;
@@ -471,7 +473,9 @@ mixin StudySelectionTools on EditingBase {
         if (surroundings == null || surroundings.length > 450000) {
           throw FormatException(l10n.studySelectionImageLimit);
         }
-        if (source.any((s) => d.strokeById(s.id) != s || !d.strokeVisible(s))) {
+        if (d.edit != requestEdit ||
+            d.revision != requestRevision ||
+            source.any((s) => d.strokeById(s.id) != s || !d.strokeVisible(s))) {
           throw FormatException(l10n.studySelectionChanged);
         }
         final out = await api.startCanvasRun({
@@ -479,6 +483,7 @@ mixin StudySelectionTools on EditingBase {
           'task': 'ink_beautify',
           'question': l10n.inkBeauty,
           'selection': {
+            'revision': requestRevision,
             'objects': <String>[],
             'include_video': false,
             'selection': {'stroke_ids': source.map((s) => s.id).toList()},
