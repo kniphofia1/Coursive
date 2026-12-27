@@ -1,3 +1,5 @@
+import 'dart:ui' show PictureRecorder;
+
 import 'package:coursive/features/study_canvas/canvas_ink_pictures.dart';
 import 'package:coursive/features/study_canvas/canvas_selection_transform.dart';
 import 'package:coursive/features/study_canvas/study_canvas_paint.dart';
@@ -199,6 +201,33 @@ void main() {
     expect(inkRasterTiles(rows, budget, preview: false), isEmpty);
     rows[0] = (marker, false);
     expect(inkRasterTiles(rows, budget, preview: false), isEmpty);
+  });
+
+  test('sparse islands use their vector batches without sampling transparent gutters', () {
+    final budget = CanvasRasterBudget(TargetPlatform.android, 1);
+    final rows = [
+      for (final offset in [Offset.zero, const Offset(2400, 0)])
+        for (var i = 0; i < 84; i++)
+          (stroke('${offset.dx}-$i').withPoints([
+            InkPoint(offset + Offset(i % 8 * 40.0, i ~/ 8 * 12.0), .5),
+            InkPoint(offset + Offset(i % 8 * 40.0 + 16, i ~/ 8 * 12.0 + 2), .5),
+          ]), false),
+    ];
+    expect(inkRasterTiles(rows.sublist(0, 84), budget, preview: false).single.end, 84);
+    expect(inkRasterTiles(rows, budget, preview: false), isEmpty);
+    final pictures = CanvasInkPictures();
+    addTearDown(pictures.dispose);
+    var recorded = 0;
+    CanvasInkPictures.debugOnRecord = (_, _) => recorded++;
+    addTearDown(() => CanvasInkPictures.debugOnRecord = null);
+    final capture = PictureRecorder();
+    final target = Canvas(capture);
+    pictures.paint(target, rows);
+    final initial = recorded;
+    expect(initial, greaterThan(0));
+    pictures.paint(target, rows);
+    expect(recorded, initial);
+    capture.endRecording().dispose();
   });
 
   test('wide ink reuses full-resolution runs within a shared allocation and in document order', () {

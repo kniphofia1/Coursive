@@ -20,6 +20,7 @@ List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required 
   if (!budget.enabled || rows.length < stride) return const [];
   final tiles = <InkTile>[];
   var remaining = budget.inkLimit(preview: preview);
+  Rect? extent;
   var start = 0;
   while (start < rows.length && tiles.length < 32) {
     Rect? area;
@@ -29,9 +30,16 @@ List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required 
       final mark = rows[end].$1;
       if (mark.marker || mark.brush?.family == 'pencil' || (mark.brush?.opacity ?? 1) != 1) break;
       final bounds = mark.bounds.inflate(1);
+      // A gap wider than the existing writing wastes most of a texture on
+      // transparent pixels. Keep those strokes as pictures. Compare against
+      // the whole prefix so a new line after a tile split is still adjacent.
+      if (extent != null && end >= 4 && !extent.inflate(extent.longestSide).overlaps(bounds)) {
+        return const [];
+      }
       final next = area?.expandToInclude(bounds) ?? bounds;
       final pixels = budget.inkPixels(next.size, 1);
       if (pixels == null || pixels > remaining) break;
+      extent = start == 0 ? next : extent!.expandToInclude(bounds);
       area = next;
       cost = pixels;
     }
