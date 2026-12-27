@@ -8,6 +8,7 @@ import '../../core/ink_curve.dart';
 import '../../core/stylus_contact.dart';
 import 'canvas_pen_motion.dart';
 import 'study_document.dart';
+import 'study_shape_hold.dart';
 
 /// Fixed-length, read-only view. Prefixes live only for this gesture. The
 /// optional prediction is display-only and never enters the committed points.
@@ -38,6 +39,7 @@ class CanvasInkGesture {
   int _prefixEnd = 0;
   final prefixRevision = ValueNotifier(0);
   final press = PenPress();
+  final hold = StudyShapeHold();
   final motion = PenMotion();
   final _curve = InkCurve();
   int _budget = 0;
@@ -171,6 +173,7 @@ class CanvasInkGesture {
 
   void clear() {
     press.reset();
+    hold.reset();
     points = [];
     clearPrefix();
   }

@@ -406,9 +406,9 @@ Path studyStrokeOutline(StudyStroke stroke) {
   final taper = taperProfile(points, stroke.width, stroke.brush);
   if (points.isEmpty) return outline;
   if (points.length == 1) {
-    return outline..addOval(
-      Rect.fromCircle(center: points.first.p, radius: stroke.width / 2),
-    );
+    final dab = Rect.fromCircle(center: points.first.p, radius: stroke.width / 2);
+    if (stroke.marker && stroke.square) return outline..addRect(dab);
+    return outline..addOval(dab);
   }
   for (var i = 1; i < points.length; i++) {
     final a = points[i - 1], b = points[i];

@@ -35,7 +35,6 @@ class PDFDock extends StatefulWidget {
     this.brush,
     this.penButtons = true,
     this.onPenDown,
-    this.canvasZoom = 1,
     this.erasing = false,
     this.inkColor = const Color(StudyStroke.defaultColor),
     this.penWidth,
@@ -56,7 +55,6 @@ class PDFDock extends StatefulWidget {
   final StudyBrush? brush;
   final bool penButtons;
   final VoidCallback? onPenDown;
-  final double canvasZoom;
   final bool horizontal, erasing, allowMouseInk, squareTip, marker;
   final Color inkColor;
   final double? penWidth;
@@ -87,6 +85,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   final _crossings = <StudyStroke>[];
   PDFSheetState? get _writer => _sheets.where((s) => s.pointer != null).firstOrNull;
   bool get writing => _writer != null;
+  bool cancelShapePreview() => _writer?.cancelShapePreview() ?? false;
   void cancelInk(int pointer) {
     final sheet = _writer;
     if (sheet?.pointer == pointer) {
@@ -137,7 +136,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     final current = _writer;
     if (current == null || current.pointer != e.pointer) return;
     final stroke = current.active;
-    if (stroke != null) {
+    if (stroke != null && current.canCrossPage) {
       for (final page in _sheets) {
         if (page == current) continue;
         final box = page.context.findRenderObject() as RenderBox?;
@@ -291,7 +290,6 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     pressureThreshold: widget.pressureThreshold,
     brush: widget.brush,
     penButtons: widget.penButtons,
-    zoom: widget.canvasZoom,
     erasing: widget.erasing || _localErase,
     eraseMode: widget.eraseMode,
     eraseRadius: widget.eraseRadius,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:coursive/features/study_canvas/study_document.dart';
+import 'package:coursive/features/study_canvas/study_shape_tail.dart';
 import 'package:coursive/features/player/dock_document.dart' show DockPageErase;
 
 import 'dart:io';
@@ -38,7 +39,10 @@ class TestPDF extends Fake implements DockPDF {
   @override
   List<StudyStroke> visiblePage(int page) => strokes.where((s) => s.page == page).toList();
   @override
-  void record(List<StudyStroke> gesture) => strokes.addAll(gesture);
+  ShapeTail? record(List<StudyStroke> gesture, {StudyStroke? freehand}) {
+    strokes.addAll(gesture);
+    return freehand == null ? null : ShapeTail(strokes, strokes.length - 1);
+  }
   @override
   void replace(DockPageErase cut) => cut.commit(strokes);
   @override

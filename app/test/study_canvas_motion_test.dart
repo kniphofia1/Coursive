@@ -9,6 +9,11 @@ import 'support/study_canvas.dart' as fixture;
 import 'support/desk_capture.dart';
 import 'support/study_ink.dart' show sheet;
 
+Finder _compactAction(String label) => find.descendant(
+  of: find.byKey(const ValueKey('study-compact-actions')),
+  matching: find.byTooltip(label),
+);
+
 void main() {
   testWidgets('empty notebook hint disappears after its first note', (t) async {
     final api = fixture.FixtureApi(StudyDocument().json());
@@ -26,7 +31,7 @@ void main() {
     expect(hint, findsNothing);
     await fixture.close(t);
   }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.macOS}));
-  testWidgets('25 unselected cards at 12% show only paper and titles', (
+  testWidgets('25 cards at 12% keep native headings and show screen controls only when selected', (
     t,
   ) async {
     final doc = sheet()..zoom = .12;
@@ -52,18 +57,18 @@ void main() {
     for (var i = 0; i < 25; i++) {
       expect(find.text('笔记 ${i + 1}'), findsOneWidget);
     }
-    expect(find.byTooltip('居中聚焦卡片'), findsNothing);
-    expect(find.byTooltip('展开阅读或播放'), findsNothing);
-    await t.tap(find.byKey(const ValueKey('study-overview/tile-2')));
+    expect(_compactAction('居中聚焦卡片'), findsNothing);
+    expect(_compactAction('展开阅读或播放'), findsNothing);
+    await t.tap(find.byKey(const ValueKey('study-face/tile-2')));
     await t.pump(const Duration(milliseconds: 350));
     await t.pumpAndSettle();
-    expect(find.byTooltip('居中聚焦卡片').hitTestable(), findsOneWidget);
+    expect(_compactAction('居中聚焦卡片').hitTestable(), findsOneWidget);
     await captureDeskWidget(t, capture, 'COURSIVE_OVERVIEW_CAPTURE');
     await fixture.close(t);
   });
 
   for (final trigger in ['button', 'double tap', 'pen', 'eraser']) {
-    testWidgets('overview focus via $trigger', (t) async {
+    testWidgets('compact card focus via $trigger', (t) async {
       final d = sheet()
         ..cards.add(
           StudyCard(
@@ -83,20 +88,20 @@ void main() {
       await zoom.panZoomUpdate(at, scale: .22);
       await zoom.panZoomEnd();
       await t.pumpAndSettle();
-      final overview = find.byKey(const ValueKey('study-overview/focus'));
+      final face = find.byKey(const ValueKey('study-face/focus'));
       final before = (actual.zoom, actual.camera);
       if (trigger == 'button') {
-        expect(find.byTooltip('居中聚焦卡片'), findsNothing);
-        await t.tap(overview);
+        expect(_compactAction('居中聚焦卡片'), findsNothing);
+        await t.tap(face);
         await t.pump(const Duration(milliseconds: 350));
         await t.pumpAndSettle();
-        await t.tap(find.byTooltip('居中聚焦卡片'));
+        await t.tap(_compactAction('居中聚焦卡片'));
       } else {
         if (trigger != 'double tap') {
           await t.tap(find.byKey(ValueKey('study-tool-$trigger')));
           await t.pumpAndSettle();
         }
-        final center = t.getCenter(overview);
+        final center = t.getCenter(face);
         await t.tapAt(center);
         await t.pump(const Duration(milliseconds: 80));
         await t.tapAt(center);
@@ -106,14 +111,14 @@ void main() {
         expect((actual.zoom, actual.camera), before);
       } else {
         expect(actual.zoom, greaterThan(before.$1));
-        expect(overview, findsNothing);
+        expect(face, findsOneWidget);
       }
       await fixture.close(t);
     });
   }
 
   for (final scale in [.12, .25]) {
-    testWidgets('one selected overview capsule follows the camera at $scale', (
+    testWidgets('one selected compact control strip follows the camera at $scale', (
       t,
     ) async {
       final d = sheet()..zoom = scale;
@@ -130,10 +135,10 @@ void main() {
         );
       }
       await fixture.open(t, fixture.FixtureApi(d.json()));
-      final first = find.byKey(const ValueKey('study-overview/first'));
-      final second = find.byKey(const ValueKey('study-overview/second'));
-      final focus = find.byTooltip('居中聚焦卡片');
-      final open = find.byTooltip('展开阅读或播放');
+      final first = find.byKey(const ValueKey('study-face/first'));
+      final second = find.byKey(const ValueKey('study-face/second'));
+      final focus = _compactAction('居中聚焦卡片');
+      final open = _compactAction('展开阅读或播放');
       expect(focus, findsNothing);
       expect(open, findsNothing);
       for (final card in [first, second]) {
@@ -188,7 +193,7 @@ void main() {
     });
   }
 
-  testWidgets('zooming out unmounts the card contents and restores them at the same world position', (t) async {
+  testWidgets('zoom retains the actual card and its typography until it leaves the buffer', (t) async {
     final d = sheet()..cards.add(StudyCard(
       id: 'page', type: 'text', title: 'Title', text: 'Visible text contents',
       layer: 'main', rect: const Rect.fromLTWH(120, 160, 480, 340),
@@ -197,45 +202,35 @@ void main() {
     final actual = key.currentState!.document!;
     final page = find.byKey(const ValueKey('study-card/page'));
     final body = find.descendant(of: page, matching: find.text('Visible text contents', findRichText: true));
-    final overview = find.byKey(const ValueKey('study-overview/page'));
-    expect(body, findsOneWidget);
+    final label = find.descendant(of: page, matching: find.text('Title'));
+    final contents = t.widget(body.first), title = t.widget(label);
     final initial = actual.cards.single.rect;
     final focus = t.getCenter(page);
     final gesture = await t.createGesture(kind: PointerDeviceKind.trackpad);
     await gesture.panZoomStart(focus);
-    await gesture.panZoomUpdate(focus, scale: .22);
-    await t.pump();
-    expect(overview, findsOneWidget);
-    expect(body, findsNothing);
-    final label = find.descendant(of: overview, matching: find.text('Title'));
-    final initialFontSize = t.widget<Text>(label).style!.fontSize!;
-    await gesture.panZoomUpdate(focus, scale: .32);
-    await t.pump();
-    expect(overview, findsOneWidget);
-    await t.pump(const Duration(milliseconds: 350));
-    expect(t.widget<Text>(label).style!.fontSize!, lessThan(initialFontSize));
+    for (final scale in [.22, .32, .37, .11, 1.0]) {
+      await gesture.panZoomUpdate(focus, scale: scale);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 350));
+      expect(t.widget(label), same(title));
+      expect(t.widget(body.first), same(contents));
+      expect(t.getRect(page).width, closeTo(initial.width * scale, .01));
+    }
     actual.cards.single.headerTitle = 'Renamed';
     actual.changed();
     await t.pump();
-    expect(
-      find.descendant(of: overview, matching: find.text('Renamed')),
-      findsOneWidget,
-    );
-    await gesture.panZoomUpdate(focus, scale: 1);
-    await t.pump();
-    expect(body, findsOneWidget);
+    expect(find.descendant(of: page, matching: find.text('Renamed')), findsOneWidget);
     expect(actual.cards.single.rect, initial);
     await gesture.panZoomUpdate(focus, pan: const Offset(-2400, 0));
     await t.pump();
     expect(page, findsNothing);
     await gesture.panZoomUpdate(focus, pan: Offset.zero);
     await t.pump();
-    expect(body, findsOneWidget);
+    expect(body, findsWidgets);
     await gesture.panZoomEnd();
     expect(actual.canUndo, isFalse);
     await fixture.close(t);
   });
-
 
   testWidgets(
     'a selected text card rotates continuously with its handle and undo restores it',

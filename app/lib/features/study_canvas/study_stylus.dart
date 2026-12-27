@@ -77,6 +77,7 @@ mixin StudyStylus on InkInputBase {
         !predictionEnabled ||
         drawingPointer == null ||
         pendingShape != null ||
+        inkGesture.hold.frozen ||
         inkGesture.points.isEmpty ||
         lastRealStylusTime != value['time'] ||
         !canvasScope.viewport.inking) {

@@ -298,9 +298,11 @@ void main() {
       await t.pumpAndSettle();
       expect(d.strokes.length, strokes);
       expect(d.debugUndoDepth, strokes);
-      if (d.zoom == 1) expect(d.camera, Offset.zero);
+      if (d.zoom == 1) {
+        expect(d.camera, scenario == 'palm first' ? const Offset(20, 16) : Offset.zero);
+      }
       if (strokes == 1) {
-        expect(d.strokes.first.points.first.p, const Offset(630, 420));
+        expect(d.strokes.first.points.first.p, scenario == 'palm first' ? const Offset(610, 404) : const Offset(630, 420));
       }
       await fixture.close(t);
       source.dispose();

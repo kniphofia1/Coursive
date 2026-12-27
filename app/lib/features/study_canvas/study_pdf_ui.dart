@@ -270,7 +270,6 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
       _doc = s.data!;
       _scheduleFollow();
       final reading = widget.owner.reader.focusedMaterial?.id == widget.card.id;
-      final zoom = reading ? 1.0 : widget.owner.document!.zoom * widget.card.contentScale;
       return ValueListenableBuilder<bool>(
         valueListenable: widget.owner.input.pinching,
         builder: (_, pinching, _) => PDFDock(
@@ -285,7 +284,6 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
           embedded: !reading,
           shapeAssist: widget.owner.tools.presets[widget.owner.tools.presetIndex].shapeAssist,
           pressureThreshold: widget.owner.input.pressureEraser ? widget.owner.input.pressureThreshold : null,
-          canvasZoom: zoom,
           pdf: s.data!,
           horizontal: widget.card.pdfPaged || (reading && widget.root != null),
           firstPage: widget.card.page,
@@ -293,11 +291,11 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
           allowMouseInk: CanvasPointerPolicy(widget.owner.tools.activeTool).draws,
           erasing: widget.owner.tools.activeTool == StudyTool.eraser,
           inkColor: Color(widget.owner.tools.penColor).withValues(alpha: widget.owner.tools.brush.opacity),
-          penWidth: widget.owner.tools.penWidth,
+          penWidth: widget.owner.tools.penWidth / (reading ? 1.0 : widget.card.contentScale),
           squareTip: widget.owner.tools.brush.squareTip,
           marker: widget.owner.tools.brush.family == 'highlighter',
           eraseMode: widget.owner.tools.eraserMode,
-          eraseRadius: widget.owner.tools.eraserSize / zoom,
+          eraseRadius: widget.owner.tools.eraserSize,
           onTool: (eraser) => widget.owner.tools.chooseTool(eraser ? StudyTool.eraser : StudyTool.pen),
           onPage: (page) {
             if (widget.root != null || widget.card.page == page) return;

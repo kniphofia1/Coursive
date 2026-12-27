@@ -177,6 +177,7 @@ class DocumentRepository extends DocumentRepositoryBase {
           .firstOrNull;
       canvasScope.drawer.adoptThreads(d);
       d.addListener(changed);
+      d.inkChanges.onCommit = _inkCommitted;
       persistence.savedEdit = restoring ? 0 : d.edit;
       initialMaterialsEdit = null;
       if (!restoring && !widget.standalone) unawaited(canvasScope.drawer.refreshLinkedNotes(d));
@@ -333,6 +334,17 @@ class DocumentRepository extends DocumentRepositoryBase {
         persistence.saveError = error;
         status = l10n.studySaveFailed;
       });
+    }
+  }
+
+  void _inkCommitted() {
+    if (disposed) return;
+    persistence.scheduleSave(saveWhenIdle);
+    status = l10n.studyPendingSave;
+    // Canvas pen input updates its selection and toolbar after the append.
+    // A separate reader can commit directly without a canvas pointer.
+    if (canvasScope.input.drawingPointer == null) {
+      canvasScope.edits.selectionTransform.controls.value++;
     }
   }
 

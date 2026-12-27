@@ -1,4 +1,5 @@
 import '../study_canvas/study_document.dart' show StudyStroke, StudyDocument, InkSpace, InkPoint, studyId;
+import '../study_canvas/study_shape_tail.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -38,7 +39,10 @@ class DockPDF {
   String get snapshot => path.join(cache.path, 'opening.pdf');
   final _standalone = PageStrokeIndex();
   StudyDocument? _canvas;
-  Listenable? get canvasChanges => _canvas;
+  Listenable? get canvasChanges {
+    final d = _canvas;
+    return d == null ? null : Listenable.merge([d, d.inkChanges.paper(_paper)]);
+  }
   String _paper = '';
   List<StudyStroke> get strokes {
     final d = _canvas;
@@ -111,19 +115,21 @@ class DockPDF {
 
   // A pen crossing a page boundary remains one physical gesture. Commit
   // all page-local fragments under a single reversible append checkpoint.
-  void record(List<StudyStroke> gesture) {
-    if (gesture.isEmpty) return;
+  ShapeTail? record(List<StudyStroke> gesture, {StudyStroke? freehand}) {
+    if (gesture.isEmpty) return null;
     final d = _canvas;
     if (d == null) {
       _standalone.addAll(gesture);
-      return;
+      return freehand == null ? null : ShapeTail(_standalone, _standalone.length - 1);
     }
-    if (!d.editable(d.activeLayer) || d.cardById(_paper) == null) return;
-    d.checkpointInkTail(d.strokes.length);
-    d.strokes.addAll([
-      for (final s in gesture) s.withPoints(s.points, anchor: _paper, layer: d.activeLayer),
-    ]);
-    d.changed();
+    if (!d.editable(d.activeLayer) || d.cardById(_paper) == null) return null;
+    StudyStroke anchored(StudyStroke s) =>
+        s.withPoints(s.points, anchor: _paper, layer: d.activeLayer);
+    d.appendInkGesture(
+      gesture.map(anchored).toList(),
+      freehand: freehand == null ? null : [anchored(freehand)],
+    );
+    return freehand == null ? null : ShapeTail(d.strokes, d.strokes.length - 1, d);
   }
 
   void replace(DockPageErase cut) {

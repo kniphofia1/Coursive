@@ -21,6 +21,8 @@ import 'widget_sandbox.dart';
 import 'study_ink.dart';
 import 'ink_beautify.dart';
 import 'ink_surface.dart';
+import 'ink_changes.dart';
+import 'ink_lasso.dart';
 export 'ink_surface.dart';
 import 'study_plugin_objects.dart';
 export 'study_geometry.dart' show studyId;
@@ -100,6 +102,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
       cardsIn(Rect.fromCircle(center: p, radius: .001))
           .where((c) => c.onCanvas && visible(c.layer) && c.containsWorld(p))
           .lastOrNull;
+  final inkChanges = InkChanges();
   bool get hasListenersForInk=>hasListeners;
   int inkPage(String id) {
     final card = cardById(id);
@@ -140,10 +143,11 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   }
 
   int get inkPointCount => _ink.pointCount;
-  Iterable<StudyStroke> inkIn(Rect area, {Iterable<String> include = const []}) sync*{
+  Iterable<StudyStroke> inkIn(Rect area, {Iterable<String> include = const [], bool markdown = true}) sync*{
     yield* _ink.within(area,include:include).where((s)=>s.space==InkSpace.world);
     final visited=<String>{};
     for(final c in cardsIn(area)){
+      if (!markdown && c.markdownReader) continue;
       final id=c.pdfColumn.isEmpty?c.id:c.pdfColumn;
       for(final s in inkOnCard(id)){
         if(s.space==InkSpace.world||!visited.add(s.id)||!strokeVisible(s))continue;
@@ -154,14 +158,27 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   }
   Iterable<StudyStroke> inkOnCard(String id) => _ink.anchored(id);
   final linkGeometry = LinkGeometryCache();
-  final passageRevision=ValueNotifier<int>(0);
+  final _passages = Expando<ValueNotifier<int>>();
+  ValueNotifier<int> passageRevision(StudyCard card) => _passages[card] ??= ValueNotifier(0);
+  void passageMoved(StudyCard card) {
+    final revision = _passages[card];
+    if (revision != null) revision.value++;
+  }
   final passageViews=<String, PassageView>{};
   Rect? endpointBounds(String id){
     final s=strokeById(id);
     if(s!=null)return strokeVisible(s)?worldStroke(s).bounds:null;
     return cardById(id)?.visualBounds??_plugins.byId(id)?.rect;
   }
-  late final _edges = ConnectionIndex(endpointBounds);
+  // A paper stroke moves within its owner as the reader scrolls. Index its
+  // whole paper once, then use the exact projected endpoint for path and hit.
+  Rect? _indexedEndpoint(String id) {
+    final stroke = strokeById(id);
+    if (stroke?.space == InkSpace.markdown) return inkCard(stroke!)?.visualBounds;
+    return endpointBounds(id);
+  }
+
+  late final _edges = ConnectionIndex(_indexedEndpoint);
   @override
   List<StudyConnection> get connections => _edges;
   @override
@@ -172,7 +189,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   StudyConnection? connectionById(String id) => _edges.byId(id);
   Iterable<StudyConnection> connectionsFor(Iterable<String> ids) =>
       _edges.ordered({for (final id in ids) ...?_edges.adjacent[id]});
-  Iterable<StudyConnection> connectionsIn(Rect area) => _edges.within(area.inflate(math.max(120 / zoom, 60)))
+  Iterable<StudyConnection> connectionsIn(Rect area) => _edges.within(area.inflate(math.max(120, 12 / zoom)))
       .where((c) => !hasSections || cardById(c.from)?.hiddenBySection!=true && cardById(c.to)?.hiddenBySection!=true);
 
   /// Persistent plugin output (`pluginfabric.CanvasObject`), saved as
@@ -308,7 +325,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   }
   DocumentModel() {
     _edges.boundsChanged = linkGeometry.remove;
-    _cards.boundsChanged = _edges.moved;
+    _cards.boundsChanged = (id) => _edges.ownerMoved(id, _ink.anchors[id]);
     _plugins.boundsChanged = _edges.moved;
   }
 
@@ -337,7 +354,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     _ink.retired = null;
     _releaseInk(null);
     _retire.clear();
-    passageRevision.dispose();
+    inkChanges.dispose();
     passageViews.clear();
     linkGeometry.clear();
     _edges.boundsChanged = null;
@@ -501,8 +518,6 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     return true;
   }
 
-  void checkpointInkTail(int start) => _record(AppendUndo(start, strokes.sublist(start)));
-
   // Only checkpoints made by this action share its undo. An unrelated input
   // event while awaiting a picker remains in its own zone and history entry.
   final _actionKey = Object();
@@ -566,11 +581,36 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     step.restore(this);
   }
 
-  void addStroke(StudyStroke s) {
+  void addStroke(StudyStroke s, {StudyStroke? fitted}) {
     if (s.points.isEmpty) return;
+    appendInkGesture(
+      chunks(storeStroke(fitted ?? s)),
+      freehand: fitted == null ? null : chunks(storeStroke(s)),
+    );
+  }
+
+  /// One physical gesture on one surface, including PDF page crossings.
+  /// Publish only the final geometry, retaining the raw stroke for first undo.
+  void appendInkGesture(List<StudyStroke> pieces, {List<StudyStroke>? freehand}) {
+    if (pieces.isEmpty) return;
     _record(AppendUndo(strokes.length, const []));
-    strokes.addAll(chunks(storeStroke(s)));
-    changed();
+    if (freehand != null) _record(AppendUndo(strokes.length, freehand));
+    strokes.addAll(pieces);
+    edit++;
+    inkChanges.append(pieces);
+  }
+
+  /// A just-fitted stroke can already be sealed in its reader's history.
+  /// Refresh that paper and linked endpoints without replaying world ink.
+  void shapeAdjusted(StudyStroke stroke) {
+    if (stroke.space != InkSpace.markdown) {
+      changed();
+      return;
+    }
+    edit++;
+    inkChanges.onCommit?.call();
+    inkChanges.invalidatePaper(stroke.anchor);
+    if (inkCard(stroke) case final card?) passageMoved(card);
   }
 
   /// Checks a plugin's `CanvasBatch` against the current objects and
@@ -857,56 +897,20 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
   }
 
   bool eraseLasso(List<Offset> polygon) {
-    if (polygon.length < 3) return false;
-    var bounds = Rect.fromPoints(polygon.first, polygon.first);
-    for (final p in polygon) {
-      bounds = bounds.expandToInclude(Rect.fromPoints(p, p));
-    }
-    bool inside(Offset p) {
-      var yes = false;
-      for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-        final a = polygon[i], b = polygon[j];
-        if ((a.dy > p.dy) != (b.dy > p.dy) && p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
-          yes = !yes;
-        }
-      }
-      return yes;
-    }
-
-    final hit = <String>{};
-    for (final s in inkIn(bounds)) {
-      if (editable(s.layer) && strokeVisible(s) && s.points.any((p) => inside(p.p))) {
-        hit.add(s.gesture);
-      }
-    }
+    final hit = InkLasso(polygon).gestures(inkIn, (s) => editable(s.layer) && strokeVisible(s));
     if (hit.isEmpty) return false;
     _removeGestures(hit);
     if (_erase == null) changed();
     return true;
   }
 
-  /// Select whole physical strokes, including sparse segments crossing the loop.
-  Set<String> strokesInPolygon(List<Offset> polygon, {bool freeOnly = false}) {
-    if (polygon.length < 3) return {};
-    var region = Rect.fromPoints(polygon.first, polygon.first);
-    for (final p in polygon) {
-      region = region.expandToInclude(Rect.fromPoints(p, p));
-    }
-    final loop = Path()..addPolygon(polygon, true);
-    final hit = <String>{};
-    for (final s in inkIn(region).where(strokeVisible)) {
-      if (freeOnly && s.anchor.isNotEmpty) continue;
-      if (hit.contains(s.gesture) || s.points.isEmpty) continue;
-      // An ink sample inside the lasso already proves an intersection.
-      // Only edge grazes and segments crossing between samples need path ops.
-      if (s.width > 0 && s.points.any((point) => loop.contains(point.p))) {
-        hit.add(s.gesture);
-        continue;
-      }
-      final intersection = Path.combine(PathOperation.intersect, loop, studyStrokeOutline(s));
-      if (!intersection.getBounds().isEmpty) hit.add(s.gesture);
-    }
-    if (hit.isEmpty) return {};
+  /// The desktop marquee skips projecting paper-local annotations.
+  Set<String> strokesInPolygon(List<Offset> polygon, {bool freeOnly = false, bool preview = false}) {
+    final hit = InkLasso(polygon).gestures(
+      freeOnly ? _ink.within : inkIn,
+      (s) => (!freeOnly || s.anchor.isEmpty) && strokeVisible(s),
+      preview: preview,
+    );
     return _ink.gestures(hit).where(strokeVisible).map((s) => s.id).toSet();
   }
 

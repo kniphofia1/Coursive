@@ -38,6 +38,7 @@ import 'study_canvas_papers.dart';
 import 'study_conversation_ui.dart';
 import 'study_desk_rich.dart';
 import 'study_document.dart';
+import 'retained_ink.dart';
 import 'study_video_reader.dart';
 import 'study_drawer_view.dart';
 import 'study_image_reader.dart';
@@ -740,58 +741,56 @@ class MaterialReaderController extends MaterialReaderBase with StudyMarkdownEdit
 
   @override
   Widget readingScroll(StudyCard card, Widget body, {required bool canvas}) {
-    return ValueListenableBuilder<bool>(
+    final child = canvas && !card.collapsed && card.fitsAsideHeight
+        ? CanvasAnnotationMeasure(onHeight: (h) => canvasScope.scene.fitAsideHeight(card, h), child: body)
+        : body;
+    return KeyedSubtree(
       key: ObjectKey(document),
-      valueListenable: canvasScope.input.pinching,
-      child: canvas && !card.collapsed && card.fitsAsideHeight
-          ? CanvasAnnotationMeasure(onHeight: (h) => canvasScope.scene.fitAsideHeight(card, h), child: body)
-          : body,
-      builder: (_, pinching, child) => NotificationListener<ScrollNotification>(
+      child: NotificationListener<ScrollNotification>(
         onNotification:(event){
           final d=document;
-          if(canvas && d!=null && event.depth==0 && card.markdownReader){
+          if (canvas && d != null && event.depth == 0 && card.markdownReader &&
+              event.metrics.pixels != (d.paperScroll[card.id] ?? 0)) {
             d.paperScroll[card.id]=event.metrics.pixels;
-            d.passageRevision.value++;
+            d.passageMoved(card);
           }
           return false;
         },
-        child:SingleChildScrollView(
-        key: PageStorageKey('study-reader/${card.id}'),
-        controller: canvas && (card.markdownReader || card.anchorLinks.isNotEmpty)
-            ? markdownScroll.putIfAbsent(card.id, MarkdownScroll.new)
-            : null,
-        primary: false,
-        physics: pinching ? const NeverScrollableScrollPhysics() : null,
-        child: !card.markdownReader || document==null ? child : LayoutBuilder(builder:(context,bounds){
-          final marks=document!.inkOnCard(card.id).where((s)=>s.space==InkSpace.markdown);
-          final bottom=marks.fold<double>(0,(value,s)=>math.max(value,s.bounds.bottom+18));
-          return FittedBox(fit:BoxFit.fitWidth,alignment:Alignment.topLeft,
-            child:SizedBox(width:card.paperWidth,child:Stack(children:[
-              ConstrainedBox(constraints:BoxConstraints(minHeight:bottom),child:child),
-              Positioned.fill(child:IgnorePointer(child:ListenableBuilder(listenable:document!, builder:(_,_) {
-                final marks = document!.inkOnCard(card.id).where(
-                  (s) => s.space == InkSpace.markdown && document!.visible(s.layer),
-                );
-                return CustomPaint(painter: _PaperInk(marks.toList()));
-              }))),
-            ])));
-        }),
-      )),
+        child: SingleChildScrollView(
+          key: PageStorageKey('study-reader/${card.id}'),
+          controller: canvas && (card.markdownReader || card.anchorLinks.isNotEmpty)
+              ? markdownScroll.putIfAbsent(card.id, MarkdownScroll.new)
+              : null,
+          primary: false,
+          child: !card.markdownReader || document == null
+              ? child
+              : _annotatedPaper(document!, card, child),
+        ),
+      ),
     );
   }
 
-}
-
-class _PaperInk extends CustomPainter {
-  _PaperInk(this.strokes);
-  final List<StudyStroke> strokes;
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final stroke in strokes) {
-      stroke.paint(canvas);
-    }
+  Widget _annotatedPaper(StudyDocument d, StudyCard card, Widget child) {
+    final pictures = canvasScope.viewport.visibility.pictures;
+    InkRows visible(Iterable<StudyStroke> strokes) => [
+      for (final s in strokes)
+        if (s.space == InkSpace.markdown && d.visible(s.layer)) (s, false),
+    ];
+    return FittedBox(
+      fit: BoxFit.fitWidth,
+      alignment: Alignment.topLeft,
+      child: SizedBox(
+        width: card.paperWidth,
+        child: RetainedInk(
+          changes: d.inkChanges.paper(card.id),
+          pictures: pictures,
+          paper: card.id,
+          stage: Rect.zero,
+          project: visible,
+          paperHistory: () => visible(d.inkOnCard(card.id)),
+          body: child,
+        ),
+      ),
+    );
   }
-
-  @override
-  bool shouldRepaint(_PaperInk old) => old.strokes != strokes;
 }

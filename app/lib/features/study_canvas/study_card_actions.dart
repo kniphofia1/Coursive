@@ -17,13 +17,13 @@ import 'study_selection_geometry.dart';
 import 'study_transform.dart';
 
 mixin StudyCardActions on EditingBase {
-  static const _overviewTarget = 44.0;
-  static const _overviewSize = Size(_overviewTarget * 2, _overviewTarget);
+  static const _compactTarget = 44.0;
+  static const _compactSize = Size(_compactTarget * 2, _compactTarget);
 
   @override
-  Rect? overviewActionRect(StudyDocument d, StudyCard card) {
+  Rect? compactActionRect(StudyDocument d, StudyCard card) {
     final bounds = card.visualBounds;
-    if (card.isSection || canvasScope.viewport.visibility.showsDetail(card) ||
+    if (card.isSection || !compactCardControls(card.contentScale * d.zoom) ||
         canvasScope.scene.runningAside(card) ||
         card == textCard ||
         !card.onCanvas ||
@@ -45,27 +45,28 @@ mixin StudyCardActions on EditingBase {
     final anchor = canvasScope.tools.activeTool == StudyTool.pan
         ? screen
         : Rect.fromLTRB(screen.left, screen.top - 68, screen.right, screen.bottom + 22);
-    final at = studyFloatingPosition(anchor, viewport, selectionObstacles, _overviewSize);
-    return at == null ? null : at & _overviewSize;
+    final at = studyFloatingPosition(anchor, viewport, selectionObstacles, _compactSize);
+    return at == null ? null : at & _compactSize;
   }
 
   @override
-  Widget overviewActions(StudyDocument d, StudyCard card) {
+  Widget compactActions(StudyDocument d, StudyCard card) {
     final r=canvasActions(canvasScope);
     final controls=[for(final a in r.actions) if(a.id=='canvas/center'||a.id=='canvas/read') a];
     if(controls.isEmpty)return const SizedBox.shrink();
     return AnimatedBuilder(
       animation: canvasScope.viewport.cameraRevision,
       builder: (_, child) {
-        final rect = overviewActionRect(d, card);
+        final rect = compactActionRect(d, card);
         return rect == null ? const SizedBox.shrink() : Positioned.fromRect(rect: rect, child: child!);
       },
       child: Listener(
-        key: overviewActionsKey,
+        key: compactActionsKey,
         onPointerDown: (e) => canvasScope.input.contacts.controlPointers.add(e.pointer),
         onPointerUp: (e) => canvasScope.input.contacts.controlPointers.remove(e.pointer),
         onPointerCancel: (e) => canvasScope.input.contacts.controlPointers.remove(e.pointer),
         child: Material(
+          key: const ValueKey('study-compact-actions'),
           color: chrome.paper,
           shape: StadiumBorder(side: BorderSide(color: chrome.line)),
           elevation: 2,
@@ -73,7 +74,7 @@ mixin StudyCardActions on EditingBase {
           child: Row(
             children: [
               for(final a in controls)
-                SizedBox.square(dimension:_overviewTarget,child:IconButton(
+                SizedBox.square(dimension:_compactTarget,child:IconButton(
                   tooltip:a.label,padding:EdgeInsets.zero,icon:Icon(a.icon,size:19,color:chrome.paperInk),
                   onPressed:()=>unawaited(r.execute(a.id)),
                 )),

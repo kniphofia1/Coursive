@@ -45,6 +45,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
   @override
   void attach(DocumentModel model) {
     _document = model;
+    canvasScope.input.resetShape();
   }
 
   @override
@@ -66,7 +67,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
   @override
   final cardActionsKey = GlobalKey();
   @override
-  final overviewActionsKey = GlobalKey();
+  final compactActionsKey = GlobalKey();
   @override
   Rect? selectionBounds;
   @override
@@ -688,8 +689,7 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
         wholeCardSelected ||
         selectionReady ||
         (selection.firstOrNull ?? '') != stroke.anchor;
-    d.addStroke(stroke);
-    if (shape != null) _commitShape(firstNew, shape);
+    d.addStroke(stroke, fitted: shape == null ? null : stroke.withPoints(shape));
     if (controlsChanged) selectionTransform.controls.value++;
     final added = d.strokes.getRange(firstNew, d.strokes.length);
     InkJournal.of(d).commit(added);
@@ -708,30 +708,5 @@ class EditingController extends EditingBase with StudyInteraction, StudyTransfor
     } else {
       detail.region = region;
     }
-  }
-
-  void _commitShape(int firstNew, List<InkPoint> shape) {
-    final d = document!, original = document!.strokes.last;
-    // The first checkpoint restores the actual freehand input; a second undo
-    // removes that physical stroke. No shape-only fields enter the sync format.
-    d.checkpointInkTail(firstNew);
-    d.strokes.removeRange(firstNew, d.strokes.length);
-    d.strokes.addAll(
-      StudyDocument.chunks(
-        StudyStroke(
-          id: original.gesture,
-          gesture: original.gesture,
-          layer: original.layer,
-          points: shape,
-          color: original.color,
-          width: original.width,
-          brush: original.brush,
-          tool: original.tool,
-          anchor: original.anchor,
-          page: original.page,
-        ),
-      ),
-    );
-    d.changed();
   }
 }

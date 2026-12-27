@@ -6,6 +6,7 @@ import '../../theme/tokens.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -423,7 +424,8 @@ Rect studyDockRect(Size size, Size child, StudyDockPlacement p, List<Rect> occup
       };
       final rect = offset & child;
       fallback ??= rect;
-      if (occupied.every((r) => !r.inflate(4).overlaps(rect))) return rect;
+      // FittedBox scale can put an exactly fitting edge one ULP beyond the gap.
+      if (occupied.every((r) => !r.inflate(4 - precisionErrorTolerance).overlaps(rect))) return rect;
     }
   }
   return fallback!;

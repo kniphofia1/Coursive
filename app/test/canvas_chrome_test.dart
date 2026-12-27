@@ -4,6 +4,7 @@ import 'package:coursive/core/study_reference.dart';
 import 'package:coursive/features/player/pdf_dock.dart';
 import 'package:coursive/features/study_canvas/canvas_graph_actions.dart';
 import 'package:coursive/features/study_canvas/study_canvas_cards.dart';
+import 'package:coursive/features/study_canvas/study_edge_dock.dart';
 import 'package:coursive/features/study_canvas/study_document.dart';
 import 'package:coursive/l10n/l10n.dart';
 import 'package:flutter/material.dart';
@@ -122,10 +123,35 @@ void main() {
     final dock = t.getRect(byKey('study-dock-pens'));
     expect(dock.overlaps(t.getRect(find.byTooltip(l10n.studyZoomOut))), isFalse);
     expect(dock.overlaps(t.getRect(byKey('canvas-drawer'))), isFalse);
-    expect(t.getSize(byKey('study-tool-pen')).shortestSide, greaterThanOrEqualTo(44));
+    expect(t.getSize(byKey('study-tool-pen')), const Size(24, 34));
     expect(t.takeException(), isNull);
     await fixture.close(t);
   });
+
+  testWidgets('touch palette keeps the compact five by two swatches and tool order', (t) async {
+    await fixture.open(t, fixture.FixtureApi(sheet().json()));
+    final dock = t.widget<StudyEdgeDock>(byKey('dock-pens'));
+    expect((dock.scale, dock.thickness), (1.15, 42));
+    final swatches = find.descendant(
+      of: byKey('dock-pens'),
+      matching: find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('study-pen-color-')),
+    );
+    expect(swatches, findsNWidgets(10));
+    final grid = find.ancestor(of: swatches.first, matching: find.byType(Wrap)).first;
+    expect(t.getSize(grid), const Size(92, 34));
+    final origin = t.getTopLeft(swatches.first);
+    for (var i = 0; i < 10; i++) {
+      expect(t.getSize(swatches.at(i)), const Size.square(16));
+      final delta = t.getTopLeft(swatches.at(i)) - origin;
+      expect(delta.dx, closeTo(19 * (i % 5) * dock.scale, .01));
+      expect(delta.dy, closeTo(18 * (i ~/ 5) * dock.scale, .01));
+    }
+    final tools = ['study-tool-pen', 'study-tool-eraser', 'study-tool-region'];
+    final left = [for (final tool in tools) t.getTopLeft(byKey(tool)).dx, origin.dx];
+    expect(left, orderedEquals(left.toList()..sort()));
+    await fixture.close(t);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final singlePage in [true, false]) {
     testWidgets('PDF save failure keeps working ink and offers a safe retry (single page: $singlePage)', (

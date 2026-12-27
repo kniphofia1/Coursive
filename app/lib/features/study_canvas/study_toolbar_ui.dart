@@ -124,6 +124,7 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
         ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
     }
+    if (_cancelFit(event.logicalKey)) return KeyEventResult.handled;
     if (event.logicalKey == LogicalKeyboardKey.escape && canvasScope.input.contacts.active) {
       canvasScope.input.cancelInteraction();
       return KeyEventResult.handled;
@@ -133,11 +134,26 @@ class CanvasChrome extends CanvasChromeBase with StudyShelf, CanvasPlaceChatCard
         : KeyEventResult.ignored;
   }
 
+  bool _cancelFit(LogicalKeyboardKey key) {
+    final keys = HardwareKeyboard.instance;
+    if (key != LogicalKeyboardKey.escape &&
+        !(key == LogicalKeyboardKey.keyZ && !keys.isShiftPressed && !keys.isAltPressed &&
+            (keys.isControlPressed || keys.isMetaPressed))) {
+      return false;
+    }
+    if (canvasScope.input.cancelShapePreview()) return true;
+    for (final key in canvasScope.reader.pdfBodies.values) {
+      if (key.currentState?.reader.currentState?.cancelShapePreview() == true) return true;
+    }
+    return false;
+  }
+
   @override
   bool handleKey(KeyEvent e) {
     if (document == null || (e is! KeyDownEvent && e is! KeyRepeatEvent)) {
       return false;
     }
+    if (e is KeyDownEvent && _cancelFit(e.logicalKey)) return true;
     if (e.logicalKey == LogicalKeyboardKey.escape && canvasScope.input.contacts.active) {
       canvasScope.input.cancelInteraction();
       return true;

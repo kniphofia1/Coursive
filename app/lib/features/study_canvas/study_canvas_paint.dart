@@ -1,3 +1,5 @@
+import 'dart:ui' show PointMode;
+
 import 'canvas_ink_gesture.dart';
 import 'canvas_ink_pictures.dart';
 
@@ -35,20 +37,42 @@ class CanvasPaper extends CustomPainter {
     final line = Paint()
       ..color = tone.computeLuminance() > .5 ? const Color(0x1826354a) : const Color(0x1fffffff)
       ..strokeWidth = .7;
-    for (var y = camera.dy % spacing; y < s.height; y += spacing) {
-      if (style == 'ruled' || style == 'grid') {
-        c.drawLine(Offset(0, y), Offset(s.width, y), line);
-      } else {
-        for (var x = camera.dx % spacing; x < s.width; x += spacing) {
-          c.drawCircle(Offset(x, y), .8, line);
+    final left = camera.dx % spacing, top = camera.dy % spacing;
+    final rows = ((s.height - top) / spacing).ceil();
+    final columns = ((s.width - left) / spacing).ceil();
+    final dots = style != 'ruled' && style != 'grid';
+    // Submit one display-list operation for the whole pattern. Spacing has a
+    // screen-space lower bound so a wide view cannot multiply the work.
+    final points = Float32List(dots ? 2 * rows * columns : 4 * (rows + (style == 'grid' ? columns : 0)));
+    var i = 0;
+    for (var row = 0; row < rows; row++) {
+      final y = top + spacing * row;
+      if (dots) {
+        for (var col = 0; col < columns; col++) {
+          points[i++] = left + spacing * col;
+          points[i++] = y;
         }
+      } else {
+        points[i++] = 0;
+        points[i++] = y;
+        points[i++] = s.width;
+        points[i++] = y;
       }
     }
     if (style == 'grid') {
-      for (var x = camera.dx % spacing; x < s.width; x += spacing) {
-        c.drawLine(Offset(x, 0), Offset(x, s.height), line);
+      for (var col = 0; col < columns; col++) {
+        final x = left + spacing * col;
+        points[i++] = x;
+        points[i++] = 0;
+        points[i++] = x;
+        points[i++] = s.height;
       }
     }
+    if (dots) {
+      line.strokeCap = StrokeCap.round;
+      line.strokeWidth = 1.6;
+    }
+    c.drawRawPoints(dots ? PointMode.points : PointMode.lines, points, line);
   }
 
   @override
@@ -62,24 +86,24 @@ class CanvasStoredInkLayer extends StatefulWidget {
   const CanvasStoredInkLayer({
     super.key,
     required this.painter,
-    required this.cache,
     required this.pixelRatio,
   });
   final CanvasInkScene painter;
-  final bool cache;
   final double pixelRatio;
   @override
   State<CanvasStoredInkLayer> createState() => _StoredInkLayerState();
 }
 
 class _StoredInkLayerState extends State<CanvasStoredInkLayer> {
-  late final controller = SnapshotController(allowSnapshotting: widget.cache);
+  // SnapshotWidget itself disposes its raster on any pixel-ratio change.
+  // Keep the allocated ratio until the covered strokes or their bounds change.
+  late double _sampleRatio = widget.pixelRatio;
+  final controller = SnapshotController(allowSnapshotting: true);
   @override
   void didUpdateWidget(CanvasStoredInkLayer old) {
     super.didUpdateWidget(old);
-    controller.allowSnapshotting = widget.cache;
-    if (widget.cache &&
-        (widget.painter.shouldRepaint(old.painter) || (widget.pixelRatio - old.pixelRatio).abs() > .001)) {
+    if (widget.painter.shouldRepaint(old.painter)) {
+      _sampleRatio = widget.pixelRatio;
       controller.clear();
     }
   }
@@ -93,16 +117,17 @@ class _StoredInkLayerState extends State<CanvasStoredInkLayer> {
   @override
   Widget build(BuildContext context) {
     final ink = RepaintBoundary(child: CustomPaint(isComplex: true, painter: widget.painter));
-    if (!widget.cache) return ink;
     return MediaQuery(
-      data: MediaQuery.of(context).copyWith(devicePixelRatio: widget.pixelRatio),
+      data: MediaQuery.of(context).copyWith(devicePixelRatio: _sampleRatio),
       child: SnapshotWidget(controller: controller, child: ink),
     );
   }
 }
 
 class CanvasInkScene extends CustomPainter {
-  CanvasInkScene(this.ink, this.stage, this.pictures);
+  CanvasInkScene(this.ink, this.stage, this.pictures, {this.paper});
+  static void Function(String cardId)? onPaperPaint;
+  final String? paper;
   final CanvasInkPictures pictures;
   final List<(StudyStroke, bool)> ink;
   final Rect stage;
@@ -162,13 +187,14 @@ class CanvasInkScene extends CustomPainter {
   @override
   void paint(Canvas c, Size s) {
     c.save();
+    if (paper case final id?) onPaperPaint?.call(id);
     c.translate(-stage.left, -stage.top);
     pictures.paint(c, ink);
     c.restore();
   }
 
   @override
-  bool shouldRepaint(CanvasInkScene old) => old.stage != stage || !listEquals(ink, old.ink);
+  bool shouldRepaint(CanvasInkScene old) => old.stage != stage || old.paper != paper || !listEquals(ink, old.ink);
   @override
   bool shouldRebuildSemantics(CanvasInkScene oldDelegate) => false;
 }

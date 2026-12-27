@@ -9,7 +9,7 @@ import 'support/study_canvas.dart' as fixture;
 import 'support/study_ink.dart' show sheet;
 
 void main() {
-  test('overview only remounts at its shared card and ink boundary', () {
+  test('the world only rebases at its shared card and ink boundary', () {
     final v = StudyViewportCulling();
     addTearDown(v.dispose);
     const view = Rect.fromLTWH(0, 0, 6400, 4400);
@@ -18,9 +18,7 @@ void main() {
     addTearDown(doc.dispose);
     v.layout(view, doc);
     var cards = v.coverage;
-    Rect stage(Rect window) =>
-        v.stageFor(window, zoom, dense: true, pinching: false);
-    var ink = stage(view);
+    var ink = v.stage;
     // A new window must be ready in the very frame the view leaves an edge.
     for (final delta in const [
       Offset(1, 1),
@@ -39,7 +37,7 @@ void main() {
           expect(v.revision.value, tick + 1);
           v.layout(next, doc);
           cards = v.coverage;
-          ink = stage(next);
+          ink = v.stage;
         }
         expect(ink, cards);
         expect(cards.contains(next.topLeft), isTrue);
@@ -47,7 +45,7 @@ void main() {
       }
     }
   });
-  testWidgets('overview covers the screen without an idle pan rebuild', (
+  testWidgets('the stage covers the screen without an idle pan rebuild', (
     t,
   ) async {
     final v = StudyViewportCulling();
@@ -58,7 +56,7 @@ void main() {
     addTearDown(doc.dispose);
     v.layout(view, doc);
     final cards = v.coverage;
-    final stage = v.stageFor(view, zoom, dense: true, pinching: false);
+    final stage = v.stage;
     expect(stage, cards);
     final next = view.shift(const Offset(80, 20));
     expect(stage.contains(next.topLeft), isTrue);
@@ -69,9 +67,9 @@ void main() {
     expect(v.revision.value, before);
     v.cameraMoved(next, .26);
     await t.pump(const Duration(milliseconds: 301));
-    expect(v.revision.value, before + 1);
+    expect(v.revision.value, before);
     v.cameraMoved(view.shift(const Offset(1200, 0)), zoom);
-    expect(v.revision.value, before + 2);
+    expect(v.revision.value, before + 1);
   });
   testWidgets(
     'a thousand handoffs release arenas and pending callbacks',
@@ -147,7 +145,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
   });
   testWidgets(
-    'viewport resets discard old layout and deferred resolution work',
+    'viewport resets discard old layout without scheduling work',
     (t) async {
       final v = StudyViewportCulling();
       final doc = sheet();
@@ -158,23 +156,23 @@ void main() {
       for (var i = 0; i < 300; i++) {
         v.reset();
         v.layout(view, doc..zoom = 1);
-        final old = v.stageFor(view, 1, dense: true, pinching: false);
+        final old = v.stage;
         final next = view.shift(const Offset(10, 20));
-        expect(v.stageFor(next, 1.1, dense: true, pinching: true), old);
         v.cameraMoved(next, 1.1);
+        expect(v.stage, old);
         v.reset();
         v.layout(next, doc..zoom = 1.1);
-        expect(v.stageFor(next, 1.1, dense: true, pinching: false), isNot(old));
+        expect(v.stage, isNot(old));
       }
       await t.pump(const Duration(seconds: 1));
       expect(changes, 0);
       v.cameraMoved(view, 1.4);
       await t.pump(const Duration(milliseconds: 301));
-      expect(changes, 1);
+      expect(changes, 0);
       v.cameraMoved(view, 1.6);
       v.dispose();
       await t.pump(const Duration(seconds: 1));
-      expect(changes, 1);
+      expect(changes, 0);
     },
   );
   testWidgets(

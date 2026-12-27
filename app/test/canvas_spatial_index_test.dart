@@ -296,7 +296,9 @@ void main() {
                     b != null &&
                     a.visualBounds
                         .expandToInclude(b.visualBounds)
-                        .overlaps(area.inflate(120 / d.zoom));
+                        // The fixed Bézier control reach is in world units.
+                        // Only the painted stroke allowance scales with zoom.
+                        .overlaps(area.inflate(math.max(120, 12 / d.zoom)));
               }),
             );
           }

@@ -12,6 +12,86 @@ import 'package:coursive/features/study_canvas/study_document.dart' show StudyDo
 import 'support/pdf_dock.dart';
 
 void main() {
+  testWidgets('a retained PDF erases within the same screen radius after each scale change', (t) async {
+    final pdf = TestPDF();
+    addTearDown(pdf.close);
+    final zoom = ValueNotifier(1.0);
+    addTearDown(zoom.dispose);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child:
+      ValueListenableBuilder<double>(
+        valueListenable: zoom,
+        builder: (_, value, child) => Transform.scale(scale: value, child: child),
+        child: SizedBox(width: 300, height: 250, child: PDFDock(
+          pdf: pdf, singlePage: 1, erasing: true, eraseRadius: 12,
+        )),
+      )))));
+    await t.pumpAndSettle();
+    final page = find.byKey(const ValueKey('pdf-committed-ink'));
+    for (final scale in [.5, 2.0, 1.0]) {
+      zoom.value = scale;
+      await t.pump();
+      final box = t.renderObject<RenderBox>(page);
+      final center = box.localToGlobal(box.size.center(Offset.zero));
+      pdf.strokes.add(StudyStroke.pdf(1, [const Offset(.45, .5), const Offset(.55, .5)]));
+      for (final distance in [17.0, 9.0]) {
+        await t.tapAt(center + Offset(0, distance), kind: ui.PointerDeviceKind.stylus);
+        await t.pump();
+        expect(pdf.strokes.length, distance > 12 ? 1 : 0, reason: 'scale $scale at $distance px');
+      }
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
+
+  testWidgets('held PDF shape adjusts after zoom and cancels an unfinished handle drag', (t) async {
+    final pdf = TestPDF();
+    addTearDown(pdf.close);
+    final zoom = ValueNotifier(1.0);
+    addTearDown(zoom.dispose);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child:
+      ValueListenableBuilder<double>(
+        valueListenable: zoom,
+        builder: (_, value, child) => Transform.scale(scale: value, child: child),
+        child: SizedBox(width: 300, height: 250, child: PDFDock(
+          pdf: pdf, singlePage: 1, shapeAssist: true,
+        )),
+      )))));
+    await t.pumpAndSettle();
+    final page = find.byKey(const ValueKey('pdf-committed-ink'));
+    final center = t.getCenter(page);
+    final pen = await t.startGesture(center, kind: ui.PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(20, 1));
+    await pen.moveBy(const Offset(40, -1));
+    await pen.moveBy(const Offset(12, 0));
+    await t.pump(const Duration(milliseconds: 420));
+    await pen.up();
+    await t.pump();
+    final fitted = pdf.strokes.single;
+    expect(fitted.points.length, 2);
+    zoom.value = 1.6;
+    await t.pump();
+    final box = t.renderObject<RenderBox>(page);
+    Offset screen(Offset p) => box.localToGlobal(Offset(p.dx*box.size.width, p.dy*box.size.height));
+    final end = screen(fitted.points.last.p);
+    const delta = Offset(28, 40);
+    for (final cancel in [true, false]) {
+      final adjust = await t.startGesture(end, kind: ui.PointerDeviceKind.stylus);
+      await adjust.moveBy(delta);
+      await t.pump();
+      expect(pdf.strokes.single, fitted);
+      if (cancel) {
+        await adjust.cancel();
+        expect(pdf.strokes.single, fitted);
+      } else {
+        await adjust.up();
+        expect(pdf.strokes.single.id, fitted.id);
+        expect((screen(pdf.strokes.single.points.last.p) - end - delta).distance, lessThan(.1));
+      }
+      await t.pump();
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'a continuous pen crossing two pages commits once and cancel discards every preview',
     (t) async {
@@ -109,6 +189,17 @@ fi
     doc.redo();
     expect(pdf.visiblePage(2).single.gesture, 'joined');
     await pdf.save();
+    final raw = StudyStroke.pdf(2, [const Offset(.3,.4), const Offset(.5,.45), const Offset(.6,.4)]);
+    final fitted = raw.withPoints([raw.points.first, raw.points.last]);
+    final tail = pdf.record([fitted], freehand: raw)!;
+    expect(tail.valid, isTrue);
+    expect(doc.strokes.last.points.length, 2);
+    await doc.undo();
+    expect(doc.strokes.last.points, raw.points);
+    expect(tail.valid, isFalse);
+    expect(tail.replace([fitted]), isFalse);
+    await doc.undo();
+    expect(doc.strokes, hasLength(3));
     doc.cards.clear();
     doc.strokes.clear();
     expect(pdf.dirty, isFalse, reason: 'Removing a card must never empty its annotated PDF');

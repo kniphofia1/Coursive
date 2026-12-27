@@ -140,16 +140,7 @@ class _ShapeAnchorDialogState extends State<ShapeAnchorDialog> {
       .inflate(35);
   int? drag;
   List<Offset>? baseline;
-  bool get ellipse => const {'circle', 'ellipse'}.contains(widget.shape.kind);
-  List<Offset> get anchors {
-    if (ellipse) {
-      final b = points
-          .map((p) => Rect.fromPoints(p, p))
-          .reduce((a, b) => a.expandToInclude(b));
-      return [b.topLeft, b.bottomRight];
-    }
-    return points.toSet().toList();
-  }
+  List<Offset> get anchors => StudyShape(widget.shape.kind, points).handles;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -198,39 +189,16 @@ class _ShapeAnchorDialogState extends State<ShapeAnchorDialog> {
                         target = Offset(target.dx, p.dy);
                       }
                     }
-                    if (!ellipse &&
-                        anchors.any(
-                          (p) => p != old && (p - target).distance * scale < 4,
-                        )) {
+                    if (anchors.any(
+                      (p) => p != old && (p - target).distance * scale < 4,
+                    )) {
                       return;
                     }
                     setState(() {
-                      if (ellipse) {
-                        final box = Rect.fromPoints(
-                          anchors.first,
-                          anchors.last,
-                        );
-                        final next = Rect.fromPoints(
-                          anchors[1 - drag!],
-                          target,
-                        );
-                        if (next.width < 4 / scale || next.height < 4 / scale) {
-                          return;
-                        }
-                        points = [
-                          for (final p in points)
-                            Offset(
-                              next.left +
-                                  (p.dx - box.left) * next.width / box.width,
-                              next.top +
-                                  (p.dy - box.top) * next.height / box.height,
-                            ),
-                        ];
-                      } else {
-                        points = [
-                          for (final p in points) p == old ? target : p,
-                        ];
-                      }
+                      points = StudyShape(
+                        widget.shape.kind,
+                        baseline!,
+                      ).moveHandle(drag!, target).points;
                     });
                   },
                   onPanEnd: (_) {

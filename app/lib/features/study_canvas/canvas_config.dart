@@ -34,6 +34,10 @@ typedef CanvasMarkdownMark = ({StudyAnchor anchor, bool highlight, String? term,
 
 const double cardHeaderHeight = 36;
 
+// At less than half a touch target, offer the selected card's actions at
+// screen scale as well. This affects only input and floating controls.
+bool compactCardControls(double scale) => cardHeaderHeight * scale < kMinInteractiveDimension / 2;
+
 const double asideCollapsedHeight = 40;
 
 const double passageActionWidth = 40;

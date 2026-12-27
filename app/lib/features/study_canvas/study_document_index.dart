@@ -141,6 +141,14 @@ class ConnectionIndex extends SpatialList<StudyConnection> {
     }
   }
 
+  void ownerMoved(String id, Set<String>? strokes) {
+    moved(id);
+    if (strokes == null || isEmpty) return;
+    for (final stroke in strokes) {
+      moved(stroke);
+    }
+  }
+
   void moved(String id) {
     for (final edge in adjacent[id] ?? const <String>{}) {
       refresh(edge);

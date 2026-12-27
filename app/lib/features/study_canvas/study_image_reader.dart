@@ -151,6 +151,7 @@ class _StudyImageReaderState extends State<StudyImageReader> {
         d.editable(c.layer) &&
         d.editable(d.activeLayer) &&
         _points.isNotEmpty) {
+      final enableUndo = !d.canUndo;
       d.addStroke(
         StudyStroke(
           id: studyId(),
@@ -164,6 +165,7 @@ class _StudyImageReaderState extends State<StudyImageReader> {
           tool: widget.brush.family == 'highlighter' ? 'highlighter' : 'pen',
         ),
       );
+      if (enableUndo) setState(() {});
     }
     _points.clear();
     _pointer = null;

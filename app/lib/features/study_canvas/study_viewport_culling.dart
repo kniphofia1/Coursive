@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -40,57 +39,19 @@ class StudyViewportCulling {
   StudyDocument? _document;
   VoidCallback? _unbind;
   final revision = ValueNotifier(0);
-  Timer? _settle, _detail, _decelerating, _restore;
-  double? _lastScale;
-  final _coversOnly = <String>{};
-  String? _focus;
-  int _mounted = 0;
+  Rect _stage = Rect.zero, _coverage = Rect.zero;
+  // Extremes of the resident edges let us detect the first departure in
+  // constant time, independent of the number of cards under the transform.
+  double _west = double.infinity, _north = double.infinity;
+  double _east = double.negativeInfinity, _south = double.negativeInfinity;
 
-  // Only a crowded, rapidly changing stage may temporarily substitute
-  // outer readers. Restore a few at a time, starting nearest the center.
-  void _restoreReaders() {
-    _decelerating?.cancel();
-    _decelerating = null;
-    if (_coversOnly.isEmpty || _restore != null) return;
-    _restore = Timer.periodic(const Duration(milliseconds: 16), (timer) {
-      _coversOnly.removeAll(_coversOnly.take(4).toList());
-      if (_coversOnly.isEmpty) {
-        timer.cancel();
-        _restore = null;
-      }
-      revision.value++;
-    });
+  void _resetEdges() {
+    _west = _north = double.infinity;
+    _east = _south = double.negativeInfinity;
   }
 
-  bool _updateDetail(Rect view, double zoom, bool pinching) {
-    final ratio = zoom / (_lastScale ?? _zoom);
-    _lastScale = zoom;
-    final doc = _document;
-    final fast = pinching && _mounted >= 24 && (doc?.cards.length ?? 0) >= 128 &&
-        (ratio > 1.08 || ratio < .92);
-    var changed = false;
-    if (fast) {
-      changed = _decelerating == null;
-      _restore?.cancel();
-      _restore = null;
-      _decelerating?.cancel();
-      _decelerating = Timer(const Duration(milliseconds: 64), _restoreReaders);
-    }
-    if (overview || _coversOnly.isNotEmpty) {
-      final focus = doc?.cardAt(view.center)?.id;
-      if (_focus != focus) changed = true;
-    }
-    return changed;
-  }
-  Offset _ahead = Offset.zero;
-  Offset? _lastCenter;
-  bool _dense = false;
-  Rect? _stage;
-  double _stageZoom = 0;
-  Rect _inner = Rect.zero;
-  final _large = <String>{};
-  Set<String> _previous = const {};
-  double _zoom = 1;
+  double maxTextureZoom = double.infinity;
+  Rect? capture;
   String? _searchHit;
 
   /// A search may reveal a card hidden behind a later one. Keep this in the
@@ -130,37 +91,16 @@ class StudyViewportCulling {
   }
 
   void reset() {
-    _settle?.cancel();
-    _settle = null;
-    _decelerating?.cancel();
-    _decelerating = null;
-    _restore?.cancel();
-    _restore = null;
-    _coversOnly.clear();
-    _lastScale = null;
-    _focus = null;
-    _mounted = 0;
-    _cancelDetail();
-    _ahead = Offset.zero;
-    _lastCenter = null;
-    _dense = false;
-    _stage = null;
-    _stageZoom = 0;
-    _zoom = 1;
     _unbind?.call();
     _unbind = null;
     _document = null;
     _searchHit = null;
     pictures.clear();
-    _large.clear();
-    _previous = const {};
-    _inner = Rect.zero;
-    overview = false;
+    _resetEdges();
+    _coverage = _stage = Rect.zero;
+    maxTextureZoom = double.infinity;
     capture = null;
   }
-
-  bool overview = false;
-  Rect? capture;
 
   void dispose() {
     reset();
@@ -168,100 +108,22 @@ class StudyViewportCulling {
     revision.dispose();
   }
 
-  static bool _covers(Rect? area, Rect view) =>
-      area != null &&
-      area.contains(view.topLeft) &&
-      area.contains(view.bottomRight);
+  Rect get stage => _stage;
+  Rect get coverage => _coverage;
+  String? get searchHit => _searchHit;
 
-  void _cancelDetail() {
-    _detail?.cancel();
-    _detail = null;
+  // Movement within the buffered stage needs no layout. Also release outgoing
+  // cards on zoom-in, when the new viewport can fit entirely inside the old one.
+  void cameraMoved(Rect view, double zoom) {
+    if (zoom < maxTextureZoom && _coverage.contains(view.topLeft) && _coverage.contains(view.bottomRight)) {
+      final buffer = view.inflate(_cardMargin / zoom);
+      if (buffer.left < _west && buffer.top < _north &&
+          buffer.right > _east && buffer.bottom > _south) {
+        return;
+      }
+    }
+    revision.value++;
   }
-
-  void endPinch() {
-    _restoreReaders();
-    if (_detail == null) return;
-    _cancelDetail();
-    // Keep the cheap overview for four frames after release, then rebuild
-    // rich readers when the camera has settled.
-    _detail = Timer(const Duration(milliseconds: 64), () {
-      _detail = null;
-      revision.value++;
-    });
-  }
-
-  void cameraMoved(Rect view, double zoom, {bool pinching = false}) {
-    final covered = _covers(_inner, view) && _covers(_stage, view);
-    // A fast reversal at 36% should not open every reader for a single
-    // frame. Only defer replacing an already valid thumbnail stage. The
-    // camera itself, uncovered areas and pointer release are never delayed.
-    if (_dense && pinching && covered && overview && zoom >= .36) {
-      _detail ??= Timer(
-        const Duration(milliseconds: 48),
-        () => revision.value++,
-      );
-    } else {
-      _cancelDetail();
-    }
-
-    // At traversal speed use up to half a viewport of forward overscan,
-    // shared by card and ink queries. Keep ordinary pan margins unchanged.
-    final delta = view.center - (_lastCenter ?? view.center);
-    _lastCenter = view.center;
-    _ahead = Offset.zero;
-    if (!covered &&
-        _dense &&
-        !overview &&
-        _zoom == zoom &&
-        delta.distance * zoom > 64) {
-      final limit = math.min(768 / zoom, view.longestSide / 2);
-      _ahead = delta * math.min(1.5, limit / delta.distance);
-    }
-    if (_updateDetail(view, zoom, pinching) || !covered || overview != _overviewAt(zoom)) {
-      revision.value++;
-    }
-    _settle?.cancel();
-    if (_zoom != zoom) {
-      _settle = Timer(
-        const Duration(milliseconds: 300),
-        () => revision.value++,
-      );
-    }
-  }
-
-  /// Dense worlds keep a fixed compositor origin across nearby views. A
-  /// changed resolution is applied after navigation, not per pointer event.
-  Rect stageFor(
-    Rect view,
-    double zoom, {
-    required bool dense,
-    required bool pinching,
-  }) {
-    final compact = dense || overview;
-    if (compact &&
-        _covers(_stage, view) &&
-        (pinching && zoom <= _stageZoom * 2.5 ||
-            zoom >= _stageZoom * .72 && zoom <= _stageZoom * 1.45) &&
-        _covers(_stage, view.shift(_ahead))) {
-      return _stage!;
-    }
-    _stageZoom = zoom;
-    // In overview, bound the ink query to the thumbnail overscan. A
-    // proportion of a large display can otherwise include entire extra rows.
-    final margin = overview
-        ? _cardMargin / zoom
-        : view.longestSide * (dense ? .35 : 1);
-    return _stage = _extend(view.inflate(margin));
-  }
-
-  Rect _extend(Rect area) =>
-      _ahead == Offset.zero ? area : area.expandToInclude(area.shift(_ahead));
-
-  bool _overviewAt(double zoom) =>
-      overview ? zoom < .36 || (_detail?.isActive ?? false) : zoom < .30;
-
-  /// Camera movement inside this rectangle needs no new readers.
-  Rect get coverage => _inner;
 
   List<StudyCard> layout(
     Rect view,
@@ -273,58 +135,37 @@ class StudyViewportCulling {
       _document = document;
       _unbind = document.listenForRetiredInk(pictures.retire);
     }
-    _previous = Set.of(_large);
-    _large.clear();
-    _zoom = document.zoom;
-    overview = _overviewAt(_zoom);
-    if (!overview) _cancelDetail();
-    _lastCenter = view.center;
-    _dense = studyDenseScene(document);
-    if (overview || !_dense) _ahead = Offset.zero;
-    final area = _extend(view.inflate(_cardMargin / _zoom));
-    // Keep a 96 px head start for readers. Look one such strip beyond the
-    // mount area in the same spatial query. Empty space can be crossed
-    // without mounting a new row. Overview shares the ink boundary.
-    final lead = overview ? 0.0 : 96 / _zoom;
+    _resetEdges();
+    final area = _stage = view.inflate(_cardMargin / document.zoom);
+    // Inspect the next strip in the same spatial query. Approaching readers
+    // arrive before they become visible, empty margins cost no extra builds.
+    final lead = 96 / document.zoom;
     final query = area.inflate(lead);
     var safe = query;
     final cards = <StudyCard>[];
     for (final card in document.cardsIn(query, include: retain)) {
       if (!card.onCanvas || !document.visible(card.layer)) continue;
-      final bounds = overview ? null : card.visualBounds;
-      if (bounds == null || bounds.overlaps(area) || retain.contains(card.id)) {
+      if (retain.contains(card.id)) {
+        cards.add(card);
+        continue;
+      }
+      final bounds = card.visualBounds;
+      if (bounds.overlaps(area)) {
+        _west = math.min(_west, bounds.right);
+        _north = math.min(_north, bounds.bottom);
+        _east = math.max(_east, bounds.left);
+        _south = math.max(_south, bounds.top);
         cards.add(card);
         continue;
       }
       safe = Rect.fromLTRB(
-        bounds.right <= area.left
-            ? math.max(safe.left, bounds.right)
-            : safe.left,
-        bounds.bottom <= area.top
-            ? math.max(safe.top, bounds.bottom)
-            : safe.top,
-        bounds.left >= area.right
-            ? math.min(safe.right, bounds.left)
-            : safe.right,
-        bounds.top >= area.bottom
-            ? math.min(safe.bottom, bounds.top)
-            : safe.bottom,
+        bounds.right <= area.left ? math.max(safe.left, bounds.right) : safe.left,
+        bounds.bottom <= area.top ? math.max(safe.top, bounds.bottom) : safe.top,
+        bounds.left >= area.right ? math.min(safe.right, bounds.left) : safe.right,
+        bounds.top >= area.bottom ? math.min(safe.bottom, bounds.top) : safe.bottom,
       );
     }
-    _inner = safe.deflate(lead);
-    _mounted = cards.length;
-    _focus = document.cardAt(view.center)?.id;
-    if (_decelerating != null || _coversOnly.isNotEmpty) {
-      final center = Rect.fromCenter(center: view.center, width: view.width * .64, height: view.height * .64);
-      final candidates = cards.where((c) =>
-        !retain.contains(c.id) && c.id != _searchHit &&
-        (c.markdownReader || c.generated || c.type == 'pdfdoc') &&
-        !c.visualBounds.overlaps(center) &&
-        (_decelerating != null || _coversOnly.contains(c.id))).toList();
-      double distance(StudyCard card) => (card.visualBounds.center - view.center).distanceSquared;
-      candidates.sort((a, b) => distance(a).compareTo(distance(b)));
-      _coversOnly..clear()..addAll(candidates.map((c) => c.id));
-    }
+    _coverage = safe.deflate(lead);
     if (_searchHit != null && document.cardById(_searchHit!) == null) _searchHit = null;
     if (_searchHit != null && capture == null) {
       final i = cards.indexWhere((c) => c.id == _searchHit);
@@ -332,24 +173,6 @@ class StudyViewportCulling {
     }
     return cards;
   }
-
-  // A large, still-readable card can stay live inside a field of thumbnails.
-  // The two sets hold only the current and previous mounted stage.
-  bool showCard(StudyCard card) {
-    final bounds = card.visualBounds;
-    if ((capture?.overlaps(bounds) ?? false) || _focus == card.id || _searchHit == card.id) return true;
-    if (_coversOnly.contains(card.id)) return false;
-    if (!overview) return true;
-    final threshold = _previous.contains(card.id) ? 200 : 240;
-    if (card.contentRect.shortestSide * _zoom < threshold) return false;
-    _large.add(card.id);
-    return true;
-  }
-
-  bool showsDetail(StudyCard card) =>
-      _focus == card.id || _searchHit == card.id ||
-      (capture?.overlaps(card.visualBounds) ?? false) ||
-      (!_coversOnly.contains(card.id) && (!overview || _large.contains(card.id)));
 }
 
 /// Only stored ink can use a bounded, full-resolution raster cache.

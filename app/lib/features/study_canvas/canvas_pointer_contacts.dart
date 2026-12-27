@@ -25,8 +25,8 @@ enum CanvasGesture {
 enum ContactDecision { route, blocked, pinch }
 
 /// Owns the camera contact sequence and its right to displace a nested reader.
-/// Roles are exclusive. A provisional finger may move its target immediately,
-/// but a pen can still roll it back. Suppressed contacts never rejoin a stroke.
+/// Suppressed contacts never rejoin a stroke. Pen takeover commits navigation
+/// but discards provisional object edits.
 class CanvasGestureArbiter implements GestureArenaMember {
   CanvasGestureArbiter({required this.editing, this.onCommitView});
   final void Function((Offset, double) origin)? onCommitView;
@@ -111,9 +111,12 @@ class CanvasGestureArbiter implements GestureArenaMember {
   /// About 24 mm: wider than a flattened thumb, narrower than a palm edge.
   static const palmSpan = 150.0;
 
-  Offset? _hover;
+  Offset? _hover, _liftedNib;
   void hover(PointerHoverEvent e) {
     if (!isPen(e) || isPenKind(_device)) return;
+    // A tablet can report hover immediately after up. Do not convert the
+    // short, local lift guard into an indefinite hover guard mid-drag.
+    if (_guard != null && _liftedNib != null) return;
     _hover = e.localPosition;
     _protect();
   }
@@ -123,13 +126,15 @@ class CanvasGestureArbiter implements GestureArenaMember {
     if (_hover != null || active) return;
     _guard?.cancel();
     _guard = null;
+    _liftedNib = null;
   }
 
-  void _protect() {
+  void _protect({Offset? lifted}) {
+    _liftedNib = lifted;
     _guard?.cancel();
     _guard = Timer(const Duration(milliseconds: 140), () {
       _guard = null;
-      _hover = null;
+      _hover = _liftedNib = null;
       // A fresh finger resting still through cooldown can now navigate.
       if (_waiting != null) {
         _waiting = null;
@@ -173,7 +178,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
     }
     _device = e.kind;
     if (isPen(e)) {
-      _hover = null;
+      _hover = _liftedNib = null;
       _guard?.cancel();
       _guard = null;
     }
@@ -191,10 +196,10 @@ class CanvasGestureArbiter implements GestureArenaMember {
       _promote(camera, zoom);
       return ContactDecision.pinch;
     }
-    // Hover protects a hand-sized area around the nib. A distant finger can
-    // still work independently. Pen-up protection applies to the whole paper.
-    if (_guard != null &&
-        (_hover == null || (_hover! - e.localPosition).distance <= 360)) {
+    // Only a nearby touch is provisional. Hover has a wider palm footprint.
+    final nib = _hover ?? _liftedNib;
+    if (_guard != null && nib != null &&
+        (nib - e.localPosition).distance <= (_hover == null ? 120 : 360)) {
       _capture(id);
       _waiting = e.localPosition;
       claim(CanvasGesture.guardedTouch);
@@ -215,6 +220,10 @@ class CanvasGestureArbiter implements GestureArenaMember {
     initialView = (camera, zoom);
     _readerPan = Offset.zero;
     _trackpad = (pointer: e.pointer, world: (e.localPosition - camera) / zoom);
+    // Compete with nested Scrollables at contact time. Otherwise they can
+    // start a second drag and animate their overscroll during a camera pan.
+    _arenas[e.pointer] = GestureBinding.instance.gestureArena.add(e.pointer, this);
+    if (!reading) _capture(e.pointer);
     claim(reading ? CanvasGesture.contentReading : CanvasGesture.cameraPan);
     return true;
   }
@@ -223,7 +232,11 @@ class CanvasGestureArbiter implements GestureArenaMember {
   (Offset, Offset, double)? updateTrackpad(PointerPanZoomUpdateEvent e) {
     final pad = _trackpad;
     if (pad == null || pad.pointer != e.pointer) return null;
-    if (e.scale != 1) claim(CanvasGesture.cameraPinch);
+    if (e.scale != 1 && role != CanvasGesture.cameraPinch) {
+      _capture(e.pointer);
+      _stopReader(rollback: false);
+      claim(CanvasGesture.cameraPinch);
+    }
     if (role == CanvasGesture.contentReading) {
       // A pinch can start after the reader has consumed part of this pan.
       _readerPan = e.pan;
@@ -260,9 +273,14 @@ class CanvasGestureArbiter implements GestureArenaMember {
     if (!_pointers.containsKey(e.pointer)) return false;
     _pointers[e.pointer] = e.localPosition;
     if (_waiting != null) {
-      // A blocked palm must not turn into a pan when cooldown expires.
-      if ((e.localPosition - _waiting!).distance > kTouchSlop) _waiting = null;
-      return false;
+      final start = _waiting!;
+      if ((e.localPosition - start).distance <= kTouchSlop) return false;
+      _waiting = null;
+      if (_hover != null) return false;
+      _guard?.cancel();
+      _guard = null;
+      _panOffset = initialView!.$1 - start;
+      claim(CanvasGesture.cameraPan);
     }
     if (_role == CanvasGesture.guardedTouch) return false;
     if (_role == CanvasGesture.contentReading && _readerDrag != null) {
@@ -321,7 +339,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
   /// Returns true when the remaining finger has inherited the camera.
   bool lift(PointerEvent e, Offset camera) {
     if (_pointers.remove(e.pointer) == null) return false;
-    if (isPenKind(_device)) _protect();
+    if (isPenKind(_device)) _protect(lifted: e.localPosition);
     if (_pointers.isEmpty) _device = null;
     _arenas.remove(e.pointer)?.resolve(GestureDisposition.rejected);
     _readerDrag = null;
@@ -349,7 +367,7 @@ class CanvasGestureArbiter implements GestureArenaMember {
     restoreSelection = null;
     _trackpad = null;
     initialView = null;
-    if (isPenKind(_device)) _protect();
+    if (isPenKind(_device)) _protect(lifted: _pointers.values.firstOrNull);
     _device = null;
     _waiting = null;
     _readerDrag = null;

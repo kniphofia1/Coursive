@@ -28,12 +28,14 @@ class EvidenceView {
 class MarkdownScroll extends ScrollController {
   MarkdownScroll() : super(keepScrollOffset: false);
   double _saved = 0;
+  bool hadScrollRange = false;
   @override
   double get initialScrollOffset => _saved;
   double get readingOffset => hasClients ? offset : _saved;
   @override
   void detach(ScrollPosition position) {
     if (position.hasPixels) _saved = position.pixels;
+    if (position.hasContentDimensions) hadScrollRange = position.maxScrollExtent > position.minScrollExtent;
     super.detach(position);
   }
 

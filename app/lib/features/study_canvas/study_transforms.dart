@@ -563,7 +563,7 @@ mixin StudyTransforms on EditingBase {
         for (var i = 0; i < links.length; i++)
           _targetAt(studyLinkTarget(points, i, resize.isEmpty ? 0 : _hitRadius), links[i]),
         if (rotation != null) _targetAt(target(grip), rotation),
-        if (bar != null && (card == null || overviewActionRect(d,card)==null))
+        if (bar != null && (card == null || compactActionRect(d,card)==null))
           SizedBox.expand(
             child: CustomSingleChildLayout(
               delegate: CanvasFloatingLayout(screenBounds, canvasScope.bars.topBarsBottom, [
@@ -675,8 +675,8 @@ class _CardLinkPreviewPainter extends CustomPainter {
     final fixedCenter = screen(drag.card!.rect.center);
     final movingCenter = target == null ? null : screen(target.card.rect.center);
     final path = drag.reconnect?.fromEnd == true
-        ? cardLinkPath(tip, fixed, movingCenter, fixedCenter, 1)
-        : cardLinkPath(fixed, tip, fixedCenter, movingCenter, 1);
+        ? cardLinkPath(tip, fixed, movingCenter, fixedCenter)
+        : cardLinkPath(fixed, tip, fixedCenter, movingCenter);
     final link = drag.reconnect?.link;
     final color = link == null || link.color == 0 ? accent : Color(link.color);
     canvas.drawPath(

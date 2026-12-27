@@ -554,7 +554,7 @@ void main() {
         .position;
     expect(pos.pixels, greaterThan(100));
     expect(pdf.strokes, isEmpty);
-    // Crossing the thumbnail threshold and coming back in a single
+    // Zooming far out and coming back in a single
     // pinch must preserve both the open paper and its scroll position.
     final readerState = t.state(reader);
     final scrollBefore = pos.pixels;
@@ -563,8 +563,8 @@ void main() {
     await pad.panZoomStart(focus);
     await pad.panZoomUpdate(focus, scale: .25);
     await t.pump();
-    expect(find.byKey(const ValueKey('study-overview/slides')), findsOneWidget);
-    expect(reader, findsNothing);
+    expect(t.state(reader), same(readerState));
+    expect(pos.pixels, closeTo(scrollBefore, .01));
     expect(readerState.mounted, isTrue);
     await pad.panZoomUpdate(focus, scale: 1);
     await pad.panZoomEnd();
@@ -709,6 +709,14 @@ void main() {
     await finish.panZoomStart(focus);
     await finish.panZoomUpdate(focus, scale: .12);
     await t.pump();
+    await finish.panZoomEnd();
+    await t.pumpAndSettle();
+    expect(t.state(reader), same(readerState));
+    expect(activeScroll.pixels, closeTo(savedOffset, 1));
+    // Offscreen eviction remains enabled even when a small paper is retained.
+    const empty = Offset(180, 600);
+    await finish.panZoomStart(empty);
+    await finish.panZoomUpdate(empty, pan: const Offset(-3600, 0));
     await finish.panZoomEnd();
     await t.pumpAndSettle();
     expect(find.byType(PDFDock, skipOffstage: false), findsNothing);

@@ -93,7 +93,7 @@ void main() {
       expect(-safe.top * zoom, closeTo(320 - 96, .001));
       expect((safe.right - view.right) * zoom, closeTo(340 - 96, .001));
       expect((safe.bottom - view.bottom) * zoom, closeTo(360 - 96, .001));
-      culling.stageFor(view, zoom, dense: true, pinching: false);
+      expect(culling.stage.contains(view.center), isTrue);
       final inside = view.shift(Offset(243 / zoom, 263 / zoom));
       culling.cameraMoved(inside, zoom);
       expect(culling.revision.value, 0);

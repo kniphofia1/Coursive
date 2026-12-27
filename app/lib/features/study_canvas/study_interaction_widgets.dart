@@ -181,6 +181,17 @@ class CanvasInteractionFeedback extends CustomPainter {
       label.dispose();
     }
 
+    final shape = s.input.handleShape;
+    if (shape != null && !s.transfer.snapshotting) {
+      if (s.input.movingShapeHandle) {
+        canvas.drawPath(Path()..addPolygon(shape.points.map(screen).toList(), false), line);
+      }
+      final fill = Paint()..color = state.chrome.paper;
+      for (final point in shape.handles) {
+        canvas.drawCircle(screen(point), 4, fill);
+        canvas.drawCircle(screen(point), 4, line);
+      }
+    }
     final preview = s.edits.selectionTransform.boxPreview;
     if (preview != null && s.input.marquee != null) {
       final r = s.input.marquee!;

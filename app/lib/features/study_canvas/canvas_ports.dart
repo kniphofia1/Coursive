@@ -121,7 +121,6 @@ abstract class ViewportBase extends CanvasComponent {
   AnimationController get fly;
   StudyViewportCulling get visibility;
   Timer? get viewportTimer; set viewportTimer(Timer? value);
-  void releaseOverviewReaders();
   ViewportTransform get transform;
   Offset toWorld(Offset p);
   Offset toScreen(Offset p);
@@ -153,7 +152,6 @@ abstract class InkInputBase extends CanvasComponent {
   double get pressureThreshold; set pressureThreshold(double value);
   bool get pressureEraser; set pressureEraser(bool value);
   bool get usingTemporaryEraser;
-  Timer? get shapeTimer; set shapeTimer(Timer? value);
   GlobalKey get inputSurface;
   StreamSubscription? get stylusEvents; set stylusEvents(StreamSubscription? value);
   Timer? get predictionExpiry; set predictionExpiry(Timer? value);
@@ -163,10 +161,10 @@ abstract class InkInputBase extends CanvasComponent {
   int get acceptedPredictions; set acceptedPredictions(int value);
   int? get lastRealStylusTime; set lastRealStylusTime(int? value);
   Offset get lastRealStylusPosition; set lastRealStylusPosition(Offset value);
-  Offset? get shapeHoldOrigin; set shapeHoldOrigin(Offset? value);
-  Offset? get shapeHandle; set shapeHandle(Offset? value);
-  StudyShape? get pendingShape; set pendingShape(StudyShape? value);
-  List<InkPoint>? get shapePreview; set shapePreview(List<InkPoint>? value);
+  StudyShape? get pendingShape;
+  StudyShape? get handleShape;
+  bool get movingShapeHandle;
+  List<InkPoint>? get shapePreview;
   ValueNotifier<bool> get pinching;
   bool get pdfPinching;
   Rect? get marquee; set marquee(Rect? value);
@@ -186,7 +184,7 @@ abstract class InkInputBase extends CanvasComponent {
   void up(PointerEvent e);
   void resetShape();
   void watchShape(PointerEvent event);
-  void adjustShape(Offset point);
+  bool cancelShapePreview();
   Future<void> startStylus();
   Future<void> configureStylus();
   void clearPrediction();
@@ -211,7 +209,7 @@ abstract class EditingBase extends CanvasComponent {
   String? get passageEditCheckpoint; set passageEditCheckpoint(String? value);
   GlobalKey get selectionMenuKey;
   GlobalKey get cardActionsKey;
-  GlobalKey get overviewActionsKey;
+  GlobalKey get compactActionsKey;
   Rect? get selectionBounds; set selectionBounds(Rect? value);
   bool get draggingSnapshot; set draggingSnapshot(bool value);
   bool get selectionReady; set selectionReady(bool value);
@@ -256,8 +254,8 @@ abstract class EditingBase extends CanvasComponent {
   void redo();
   void finishErase({required bool cancel});
   void commitStroke(StudyStroke stroke, List<InkPoint>? shape);
-  Rect? overviewActionRect(StudyDocument d, StudyCard card);
-  Widget overviewActions(StudyDocument d, StudyCard card);
+  Rect? compactActionRect(StudyDocument d, StudyCard card);
+  Widget compactActions(StudyDocument d, StudyCard card);
   Future<void> cropCardImage(StudyCard card, {required bool free});
   Future<void> setSelectionWidth();
   Future<void> rotateSelected();

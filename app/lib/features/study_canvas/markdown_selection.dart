@@ -154,7 +154,7 @@ class SelectableMarkdownPassageState extends State<SelectableMarkdownPassage> im
     _doc = widget.owner.document;
     _doc?.passageViews[widget.card.id] = this;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _doc != null && _doc == widget.owner.document) _doc!.passageRevision.value++;
+      if (mounted && _doc != null && _doc == widget.owner.document) _doc!.passageMoved(widget.card);
     });
   }
 

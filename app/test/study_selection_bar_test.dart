@@ -12,7 +12,10 @@ Future<void> lasso(WidgetTester t, Rect rect, {bool tool = true}) async {
   if (tool) {
     await t.tap(find.byKey(const ValueKey('study-tool-region')));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('矩形框选'));
+    final rectangle = find.byTooltip('矩形框选');
+    await t.ensureVisible(rectangle);
+    await t.pumpAndSettle();
+    await t.tap(rectangle);
     await t.pumpAndSettle();
   }
   // Rectangle mode is explicit.

@@ -60,7 +60,7 @@ StudyDocument scene(List<InkPoint> points) => sheet()
   );
 
 void main() {
-  testWidgets('thumbnail hits follow rotation, translation and cancel', (t) async {
+  testWidgets('card hits follow rotation, translation and cancel', (t) async {
     final source = sheet()
       ..zoom = .25
       ..cards.add(
@@ -74,7 +74,7 @@ void main() {
     final key = await fixture.open(t, fixture.FixtureApi(source.json()));
     final d = key.currentState!.document!;
     final card = d.cards.single;
-    final face = find.byKey(const ValueKey('study-overview/a'));
+    final face = find.byKey(const ValueKey('study-face/a'));
     RenderBox box() => t.renderObject<RenderBox>(face);
     bool hit(Offset p) {
       final target = box();
@@ -105,7 +105,7 @@ void main() {
     await fixture.close(t);
   });
 
-  testWidgets('untitled thumbnails keep their hit area through renaming', (
+  testWidgets('untitled cards keep their hit area through renaming', (
     t,
   ) async {
     final source = sheet()
@@ -120,8 +120,8 @@ void main() {
       );
     final key = await fixture.open(t, fixture.FixtureApi(source.json()));
     final d = key.currentState!.document!;
-    final face = find.byKey(const ValueKey('study-overview/plain'));
-    final labels = find.descendant(of: face, matching: find.byType(Text));
+    final face = find.byKey(const ValueKey('study-face/plain'));
+    final labels = find.descendant(of: face, matching: find.text('New title'));
     final rect = t.getRect(face);
     expect(rect.size, const Size(175, 150));
     expect(labels, findsNothing);
@@ -139,7 +139,7 @@ void main() {
       if (title.isEmpty) {
         expect(labels, findsNothing);
       } else {
-        expect(t.widget<Text>(labels).data, title);
+        expect(labels, findsOneWidget);
       }
     }
     await fixture.close(t);

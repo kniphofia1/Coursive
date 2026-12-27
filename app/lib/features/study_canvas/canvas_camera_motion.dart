@@ -15,9 +15,13 @@ class CameraController {
   final VoidCallback publish;
   final revision = ValueNotifier(0);
   final zoomPercent = ValueNotifier(100);
+  final paintZoom = ValueNotifier(1.0);
 
   // This display projection also needs seeding when a saved view is restored.
-  void syncZoom(StudyDocument d) => zoomPercent.value = (d.zoom * 100).round();
+  void syncZoom(StudyDocument d) {
+    paintZoom.value = d.zoom;
+    zoomPercent.value = (d.zoom * 100).round();
+  }
 
   Size viewport = const Size(1000, 700);
   int? _frame;
@@ -30,8 +34,7 @@ class CameraController {
   ViewTrail _trail(StudyDocument d) => _trails[d] ??= ViewTrail();
   (StudyDocument, CameraView)? _visiting;
 
-  // A contact is provisional until the last finger lifts. A palm takeover
-  // or system cancel must keep both sides of the navigation trail intact.
+  // Commit one stop per sequence, including a view handed off to a pen.
   void finishGesture(StudyDocument d, CameraView origin) {
     if (d.zoom != origin.$2 || (d.camera - origin.$1).distanceSquared > 1e-16) {
       _trail(d).remember(origin);
@@ -170,14 +173,18 @@ class CameraController {
 
   // Wheel and PanZoom streams carry native momentum. Only a raw, one-finger
   // Android drag can seed a fling. A pinch, cancellation or pause clears it.
-  void beginPan(PointerDownEvent e, TargetPlatform platform) {
+  void beginPan(PointerDownEvent e, TargetPlatform platform) =>
+      startTracking(e.kind, platform, e.localPosition, e.timeStamp);
+
+  // A pinch handoff starts with the surviving finger, never the lifted one.
+  void startTracking(PointerDeviceKind kind, TargetPlatform platform, Offset at, Duration time) {
     interrupt();
-    if (e.kind != PointerDeviceKind.touch ||
+    if (kind != PointerDeviceKind.touch ||
         platform != TargetPlatform.android) {
       return;
     }
-    _velocity = VelocityTracker.withKind(e.kind);
-    sample(e);
+    _velocity = VelocityTracker.withKind(kind)..addPosition(time, at);
+    _lastSample = time;
   }
 
   void sample(PointerEvent e) {
@@ -199,21 +206,24 @@ class CameraController {
     }
     final estimate = tracker.getVelocityEstimate();
     if (estimate == null ||
-        estimate.duration.inMilliseconds < 30 ||
-        estimate.offset.distance < 24) {
+        estimate.duration.inMilliseconds < 20 ||
+        estimate.offset.distance < 10) {
       return;
     }
     final velocity = estimate.pixelsPerSecond;
-    if (!velocity.isFinite || velocity.distance < 420) return;
-    final initial =
-        velocity / velocity.distance * math.min(velocity.distance, 5000);
+    final speed = velocity.distance;
+    if (!speed.isFinite || speed < 160) return;
+    // Compress only the high end. Exponential decay integrates identically at
+    // 60 and 120 Hz and leaves less than one logical pixel at rest.
+    final initial = velocity / math.sqrt(1 + (speed / 7200) * (speed / 7200));
+    const friction = 4.8;
     final origin = d.camera;
     Duration? start;
     _glide = (time) {
       final seconds = (time - (start ??= time)).inMicroseconds / 1e6;
-      final decay = math.exp(-6 * seconds);
-      d.camera = origin + initial * ((1 - decay) / 6);
-      if (initial.distance * decay > 10) {
+      final decay = math.exp(-friction * seconds);
+      d.camera = origin + initial * ((1 - decay) / friction);
+      if (initial.distance * decay > friction) {
         queueFrame();
       } else {
         _glide = null;
@@ -333,6 +343,7 @@ class CameraController {
     if (_frame case final frame?) {
       WidgetsBinding.instance.cancelFrameCallbackWithId(frame);
     }
+    paintZoom.dispose();
     zoomPercent.dispose();
     revision.dispose();
   }
