@@ -128,6 +128,25 @@ void main() {
     await fixture.close(t);
   });
 
+  testWidgets('header menu keeps its compact icon and platform hit area', (t) async {
+    final d = sheet()..cards.add(StudyCard(
+      id: 'header',
+      type: 'text',
+      layer: 'main',
+      title: 'A note',
+      rect: const Rect.fromLTWH(240, 240, 400, 300),
+    ));
+    addTearDown(d.dispose);
+    await fixture.open(t, fixture.FixtureApi(d.json()));
+    final menu = find.byTooltip(l10n.studyCardMore);
+    final icon = find.descendant(of: menu, matching: find.byIcon(Icons.more_horiz_rounded));
+    final padded = Theme.of(t.element(menu)).materialTapTargetSize == MaterialTapTargetSize.padded;
+    expect(t.getSize(menu), Size.square(padded ? 40 : 24));
+    expect(t.getSize(icon), const Size.square(16));
+    expect(t.getCenter(icon), t.getCenter(menu));
+    await fixture.close(t);
+  }, variant: TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android, TargetPlatform.linux}));
+
   testWidgets('touch palette keeps the compact five by two swatches and tool order', (t) async {
     await fixture.open(t, fixture.FixtureApi(sheet().json()));
     final dock = t.widget<StudyEdgeDock>(byKey('dock-pens'));

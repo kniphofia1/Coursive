@@ -46,6 +46,64 @@ List<_AsideAction> _asideActions(StudyCard card) => [
   _AsideAction.more,
 ];
 
+/// Header actions share the canvas Material. Only the icon colour changes
+/// with input, so each action needs neither an animated theme nor a surface.
+class _CardAction extends StatefulWidget {
+  const _CardAction(this.tooltip, this.icon, this.onPressed, this.style);
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final ButtonStyle style;
+
+  @override
+  State<_CardAction> createState() => _CardActionState();
+}
+
+class _CardActionState extends State<_CardAction> {
+  final _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final padded = Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded;
+    final extent = (padded ? kMinInteractiveDimension : 32.0) + VisualDensity.compact.baseSizeAdjustment.dx;
+    final enabled = widget.onPressed != null;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      child: Tooltip(
+        message: widget.tooltip,
+        child: InkWell(
+          onTap: widget.onPressed,
+          canRequestFocus: enabled,
+          mouseCursor: WidgetStateMouseCursor.adaptiveClickable,
+          statesController: _states,
+          splashFactory: widget.style.splashFactory,
+          overlayColor: widget.style.overlayColor,
+          highlightColor: Colors.transparent,
+          child: SizedBox.square(
+            dimension: extent,
+            child: ValueListenableBuilder(
+              valueListenable: _states,
+              builder: (context, states, _) => TweenAnimationBuilder<Color?>(
+                tween: ColorTween(end: widget.style.iconColor!.resolve(states)),
+                duration: widget.style.animationDuration ?? Duration.zero,
+                builder: (_, color, _) => Center(child: Icon(widget.icon, size: 16, color: color)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 mixin CanvasCards on SceneBase {
   @override
   String cardHeader(StudyCard card) {
@@ -276,17 +334,9 @@ mixin CanvasCards on SceneBase {
   @override
   Widget buildCard(StudyCard c) {
     final d = document!, chrome = StudyChrome.of(context), cs = Theme.of(context).colorScheme;
+    final feedback = canvasToolFeedback(context, color: cs.onSurfaceVariant);
     Widget action(String tooltip, IconData icon, VoidCallback? onPressed) {
-      final button = IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        iconSize: 16,
-        visualDensity: VisualDensity.compact,
-        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-        padding: EdgeInsets.zero,
-        style: canvasToolFeedback(context, color: cs.onSurfaceVariant),
-        icon: Icon(icon),
-      );
+      final button = _CardAction(tooltip, icon, onPressed, feedback);
       return c.derivedAsideCard ? SizedBox(width: passageActionWidth, child: button) : button;
     }
 
