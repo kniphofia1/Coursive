@@ -5,6 +5,45 @@ import 'package:coursive/features/study_canvas/study_document.dart';
 import 'support/study_pdf.dart';
 
 void main() {
+  test('one cut across interleaved paper and world ink preserves slots through cancel, undo and redo', () async {
+    final d = StudyDocument()
+      ..cards.add(StudyCard(
+        id: 'paper',
+        type: 'text',
+        format: 'markdown',
+        layer: 'main',
+        rect: const Rect.fromLTWH(10, 20, 380, 320),
+      ));
+    addTearDown(d.dispose);
+    const center = Offset(100, 120);
+    StudyStroke dot(String id, Offset p, {String anchor = ''}) => StudyStroke(
+      id: id,
+      layer: 'main',
+      anchor: anchor,
+      color: 0xff112233,
+      width: 3,
+      points: [InkPoint(p, .6)],
+    );
+    d.addStroke(dot('local', center, anchor: 'paper'));
+    d.addStroke(dot('world', center));
+    d.addStroke(dot('untouched', const Offset(280, 220)));
+    final original = d.strokes.toList();
+    expect(original.first.space, InkSpace.markdown);
+    final area = Rect.fromCircle(center: center, radius: 8);
+    for (final cancel in [true, false]) {
+      d.beginErase();
+      expect(d.erase(center, center, 8), isTrue);
+      expect(d.strokes, [original.last]);
+      d.finishErase(cancel: cancel);
+      if (!cancel) await d.undo();
+      expect(d.strokes, original);
+      expect(d.inkIn(area).map((s) => s.id), unorderedEquals(['local', 'world']));
+    }
+    d.redo();
+    expect(d.strokes, [original.last]);
+    expect(d.inkIn(area), isEmpty);
+  });
+
   test('historic ink retains pressure and ambiguous Markdown stays in the world', () {
     final original = StudyDocument();
     original.cards.addAll([

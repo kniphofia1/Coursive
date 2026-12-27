@@ -481,11 +481,17 @@ class DockPageErase {
     final next = <StudyStroke>[];
     var changed = false;
     for (final stroke in visible) {
-      if (canEraseStroke?.call(stroke)==false || !eraser.touchesBounds(stroke.bounds)) {
+      final hit = eraser.forStroke(stroke.width);
+      if (canEraseStroke?.call(stroke) == false || !hit.touchesBounds(stroke.bounds)) {
         next.add(stroke);
         continue;
       }
-      final fragments=eraser.clipSamples(stroke.points,position:(p)=>p.p,interpolate:InkPoint.lerp,bounds:stroke.bounds);
+      final fragments = hit.clipSamples(
+        stroke.points,
+        position: (p) => p.p,
+        interpolate: InkPoint.lerp,
+        bounds: stroke.bounds,
+      );
       if (fragments.length == 1 && identical(fragments.first, stroke.points)) {
         next.add(stroke);
         continue;

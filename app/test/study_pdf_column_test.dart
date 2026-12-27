@@ -20,6 +20,26 @@ StudyStroke ink(String anchor, int page, Offset point) => StudyStroke(
 );
 
 void main() {
+  test('PDF cuts add half the ink width exactly once and keep nearby thin strokes', () async {
+    final card = pdf();
+    final doc = StudyDocument()..cards.add(card);
+    addTearDown(doc.dispose);
+    for (final width in [.04, .002]) {
+      doc.addStroke(StudyStroke.pdf(2, [const Offset(.5, .5)], documentId: card.id, width: width));
+    }
+    final original = doc.strokes.toList();
+    // At 600 units wide the coarse stroke extends 12 units from its center.
+    void cut(double distance) => doc.erasePDFInk(
+      card, 2, 1.5, [Offset(.5, .5 + distance / 400)], const Size(600, 400), 8, 'partial',
+    );
+    cut(21);
+    expect(doc.strokes, original);
+    cut(19);
+    expect(doc.strokes, [original.last]);
+    await doc.undo();
+    expect(doc.strokes.map((s) => s.json()), original.map((s) => s.json()));
+  });
+
   test('PDF pages share capacity with plugins even if space runs out during expansion', () {
     final d = StudyDocument(), root = pdf();
     addTearDown(d.dispose);

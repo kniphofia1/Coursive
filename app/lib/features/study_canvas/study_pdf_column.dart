@@ -27,7 +27,12 @@ extension StudyPDFColumn on StudyDocument {
     final cut=<String,List<StudyStroke>>{};
     for(final s in inkOnCard(card.pdfColumn.isEmpty?card.id:card.pdfColumn)){
       if(!editable(s.layer)||s.space!=InkSpace.pdf||s.page!=page)continue;
-      final parts=eraser.clipSamples(s.points,position:(p)=>p.p,interpolate:InkPoint.lerp,bounds:s.bounds);
+      final parts = eraser.forStroke(s.width).clipSamples(
+        s.points,
+        position: (p) => p.p,
+        interpolate: InkPoint.lerp,
+        bounds: s.bounds,
+      );
       if(parts.length==1&&identical(parts.first,s.points))continue;
       cut[s.id]=[for(final part in parts)s.withPoints(part,id:studyId())];
     }

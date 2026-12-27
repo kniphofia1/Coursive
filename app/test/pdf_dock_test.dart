@@ -38,6 +38,14 @@ void main() {
         await t.pump();
         expect(pdf.strokes.length, distance > 12 ? 1 : 0, reason: 'scale $scale at $distance px');
       }
+      // A 20-unit dab extends the physical tool radius by 10 scaled units.
+      pdf.strokes.add(StudyStroke.pdf(1, [const Offset(.5, .5)], width: 20 / box.size.width));
+      final reach = 12 + 10 * scale;
+      for (final edge in [1.5, -1.5]) {
+        await t.tapAt(center + Offset(0, reach + edge), kind: ui.PointerDeviceKind.stylus);
+        await t.pump();
+        expect(pdf.strokes.length, edge > 0 ? 1 : 0, reason: 'scale $scale at thick edge $edge');
+      }
     }
     await t.pumpWidget(const SizedBox());
   });

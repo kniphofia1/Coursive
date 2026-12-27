@@ -823,16 +823,12 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     final hit = Rect.fromPoints(a, b).inflate(radius);
     final replacements = <(int, List<StudyStroke>)>[];
     var count = strokes.length, samples = inkPointCount;
-    InkEraser? eraser;
+    final eraser = InkEraser([a, b], const Size(1, 1), radius, 'partial');
     for (final s in inkIn(hit)) {
       final i=strokeSlot(s.id);
       if(i<0)continue;
       if (!editable(s.layer) || !strokeVisible(s)) continue;
-      final reach = radius + s.width / 2;
-      if (eraser == null || eraser.radius != reach) {
-        eraser = InkEraser([a, b], const Size(1, 1), reach, 'partial');
-      }
-      final fragments = eraser.clipSamples(
+      final fragments = eraser.forStroke(s.width).clipSamples(
         s.points,
         position: (sample) => sample.p,
         interpolate: InkPoint.lerp,
@@ -855,6 +851,9 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
       _cutLimited = true;
       return false;
     }
+    // inkIn visits world strokes first, then each paper. A splice must
+    // consume higher slots before lower slots can shift them.
+    if (_ink.hasPaperInk) replacements.sort((a, b) => a.$1.compareTo(b.$1));
     _applyCuts(replacements);
     if (_erase == null) changed();
     return true;
@@ -867,7 +866,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     ]);
   }
 
-  // Both queries return document order. Splice each contiguous run once so a
+  // Cuts are in document order. Splice each contiguous run once so a
   // cut through stacked strokes shifts the tail only once, including on undo.
   void _applyCuts(List<(int, List<StudyStroke>)> cuts) {
     var end = cuts.length;

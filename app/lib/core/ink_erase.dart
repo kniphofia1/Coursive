@@ -20,6 +20,25 @@ class InkEraser {
     if (mode == 'lasso') polygon = Path()..addPolygon(line, true);
   }
 
+  InkEraser._expanded(InkEraser trail, double halfWidth)
+    : line = trail.line,
+      paper = trail.paper,
+      mode = trail.mode,
+      radius = trail.radius + halfWidth {
+    region = trail.region.inflate(halfWidth);
+  }
+
+  // Width is stored as a fraction of the page width. Canvas coordinates
+  // use a unit page. Reuse the trail and the most recent brush width.
+  InkEraser? _last;
+  InkEraser forStroke(double width) {
+    if (polygon != null || width <= 0) return this;
+    final halfWidth = width * paper.width / 2;
+    final cached = _last;
+    if (cached != null && cached.radius == radius + halfWidth) return cached;
+    return _last = InkEraser._expanded(this, halfWidth);
+  }
+
   final Size paper;
   final double radius;
   final String mode;
