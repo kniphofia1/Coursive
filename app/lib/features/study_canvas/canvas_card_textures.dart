@@ -19,6 +19,7 @@ class CanvasCardTextures {
   final _live = <StudyCard>{};
   final _unbind = <StudyCard, VoidCallback>{};
   int _count = capacity, _reserve = edge;
+  double _zoom = 1;
   int bytes = 0;
   double maxZoom = double.infinity;
 
@@ -28,10 +29,12 @@ class CanvasCardTextures {
     _reserve = math.min(512, math.sqrt(capacity * edge * edge / _count).floor());
   }
 
-  bool cached(StudyCard card) => _slots.containsKey(card);
+  bool cached(StudyCard card) => _zoom < (_slots[card]?.limit ?? 0);
   Object? allocation(StudyCard card) => _slots[card];
-  bool frozen(StudyCard card) => (_slots[card]?.limit ?? double.infinity) <= 1;
+  bool frozen(StudyCard card) => cached(card) && _slots[card]!.limit <= 1;
   ui.Image? image(StudyCard card) => _slots[card]?.image;
+  // A projected reader keeps its actual hit targets on re-entry.
+  ui.Image? detachedFace(StudyCard card) => _slots[card]?.deferred == true ? null : image(card);
   int samples(StudyCard card) => _slots[card]!.samples;
 
   // A dormant texture can outlive its widget. Paper updates and programmatic
@@ -55,6 +58,7 @@ class CanvasCardTextures {
       for (final c in cards)
         if (!c.isSection && !c.collapsed && !c.importControl && (c.type == 'text' || c.generated)) c,
     };
+    _zoom = zoom;
     _live.retainAll(candidates);
     final dormant = <StudyCard>[];
     maxZoom = double.infinity;
@@ -67,9 +71,9 @@ class CanvasCardTextures {
         } else {
           dormant.add(card);
         }
-      } else if (active.contains(card.id) || zoom >= slot.limit) {
+      } else if (active.contains(card.id) || (!slot.deferred && zoom >= slot.limit)) {
         _release(card);
-      } else {
+      } else if (zoom < slot.limit) {
         maxZoom = math.min(maxZoom, slot.limit);
       }
     }
@@ -77,7 +81,7 @@ class CanvasCardTextures {
     final crowded = candidates.length > 24 || total * pixelRatio * pixelRatio > _nativePixels;
     final reserve = _reserve * _reserve * 4;
     for (final card in candidates) {
-      if (_live.contains(card) || cached(card)) continue;
+      if (_live.contains(card) || _slots.containsKey(card)) continue;
       if (!crowded || active.contains(card.id) || zoom > 1 || card.text.contains('![')) {
         _live.add(card);
         continue;
@@ -100,10 +104,23 @@ class CanvasCardTextures {
       // Evict only to admit a new card. Discarding a smaller, dormant face
       // cannot free its reserved allowance and would force a cold re-entry.
       if (_slots.length >= _count && dormant.isNotEmpty) _release(dormant.removeLast());
-      final room = byteLimit - bytes - (_count - _slots.length - 1) * reserve;
-      final fit = math.sqrt(room / (4 * ratio)).floor() - 1;
+      final remaining = math.max(0, _count - _slots.length - 1);
+      final room = byteLimit - bytes - remaining * reserve;
+      final fit = math.sqrt(math.max(0, room) / (4 * ratio)).floor() - 1;
       final samples = math.min(target, math.max(_reserve, fit));
       final full = samples == side.ceil();
+      // Reuse only this card's guaranteed allowance. Spending the surplus
+      // here would reduce the resolution of cards admitted on the next pan.
+      if (zoom == 1 && !full && _count < capacity && _slots.length < _count && room >= reserve) {
+        final fit = math.sqrt(reserve / (4 * ratio)).floor() - 1;
+        final pixels = math.min(2048, math.max(_reserve, fit));
+        if (cost(pixels) <= reserve) {
+          final limit = math.min(1.0, 2 * (pixels - 1) / side);
+          _slots[card] = _CardTexture(pixels, reserve, limit, deferred: true);
+          bytes += reserve;
+          continue;
+        }
+      }
       if (_slots.length >= _count || samples > 2048 || cost(samples) > room || (!full && zoom == 1)) {
         _live.add(card);
         continue;
@@ -147,7 +164,8 @@ class CanvasCardTextures {
 }
 
 class _CardTexture {
-  _CardTexture(this.samples, this.bytes, this.limit);
+  _CardTexture(this.samples, this.bytes, this.limit, {this.deferred = false});
+  final bool deferred;
   final int samples, bytes;
   final double limit;
   ui.Image? image;
@@ -179,14 +197,15 @@ class CanvasCardSnapshot extends StatefulWidget {
 }
 
 class _CanvasCardSnapshotState extends State<CanvasCardSnapshot> {
-  late final controller = SnapshotController(allowSnapshotting: widget.frozen);
+  bool get capture => widget.frozen && widget.pool.image(widget.card) == null;
+  late final controller = SnapshotController(allowSnapshotting: capture);
   late final painter = _CardPainter(widget.pool, widget.card);
 
   @override
   void didUpdateWidget(CanvasCardSnapshot oldWidget) {
     super.didUpdateWidget(oldWidget);
-    controller.allowSnapshotting = widget.frozen;
-    if (oldWidget.child != widget.child) controller.clear();
+    controller.allowSnapshotting = capture;
+    if (oldWidget.child != widget.child || oldWidget.frozen != widget.frozen) controller.clear();
   }
 
   @override
@@ -234,6 +253,10 @@ class _CardPainter extends SnapshotPainter {
     double ratio,
   ) {
     pool.store(card, image);
+    _draw(context, offset, size, image, sourceSize);
+  }
+
+  void _draw(PaintingContext context, Offset offset, Size size, ui.Image image, Size sourceSize) {
     context.canvas.drawImageRect(
       image,
       Offset.zero & sourceSize,
@@ -243,8 +266,12 @@ class _CardPainter extends SnapshotPainter {
   }
 
   @override
-  void paint(PaintingContext context, Offset offset, Size size, PaintingContextCallback painter) =>
-      painter(context, offset);
+  void paint(PaintingContext context, Offset offset, Size size, PaintingContextCallback painter) {
+    final image = pool.frozen(card) ? pool.image(card) : null;
+    if (image == null) return painter(context, offset);
+    final ratio = (pool.samples(card) - 1) / size.longestSide;
+    _draw(context, offset, size, image, size * ratio);
+  }
 
   @override
   bool shouldRepaint(covariant _CardPainter old) => old.card != card || old.pool != pool;

@@ -47,7 +47,7 @@ class _PaperSegmentsState extends State<_PaperSegments> {
   late final bool lazy =
       widget.position.hasPixels &&
       widget.position.pixels == 0 &&
-      context.findAncestorWidgetOfExactType<CanvasCardSnapshot>()?.frozen == true;
+      context.findAncestorWidgetOfExactType<CanvasCardSnapshot>() != null;
   final _offset = ViewportOffset.zero();
 
   @override

@@ -478,7 +478,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     required bool preview,
   }) {
     final pictures = canvasScope.viewport.visibility.pictures;
-    final tiles = inkRasterTiles(ink, budget, preview: preview);
+    final tiles = inkRasterTiles(ink, budget, preview: preview, zoom: d.zoom);
     if (tiles.isEmpty) return CustomPaint(painter: CanvasInkScene(ink, stage, pictures));
     final zoom = math.max(1.0, d.zoom);
     final single = tiles.length == 1;
@@ -692,17 +692,17 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
       final cached = layers[card];
       final flatten = _textures.cached(card);
       final geometry = (
-        _textures.allocation(card), card.rect.size, card.rotation, card.quarterTurns, card.contentScale,
+        flatten ? _textures.allocation(card) : null, card.rect.size, card.rotation, card.quarterTurns, card.contentScale,
       );
       if (cached != null && cached.$1 == geometry) return cached.$2;
 
-      final image = frozen && !readers.containsKey(card) ? _textures.image(card) : null;
+      final image = frozen && !readers.containsKey(card) ? _textures.detachedFace(card) : null;
       Widget face;
       if (image != null) {
         face = RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.low);
       } else {
         face = readers[card] ??= buildCard(card);
-        if (flatten) capturing.add(card);
+        if (_textures.allocation(card) != null) capturing.add(card);
         if (capturing.contains(card)) {
           face = CanvasCardSnapshot(
             key: ObjectKey(card), pool: _textures, card: card, frozen: flatten, child: face,
@@ -715,7 +715,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           minWidth: size.width, maxWidth: size.width, minHeight: size.height, maxHeight: size.height,
           child: face,
         );
-        if (flatten) {
+        if (_textures.allocation(card) != null) {
           _textures.watch(
             card,
             Listenable.merge([d.inkChanges.paper(card.id), canvasScope.reader.markdownScroll[card.id]]),
@@ -723,7 +723,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           );
         }
         void activate() {
-          if (!_textures.cached(card)) return;
+          if (_textures.allocation(card) == null) return;
           _textures.activate(card);
           canvasScope.viewport.visibility.revision.value++;
         }

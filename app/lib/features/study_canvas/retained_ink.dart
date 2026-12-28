@@ -15,17 +15,19 @@ typedef InkTile = ({Rect area, int start, int end});
 /// Keep consecutive opaque strokes together, in paint order. A long line
 /// of writing can exceed the GPU edge limit even though its pixels fit.
 /// Never split a stroke, flatten a marker or sample a camera-dependent crop.
-List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required bool preview}) {
+List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required bool preview, double zoom = 1}) {
   const stride = CanvasInkPictures.batchSize;
   if (!budget.enabled || rows.length < stride) return const [];
   final tiles = <InkTile>[];
   var remaining = budget.inkLimit(preview: preview);
   Rect? extent;
   var start = 0;
+  var allowLineEnd = false;
   while (start < rows.length && tiles.length < 32) {
     Rect? area;
     var end = start;
     var cost = 0;
+    var hitEdge = false;
     for (; end < rows.length; end++) {
       final mark = rows[end].$1;
       if (mark.marker || mark.brush?.family == 'pencil' || (mark.brush?.opacity ?? 1) != 1) break;
@@ -38,15 +40,21 @@ List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required 
       }
       final next = area?.expandToInclude(bounds) ?? bounds;
       final pixels = budget.inkPixels(next.size, 1);
-      if (pixels == null || pixels > remaining) break;
+      if (pixels == null) {
+        hitEdge = true;
+        break;
+      }
+      if (pixels > remaining) break;
       extent = start == 0 ? next : extent!.expandToInclude(bounds);
       area = next;
       cost = pixels;
     }
-    // Very sparse outliers are cheaper as vectors. Keep them and the
-    // remaining suffix in the existing picture cache.
-    if (area == null || end - start < 4) break;
+    final short = end - start < 4;
+    if (area == null || (short && !allowLineEnd)) break;
     tiles.add((area: area, start: start, end: end));
+    // A single complete batch can be oversampled. Otherwise let one short
+    // run finish a line at the texture edge only at native scale or below.
+    allowLineEnd = hitEdge && !short && tiles.first.end < stride && zoom <= 1;
     remaining -= cost;
     start = end;
   }

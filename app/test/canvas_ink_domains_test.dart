@@ -230,6 +230,34 @@ void main() {
     capture.endRecording().dispose();
   });
 
+  test('line endings may cross a texture edge without shrinking an isolated batch', () {
+    final budget = CanvasRasterBudget(TargetPlatform.android, 4);
+    (StudyStroke, bool) mark(double x, double y, {StudyBrush? brush}) {
+      final points = [InkPoint(Offset(x, y), 1), InkPoint(Offset(x + 12, y + 1), 1)];
+      return (stroke('$x-$y').withPoints(points, brush: brush), false);
+    }
+
+    // The 31st stroke of each line crosses the 4096-pixel edge.
+    final lines = [for (var y = 0; y < 3; y++) for (var x = 0; x < 31; x++) mark(34.0 * x, 20.0 * y)];
+    final tint = mark(1020, 42, brush: const StudyBrush(opacity: .5));
+    final batch = [for (var i = 0; i < 84; i++) mark(9.5 * i, 0)];
+    for (final preview in [false, true]) {
+      final tiles = inkRasterTiles([...lines, tint, mark(0, 44)], budget, preview: preview);
+      expect(tiles.last.end, lines.length);
+      expect(inkRasterTiles(lines, budget, preview: preview, zoom: 1.25), isEmpty);
+      final isolated = inkRasterTiles([...batch, mark(1040, 0)], budget, preview: preview);
+      expect(isolated.single.end, batch.length);
+      expect(budget.fullResolutionInk(isolated.single.area.size, 1.25, preview: preview), isTrue);
+    }
+    // Here the area budget alone forces a split. Keep the short outlier in the vector suffix.
+    final large = [
+      for (var i = 0; i < 40; i++) mark(19.0 * i, 7.5 * i),
+      mark(749, 380),
+      for (var i = 0; i < 50; i++) mark(320, 220.0 + i),
+    ];
+    expect(inkRasterTiles(large, budget, preview: false), isEmpty);
+  });
+
   test('wide ink reuses full-resolution runs within a shared allocation and in document order', () {
     final budget = CanvasRasterBudget(TargetPlatform.android, 2.5);
     final rows = [
