@@ -231,6 +231,15 @@ void main() {
     expect(find.byType(Image), findsOneWidget);
   });
 
+  test('plain Markdown preserves line endings and each rewrite works alone', () {
+    expect(prepareMarkdown('正文\r\n'), '正文\r\n\n');
+    expect(prepareMarkdown('正文'), '正文');
+    expect(prepareMarkdown('[1:02]'), '[1:02](coursive://seek?t=62)');
+    expect(prepareMarkdown('==正文=='), '[正文](coursive-highlight:mark)');
+    expect(prepareMarkdown(r'$ x^2 $'), r'$x^2$');
+    expect(prepareMarkdown(r'\begin{cases}x\end{cases}'), contains(r'$$'));
+  });
+
   test('prepareMarkdown repairs math and links timestamps outside math and code', () {
     final out = prepareMarkdown(note);
     expect(out, contains('\$v = \\frac{dx}{dt}\$'));

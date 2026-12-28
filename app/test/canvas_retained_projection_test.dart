@@ -126,4 +126,50 @@ void main() {
       }
     });
   }
+  for (final dpr in [2.0, 2.5]) {
+    test('reopened low-zoom cards retain a native reader at $dpr DPR', () {
+      final cards = List.generate(
+        150,
+        (i) => StudyCard(
+          id: 'paper$i',
+          type: 'text',
+          layer: 'main',
+          format: 'markdown',
+          rect: Rect.fromLTWH(i * 500.0, 0, 440, 320),
+          text: '## Notes',
+        ),
+      );
+      final pool = CanvasCardTextures()..begin(cards.length);
+      addTearDown(pool.clear);
+      void show(int n, double zoom) {
+        pool.layout(cards.take(n), {}, pixelRatio: dpr, zoom: zoom);
+        expect(pool.bytes, inInclusiveRange(0, CanvasCardTextures.byteLimit));
+      }
+
+      show(150, .11);
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(const Color(0xff124677), BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = picture.toImageSync(1, 1);
+      for (final card in cards) {
+        pool.store(card, image);
+      }
+      image.dispose();
+      picture.dispose();
+      show(16, 1);
+      show(36, .646);
+      final resident = cards.take(36).map(pool.samples).toList();
+      show(90, .417);
+      expect(cards.take(36).map(pool.samples), resident);
+      final returning = cards.skip(36).take(54);
+      for (final card in returning) {
+        expect(pool.allocation(card), isNotNull);
+        expect(pool.frozen(card), isFalse);
+      }
+      show(150, .11);
+      expect(returning.every(pool.frozen), isTrue);
+      show(90, .417);
+      expect(returning.any(pool.frozen), isFalse);
+    });
+  }
 }

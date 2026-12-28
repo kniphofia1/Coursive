@@ -79,7 +79,7 @@ void main() {
     expect(d.camera, seen);
     await pen.up();
     await fixture.close(t);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 
   testWidgets('after pen lift a distant touch pans immediately and a near touch passes slop', (t) async {
     final key = await fixture.open(t, fixture.FixtureApi(sheet().json()));

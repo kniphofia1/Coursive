@@ -231,7 +231,7 @@ void main() {
   );
 
   testWidgets(
-    'only raw Android pans glide, any new input brakes and dispose cancels pending work',
+    'only raw Android and iOS finger pans glide, any new input brakes and dispose cancels pending work',
     (t) async {
       for (final platform in [
         TargetPlatform.iOS,
@@ -257,7 +257,7 @@ void main() {
         );
         await t.pump();
         await t.pump(const Duration(milliseconds: 16));
-        if (platform == TargetPlatform.android) {
+        if (platform == TargetPlatform.android || platform == TargetPlatform.iOS) {
           expect(d.camera.dx, greaterThan(10));
         } else {
           expect(d.camera, Offset.zero);

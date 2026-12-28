@@ -684,7 +684,8 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
     // Camera movement only changes the set of resident cards. In particular
     // the same reader, render objects and boundary survive a stage rebase.
     _textures.begin(d.cards.length);
-    final layers = <StudyCard, ((Object?, Size, double, int, double), Widget)>{};
+    final viewport = canvasScope.viewport;
+    final layers = <StudyCard, ((Object?, Size, double, int, double), Widget, {bool header})>{};
     final readers = <StudyCard, Widget>{};
     final capturing = <StudyCard>{};
     Widget layer(StudyCard card) {
@@ -694,9 +695,14 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
       final geometry = (
         flatten ? _textures.allocation(card) : null, card.rect.size, card.rotation, card.quarterTurns, card.contentScale,
       );
-      if (cached != null && cached.$1 == geometry) return cached.$2;
-
       final image = frozen && !readers.containsKey(card) ? _textures.detachedFace(card) : null;
+      // Only mount controls if the card could reach a tappable size before
+      // the next natural layout. Keep them until departure once mounted.
+      final header = image != null && !compactCardControls(
+        viewport.visibility.visibleZoomBeforeLayout(card.visualBounds, viewport.size) * card.contentScale,
+      );
+      if (cached != null && cached.$1 == geometry && (!header || cached.header)) return cached.$2;
+
       Widget face;
       if (image != null) {
         face = RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.low);
@@ -715,6 +721,12 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
           minWidth: size.width, maxWidth: size.width, minHeight: size.height, maxHeight: size.height,
           child: face,
         );
+        if (header) {
+          face = Stack(
+            fit: StackFit.expand,
+            children: [face, Opacity(opacity: 0, child: buildCard(card, headerOnly: true))],
+          );
+        }
         if (_textures.allocation(card) != null) {
           _textures.watch(
             card,
@@ -772,7 +784,7 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
         } : null,
         child: _cardLayer(d, card, face),
       );
-      layers[card] = (geometry, child);
+      layers[card] = (geometry, child, header: header);
       return child;
     }
 

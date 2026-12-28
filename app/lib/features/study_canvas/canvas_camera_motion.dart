@@ -172,7 +172,7 @@ class CameraController {
   }
 
   // Wheel and PanZoom streams carry native momentum. Only a raw, one-finger
-  // Android drag can seed a fling. A pinch, cancellation or pause clears it.
+  // Android or iOS drag can seed a fling. A pinch, cancellation or pause clears it.
   void beginPan(PointerDownEvent e, TargetPlatform platform) =>
       startTracking(e.kind, platform, e.localPosition, e.timeStamp);
 
@@ -180,7 +180,7 @@ class CameraController {
   void startTracking(PointerDeviceKind kind, TargetPlatform platform, Offset at, Duration time) {
     interrupt();
     if (kind != PointerDeviceKind.touch ||
-        platform != TargetPlatform.android) {
+        (platform != TargetPlatform.android && platform != TargetPlatform.iOS)) {
       return;
     }
     _velocity = VelocityTracker.withKind(kind)..addPosition(time, at);

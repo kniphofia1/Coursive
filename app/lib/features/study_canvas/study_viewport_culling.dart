@@ -112,6 +112,16 @@ class StudyViewportCulling {
   Rect get coverage => _coverage;
   String? get searchHit => _searchHit;
 
+  // To see this card without another layout, the gap to the opposite
+  // resident edge must fit within the viewport plus one buffer margin.
+  // Otherwise cameraMoved evicts the opposite card first.
+  double visibleZoomBeforeLayout(Rect bounds, Size viewport) {
+    double limit(double size, double gap) => gap > 0 ? (size + _cardMargin) / gap : double.infinity;
+    final x = limit(viewport.width, math.max(_east - bounds.right, bounds.left - _west));
+    final y = limit(viewport.height, math.max(_south - bounds.bottom, bounds.top - _north));
+    return math.min(maxTextureZoom, math.min(x, y));
+  }
+
   // Movement within the buffered stage needs no layout. Also release outgoing
   // cards on zoom-in, when the new viewport can fit entirely inside the old one.
   void cameraMoved(Rect view, double zoom) {

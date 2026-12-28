@@ -258,6 +258,31 @@ void main() {
     expect(inkRasterTiles(large, budget, preview: false), isEmpty);
   });
 
+  test('spaced lines retain their native pixels and exact vector suffix', () {
+    final budget = CanvasRasterBudget(TargetPlatform.android, 2.5);
+    final rows = [
+      for (var i = 0; i < 250; i++)
+        (stroke('s$i').withPoints([
+          InkPoint(Offset(i % 25 * 55.0, i ~/ 25 * 75.0), .5),
+          InkPoint(Offset(i % 25 * 55.0 + 23, i ~/ 25 * 75.0 + 4), .5),
+        ]), false),
+    ];
+    final original = inkRasterTiles(rows, budget, preview: false, zoom: .8);
+    final bands = inkRasterTiles(rows, budget, preview: false, zoom: 1.25);
+    int pixels(List<InkTile> tiles) => tiles.fold(0, (sum, t) => sum + budget.inkPixels(t.area.size, 1)!);
+    expect(bands.last.end, original.last.end);
+    expect(pixels(bands), lessThan(pixels(original) ~/ 2));
+    expect(bands.length, lessThanOrEqualTo(32));
+    for (final band in bands.where((b) => b.start < original.first.end)) {
+      final dy = (band.area.top - original.first.area.top) * budget.pixelRatio;
+      expect(dy, closeTo(dy.round(), 1e-6));
+      for (final (s, _) in rows.getRange(band.start, band.end)) {
+        expect(band.area.contains(s.bounds.topLeft), isTrue);
+        expect(band.area.contains(s.bounds.bottomRight), isTrue);
+      }
+    }
+  });
+
   test('wide ink reuses full-resolution runs within a shared allocation and in document order', () {
     final budget = CanvasRasterBudget(TargetPlatform.android, 2.5);
     final rows = [

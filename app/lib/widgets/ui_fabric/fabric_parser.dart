@@ -22,6 +22,7 @@ const fabricKinds = {
 const maxFabricBlocks = 4;
 const _maxBytes = 4096;
 const _maxLines = 64;
+final _blockMarker = RegExp(r'ui:|[\[<|]');
 final _language = RegExp(r'^ui:([^\s]+)');
 final _title = RegExp(r'(\s|^)title\s*=\s*"([^"]*)"');
 final _field = RegExp(r'^([a-zA-Z_]\w*(?:\s+\w+)?)\s*[:：]\s*(.*)$');
@@ -228,6 +229,8 @@ Iterable<FabricBlock> fabricBlocks(
   Map<int, int> repeats = const {},
   Map<String, int>? counts,
 }) sync* {
+  // Only ui: fences or tier-zero callouts, tasks, disclosures and tables can yield.
+  if (tier0 ? !_blockMarker.hasMatch(text) : !text.contains('ui:')) return;
   final seen = counts ?? <String, int>{};
   for (final block in _parse(text, preceding, tier0, streaming)) {
     final n = repeats[block.start] ?? seen[block._digest] ?? 0;

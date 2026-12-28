@@ -332,7 +332,7 @@ mixin CanvasCards on SceneBase {
   );
 
   @override
-  Widget buildCard(StudyCard c) {
+  Widget buildCard(StudyCard c, {bool headerOnly = false}) {
     final d = document!, chrome = StudyChrome.of(context), cs = Theme.of(context).colorScheme;
     final feedback = canvasToolFeedback(context, color: cs.onSurfaceVariant);
     Widget action(String tooltip, IconData icon, VoidCallback? onPressed) {
@@ -713,7 +713,7 @@ mixin CanvasCards on SceneBase {
               ),
             ),
             Expanded(
-              child: OverflowBox(
+              child: headerOnly ? const SizedBox.shrink() : OverflowBox(
                 alignment: c.derivedAsideCard ? Alignment.topCenter : Alignment.center,
                 minHeight: fitAside
                     ? 0

@@ -58,7 +58,36 @@ List<InkTile> inkRasterTiles(InkRows rows, CanvasRasterBudget budget, {required 
     remaining -= cost;
     start = end;
   }
-  return start >= stride ? tiles : const [];
+  if (start < stride) return const [];
+  final first = tiles.first;
+  final box = first.area;
+  if (zoom < 1 || first.end < stride || tiles.length == 1) return tiles;
+
+  // Long lines can fill most of the budget with transparent gutters.
+  // Cut only between complete runs, preserving the original pixel grid,
+  // oversampling policy and vector suffix. Leave minified textures intact
+  // because each image's dimensions influence mipmap sampling.
+  final bands = <InkTile>[];
+  final ratio = budget.pixelRatio;
+  var top = box.top, bottom = top;
+  var from = 0;
+  InkTile band(int end) => (area: Rect.fromLTRB(box.left, top, box.right, bottom), start: from, end: end);
+  for (var i = 0; i < first.end; i++) {
+    final bounds = rows[i].$1.bounds.inflate(1);
+    if (bounds.top < top) return tiles;
+    if (i - from >= 4 && bounds.top - bottom > math.max(bottom - top, bounds.height)) {
+      final y = box.top + ((bounds.top - box.top) * ratio).floor() / ratio;
+      if ((y - bottom) * ratio >= 1) {
+        if (bands.length + tiles.length >= 32) return tiles;
+        bands.add(band(i));
+        from = i;
+        top = y;
+      }
+    }
+    bottom = math.max(bottom, bounds.bottom);
+  }
+  if (bands.isEmpty || first.end - from < 4) return tiles;
+  return [...bands, band(first.end), ...tiles.skip(1)];
 }
 
 /// Keep the last structural projection intact while writing. A lift touches

@@ -495,6 +495,11 @@ class CanvasConnectionPainter extends CustomPainter {
     visibleRoutes.clear();
     labelRects.clear();
     final links = moving?.links ?? _edges.$1;
+    // Impeller uses MSAA for these paths. Skia's analytic coverage differs
+    // for a multi-contour path, so preserve its individual draw calls.
+    final batch = ui.ImageFilter.isShaderFilterSupported
+        ? _StraightLinks(canvas, d.zoom)
+        : null;
     for (final curve in connectionPaths(d, endpoints, viewport, links: links)) {
       if (curve.link.id == draggingId) continue;
       assert(() {
@@ -504,6 +509,18 @@ class CanvasConnectionPainter extends CustomPainter {
       visibleRoutes[curve.link.id] = curve;
       final selected = curve.link.id == editingId;
       final color = curve.link.color == 0 ? chrome.accent : Color(curve.link.color);
+      if (batch != null) {
+        final edge = curve.link;
+        if (!selected &&
+            edge.anchorLink == null &&
+            !(edge.showLabel && edge.label.isNotEmpty) &&
+            edge.direction != 'both' &&
+            curve.geometry.straight) {
+          batch.add(curve, color);
+          continue;
+        }
+        batch.flush();
+      }
       if(curve.link.anchorLink case final a?){
         for(final (p,end) in [(a.source,curve.geometry.start),(a.target,curve.geometry.end)]){
           if(p.kind!='text')continue;
@@ -564,6 +581,7 @@ class CanvasConnectionPainter extends CustomPainter {
         text.dispose();
       }
     }
+    batch?.flush();
     canvas.restore();
   }
 
@@ -661,21 +679,89 @@ StudyConnection? connectionAt(StudyDocument d, Offset point) {
   return hit;
 }
 
+// Preserve paint order by batching only contiguous, disjoint links. A
+// union box may reject a safe pair, but checking it is constant time.
+class _StraightLinks {
+  _StraightLinks(this.canvas, this.zoom);
+
+  final Canvas canvas;
+  final double zoom;
+  Rect? _bounds;
+  late Color _color;
+  late ConnectionRoute _first;
+  Path? _lines;
+  Path? _arrows;
+
+  void add(ConnectionRoute route, Color color) {
+    // A 9 px arrow reaches less than 10 px including its side. Leave 2 px
+    // for antialiasing, the same conservative extent as connectionPaths.
+    final rect = route.geometry.bounds.inflate(12 / zoom);
+    final box = _bounds;
+    if (box != null && (_color != color || box.overlaps(rect))) flush();
+    if (_bounds == null) {
+      _bounds = rect;
+      _first = route;
+      _color = color;
+      return;
+    }
+    _bounds = _bounds!.expandToInclude(rect);
+    if (_lines == null) {
+      _lines = Path();
+      _append(_first);
+    }
+    _append(route);
+  }
+
+  void _append(ConnectionRoute route) {
+    final g = route.geometry;
+    _lines!
+      ..moveTo(g.start.dx, g.start.dy)
+      ..lineTo(g.end.dx, g.end.dy);
+    if (route.link.direction == 'none') return;
+    final metric = g.metric;
+    if (metric != null) _arrow(_arrows ??= Path(), metric, metric.length, 9 / zoom);
+  }
+
+  void flush() {
+    if (_bounds == null) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..color = _color.withValues(alpha: .74)
+      ..strokeWidth = 1.8 / zoom;
+    if (_lines case final lines?) {
+      canvas.drawPath(lines, paint);
+      if (_arrows case final arrows?) canvas.drawPath(arrows, Paint()..color = _color);
+    } else {
+      final g = _first.geometry;
+      canvas.drawLine(g.start, g.end, paint);
+      if (g.metric case final metric?) {
+        drawConnectionArrows(canvas, metric, _first.link.direction, _color, zoom);
+      }
+    }
+    _bounds = null;
+    _lines = _arrows = null;
+  }
+}
+
+bool _arrow(Path path, ui.PathMetric metric, double offset, double length) {
+  final tangent = metric.getTangentForOffset(offset);
+  if (tangent == null) return false;
+  final back = tangent.vector * length;
+  final base = tangent.position - back;
+  final side = Offset(-back.dy, back.dx) * .48;
+  path
+    ..moveTo(tangent.position.dx, tangent.position.dy)
+    ..lineTo(base.dx + side.dx, base.dy + side.dy)
+    ..lineTo(base.dx - side.dx, base.dy - side.dy)
+    ..close();
+  return true;
+}
+
 void drawConnectionArrows(Canvas canvas, ui.PathMetric metric, String direction, Color color, double zoom) {
   void arrow(double at, double sign) {
-    final t = metric.getTangentForOffset(at);
-    if (t == null) return;
-    final back = t.vector * (sign * 9 / zoom);
-    final base = t.position - back;
-    final side = Offset(-back.dy, back.dx) * .48;
-    canvas.drawPath(
-      Path()
-        ..moveTo(t.position.dx, t.position.dy)
-        ..lineTo(base.dx + side.dx, base.dy + side.dy)
-        ..lineTo(base.dx - side.dx, base.dy - side.dy)
-        ..close(),
-      Paint()..color = color,
-    );
+    final path = Path();
+    if (_arrow(path, metric, at, sign * 9 / zoom)) canvas.drawPath(path, Paint()..color = color);
   }
 
   if (direction != 'none') arrow(metric.length, 1);

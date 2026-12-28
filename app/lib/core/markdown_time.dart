@@ -110,6 +110,7 @@ bool _closesDisplayFence(String line, String marker) {
       candidate.split('').every((c) => c == marker[0]);
 }
 
+final _rewriteMarker = RegExp(r'\[|==|\\|\$');
 final _mathy = RegExp(r'[\\^_=]');
 final _cjk = RegExp(r'[㐀-鿿]');
 
@@ -122,6 +123,11 @@ String prepareMarkdown(
   String lectureId = '',
   String? Function(MarkdownTime)? onTime,
 }) {
+  // Only timestamps, highlights, bare environments and padded math rewrite prose.
+  if (!_rewriteMarker.hasMatch(md)) {
+    // The line loop also emits a newline for a final empty line.
+    return md.endsWith('\n') ? '$md\n' : md;
+  }
   final out = StringBuffer();
   final text = StringBuffer();
   String? fence;

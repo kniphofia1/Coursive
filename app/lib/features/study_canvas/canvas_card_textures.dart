@@ -61,6 +61,8 @@ class CanvasCardTextures {
     _zoom = zoom;
     _live.retainAll(candidates);
     final dormant = <StudyCard>[];
+    final expired = <StudyCard, _CardTexture>{};
+    final deferred = <StudyCard, _CardTexture>{};
     maxZoom = double.infinity;
     for (final card in _slots.keys.toList()) {
       final slot = _slots[card]!;
@@ -72,6 +74,7 @@ class CanvasCardTextures {
           dormant.add(card);
         }
       } else if (active.contains(card.id) || (!slot.deferred && zoom >= slot.limit)) {
+        expired[card] = slot;
         _release(card);
       } else if (zoom < slot.limit) {
         maxZoom = math.min(maxZoom, slot.limit);
@@ -121,6 +124,15 @@ class CanvasCardTextures {
           continue;
         }
       }
+      // A group of small returning faces can free less than the reserve.
+      // Keep each denied reader native until its old budget covers every pixel.
+      final old = expired[card];
+      if (old != null && cost(samples) > room && old.bytes < reserve &&
+          cost(old.samples) <= old.bytes) {
+        final limit = math.min(1.0, (old.samples - 1) / side);
+        deferred[card] = _CardTexture(old.samples, old.bytes, limit, deferred: true);
+        continue;
+      }
       if (_slots.length >= _count || samples > 2048 || cost(samples) > room || (!full && zoom == 1)) {
         _live.add(card);
         continue;
@@ -130,6 +142,16 @@ class CanvasCardTextures {
       _slots[card] = _CardTexture(samples, cost(samples), limit);
       bytes += cost(samples);
       maxZoom = math.min(maxZoom, limit);
+    }
+    // Let normal admissions finish before recycling a returned slot.
+    for (final entry in deferred.entries) {
+      final slot = entry.value;
+      if (_slots.length < _count && bytes + slot.bytes <= byteLimit) {
+        _slots[entry.key] = slot;
+        bytes += slot.bytes;
+      } else {
+        _live.add(entry.key);
+      }
     }
   }
 
