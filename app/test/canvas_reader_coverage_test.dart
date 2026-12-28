@@ -147,4 +147,70 @@ void main() {
       expect(culling.coverage, view.inflate(288));
     },
   );
+
+  for (final zoom in [.5, 1.0, 2.5]) {
+    test('a column arrives progressively and stays until it clears the buffer at $zoom', () {
+      final doc = sheet()..zoom = zoom;
+      final culling = StudyViewportCulling();
+      addTearDown(doc.dispose);
+      addTearDown(culling.dispose);
+      final view = Rect.fromLTWH(0, 0, 1200 / zoom, 900 / zoom);
+      Rect at(double x) => view.shift(Offset(x / zoom, 0));
+      StudyCard edge(String id, double y) =>
+          _card(id, Rect.fromLTWH(1720 / zoom, y / zoom, 160 / zoom, 120 / zoom));
+      final upper = edge('upper', 0);
+      final middle = edge('middle', 390);
+      final lower = edge('lower', 780);
+      doc.cards.addAll([upper, middle, lower]);
+
+      expect(culling.layout(view, doc), isEmpty);
+      final mounted = culling.layout(at(320), doc);
+      expect(mounted, isNotEmpty);
+      expect(mounted.length, lessThan(doc.cards.length));
+      final revision = culling.revision.value;
+      culling.cameraMoved(at(425), zoom);
+      expect(culling.revision.value, greaterThan(revision));
+      expect(culling.layout(at(425), doc), doc.cards);
+      // Reversing before the first visible pixel must keep every new reader.
+      expect(culling.layout(at(240), doc), doc.cards);
+      culling.cameraMoved(at(220), zoom);
+      expect(culling.layout(at(220), doc, retain: {lower.id}), [lower]);
+    });
+  }
+
+  test('diagonal motion and jumps never expose an unmounted card', () {
+    final doc = sheet();
+    final culling = StudyViewportCulling();
+    addTearDown(doc.dispose);
+    addTearDown(culling.dispose);
+    doc.cards.addAll([
+      for (var i = 0; i < 120; i++)
+        _card('grid$i', Rect.fromLTWH(373.0 * (i % 12), 266.0 * (i ~/ 12), 180, 110))
+          ..rotation = (i % 7) * .19,
+    ]);
+    var mounted = <StudyCard>[];
+    for (var i = 0; i <= 160; i++) {
+      final zoom = doc.zoom = 1.2 + .65 * math.sin(i / 20);
+      final view = Rect.fromLTWH(
+        2000 + 2100 * math.sin(i / 23),
+        900 + 1050 * math.sin(i / 17),
+        900 / zoom,
+        640 / zoom,
+      );
+      final revision = culling.revision.value;
+      culling.cameraMoved(view, zoom);
+      final area = view.inflate(288 / zoom);
+      if (culling.revision.value != revision) {
+        final previous = mounted;
+        mounted = culling.layout(view, doc);
+        for (final card in previous) {
+          if (area.overlaps(card.visualBounds)) expect(mounted, contains(card));
+        }
+      }
+      for (final card in doc.cards) {
+        if (view.overlaps(card.visualBounds)) expect(mounted, contains(card));
+      }
+      expect(mounted.every((card) => area.overlaps(card.visualBounds)), isTrue);
+    }
+  });
 }
