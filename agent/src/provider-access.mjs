@@ -1,6 +1,6 @@
 // The account choice survives credential expiry and logout. Runtime API keys
 // otherwise take precedence over stored OAuth in the SDK.
-export function bindAccess(runtime, method) {
+export function bindAccess(runtime, method, checkOrigin) {
 	if (!["oauth", "api_key", "signed_out"].includes(method)) throw new Error("Invalid access method");
 	const resolve = runtime.getAuth.bind(runtime);
 	const available = runtime.getAvailable.bind(runtime);
@@ -10,6 +10,7 @@ export function bindAccess(runtime, method) {
 	runtime.getAvailable = async (...args) =>
 		(await available(...args)).filter((m) => m.provider !== "openai" || usable());
 	runtime.getAuth = async (model, options) => {
+		if (typeof model !== "string") checkOrigin?.(model);
 		if ((model?.provider ?? model) !== "openai") return resolve(model, options);
 		if (!usable() || (method === "oauth" && options?.apiKey)) throw reconnect();
 		const result = await resolve(model, options);

@@ -72,8 +72,14 @@ class _ModelsPageState extends State<ModelsPage> {
                 onPressed: () async {
                   try {
                     await a.catalogProviders(refresh: true);
+                    await a.loadModels();
                     if (context.mounted) {
-                      showToast(context, l10n.modelsCatalogUpdated, kind: ToastKind.success);
+                      final error = a.modelsError;
+                      if (error != null) {
+                        showToast(context, errorText(error), kind: ToastKind.error);
+                      } else {
+                        showToast(context, l10n.modelsCatalogUpdated, kind: ToastKind.success);
+                      }
                     }
                   } catch (e) {
                     if (context.mounted) {

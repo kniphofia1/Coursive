@@ -14,6 +14,7 @@ import { readStoredJSON } from "./stored-json.mjs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRuntime, readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { Catalog, familyVision } from "./catalog.mjs";
@@ -175,6 +176,51 @@ function probeFailure(error) {
 	return Object.assign(new Error("测试模型请求失败"), { status: [401, 403, 404, 429].includes(status) ? status : 502 });
 }
 
+// Pi restores cached models even during setRuntimeApiKey. Guard the provider
+// readers before that first overlay, including the reader used by SDK snapshots.
+/** @param {ModelRuntime} runtime */
+function bindCatalogOrigins(runtime, customIds) {
+	const origins = new Map();
+	const trusted = (model) =>
+		!origins.has(model.provider) || endpointOrigin(model.baseUrl) === origins.get(model.provider);
+	for (const provider of runtime.getProviders()) {
+		if (provider.refreshModelsAuth !== "configured" || customIds.has(provider.id)) continue;
+		const origin = endpointOrigin(provider.baseUrl);
+		if (!origin) {
+			// Without a fixed origin only the provider's shipped models are trusted.
+			provider.refreshModels = undefined;
+			continue;
+		}
+		origins.set(provider.id, origin);
+		const chat = provider.getModels.bind(provider);
+		const all = provider.getAllModels?.bind(provider);
+		provider.getModels = () => chat().filter(trusted);
+		if (all) provider.getAllModels = () => all().filter(trusted);
+	}
+	return (model) => {
+		if (!trusted(model)) throw changedEndpoint();
+	};
+}
+
+// Pi marks public pi.dev catalogs as "configured". Other refresh hooks may
+// contact a provider's own service with credentials (OpenRouter, Radius).
+/** @param {ModelRuntime} runtime */
+async function builtinCatalogProviders(runtime, method, customIds) {
+	const checks = runtime.getProviders().map(async ({ id, refreshModels, refreshModelsAuth }) => {
+		if (
+			customIds.has(id) ||
+			!refreshModels ||
+			refreshModelsAuth !== "configured" ||
+			(id === "openai" && method === "signed_out")
+		)
+			return;
+		// With refreshOnCreate off, stored and environment auth aren't in the snapshot yet.
+		const auth = await runtime.checkAuth(id).catch(() => undefined);
+		if (auth && (id !== "openai" || auth.type === method)) return id;
+	});
+	return (await Promise.all(checks)).filter((id) => id !== undefined);
+}
+
 export class ModelPipeline {
 	/** @type {import("@earendil-works/pi-coding-agent").ModelRuntime} */
 	runtime = /** @type {any} */ (null); // set by init()
@@ -185,6 +231,11 @@ export class ModelPipeline {
 	#queueProviders = createSerialQueue();
 	#piDir;
 	#customModels = new Map();
+	#catalogController = new AbortController();
+	/** @type {string[]} */
+	#catalogProviders = [];
+	/** @type {Promise<void> | undefined} */
+	#forcedRefresh;
 	#queuePrefs = createSerialQueue();
 	/** @type {string | null} */
 	#prefsError = null;
@@ -218,11 +269,15 @@ export class ModelPipeline {
 	}
 
 	async rebuild() {
+		this.#catalogController.abort();
+		const controller = new AbortController();
+		this.#catalogController = controller;
+		this.#catalogProviders = [];
+		this.#forcedRefresh = undefined;
 		const runtime = await ModelRuntime.create({
 			authPath: AUTH,
 			modelsPath: MODELS,
 			modelsStorePath: join(DATA_DIR, "models-store.json"),
-			allowModelNetwork: true,
 			refreshOnCreate: false,
 		});
 		// refreshOnCreate is false. The new runtime has no auth snapshot yet.
@@ -242,6 +297,35 @@ export class ModelPipeline {
 		}
 		/** @type {string | null} */
 		let providerError = null;
+		let customModels = new Map();
+		const customIds = new Set();
+		try {
+			const custom = providerEntries(await readStoredJSON(MODELS, {}));
+			for (const id of Object.keys(custom)) customIds.add(id);
+			customModels = new Map(
+				Object.entries(custom).flatMap(([id, p]) => (p.models ?? []).map((m) => [id + "/" + m.id, m])),
+			);
+		} catch {
+			providerError = "无法读取 models.json，已暂停模型调用。请检查本机模型配置后重试。";
+		}
+		// Pi's registerProvider starts an unscoped offline refresh. Limit that
+		// pass to extensions so it can't supersede a built-in request or restore
+		// a signed-out provider. Built-in refreshes below always name their IDs.
+		const refresh = runtime.refresh.bind(runtime);
+		runtime.refresh = (options) =>
+			options?.allowNetwork === false && !options.providers
+				? refresh({ ...options, providers: runtime.getRegisteredProviderIds() })
+				: refresh(options);
+		// Pi recomposes models.json over the base provider on every key change.
+		// A reused ID needs the original base without its public catalog hook.
+		let builtins;
+		for (const id of customIds) {
+			if (runtime.getProvider(id)?.refreshModelsAuth !== "configured") continue;
+			builtins ??= await this.loginRuntime();
+			const base = builtins.getProvider(id);
+			if (base) runtime.registerNativeProvider({ ...base, refreshModels: undefined });
+		}
+		const checkOrigin = bindCatalogOrigins(runtime, customIds);
 		try {
 			for (const [provider, key] of Object.entries(await providerKeys())) {
 				if (provider === "openai" && method !== "api_key") continue;
@@ -254,30 +338,55 @@ export class ModelPipeline {
 		void registerAntigravityCliProvider(runtime, {
 			dataDir: DATA_DIR,
 			onRefresh: () => {
-				if (this.runtime === runtime) for (const fn of this.listeners) fn();
+				if (!controller.signal.aborted && this.runtime === runtime) for (const fn of this.listeners) fn();
 			},
 		})
 			.then((reg) => reg?.refreshed)
 			.catch(() => {
 				// Optional CLI registration cannot change the selected paid provider.
 			});
-		let customModels = new Map();
-		try {
-			const custom = providerEntries(await readStoredJSON(MODELS, {}));
-			customModels = new Map(
-				Object.entries(custom).flatMap(([id, p]) => (p.models ?? []).map((m) => [id + "/" + m.id, m])),
-			);
-		} catch {
-			providerError = "无法读取 models.json，已暂停模型调用。请检查本机模型配置后重试。";
-		}
-		if (method === "oauth") await runtime.refresh({ allowNetwork: false, providers: ["openai"] });
-		bindAccess(runtime, method);
+		const providers = await builtinCatalogProviders(runtime, method, customIds);
+		if (providers.length) await runtime.refresh({ allowNetwork: false, providers, signal: controller.signal });
+		if (controller.signal.aborted) return;
+		bindAccess(runtime, method, checkOrigin);
 		this.#providerError = providerError;
 		this.#accessError = accessError;
 		this.#customModels = customModels;
+		this.#catalogProviders = providers;
 		this.openaiMethod = method;
 		this.runtime = runtime;
 		for (const fn of this.listeners) fn();
+		void this.refreshBuiltinCatalog().catch(() => {
+			// Catalog updates are optional. Keep serving the locally restored models.
+		});
+	}
+
+	/** @param {{force?: boolean, signal?: AbortSignal}} [options] */
+	async refreshBuiltinCatalog({ force = false, signal } = {}) {
+		const runtime = this.runtime;
+		const providers = this.#catalogProviders;
+		if (!runtime || !providers.length || process.env.PI_OFFLINE !== undefined) return;
+		const lifetime = this.#catalogController.signal;
+		const refreshSignal = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
+		if (refreshSignal.aborted) return;
+		if (this.#forcedRefresh) return this.#forcedRefresh;
+		const snapshot = () => providers.map((id) => runtime.getModels(id));
+		const before = snapshot();
+		const pending = runtime.refresh({ allowNetwork: true, providers, force, signal: refreshSignal }).then(() => {
+			if (this.runtime === runtime && !refreshSignal.aborted && !isDeepStrictEqual(before, snapshot())) {
+				for (const fn of this.listeners) fn();
+			}
+		});
+		if (force) this.#forcedRefresh = pending;
+		try {
+			await pending;
+		} finally {
+			if (this.#forcedRefresh === pending) this.#forcedRefresh = undefined;
+		}
+	}
+
+	close() {
+		this.#catalogController.abort();
 	}
 
 	#availableProbe(models) {
