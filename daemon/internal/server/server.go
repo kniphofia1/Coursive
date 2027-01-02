@@ -329,8 +329,7 @@ func (s *Server) Handler() http.Handler {
 	h("DELETE /api/notes/{id}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		err := s.Lib.Courses.DeleteNote(r.Context(), r.PathValue("id"))
 		if err == nil {
-			s.Bus.Publish("notes_changed", map[string]string{"id": r.PathValue("id")})
-			s.knowledgeChanged()
+			s.noteDeleted(r.PathValue("id"))
 		}
 		return ok(), err
 	})
@@ -741,6 +740,11 @@ func (s *Server) putNote(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *Server) notesChanged(n store.Note) {
 	s.Bus.Publish("notes_changed", map[string]string{"id": n.ID, "lecture_id": n.LectureID, "course_id": n.CourseID})
+	s.knowledgeChanged()
+}
+
+func (s *Server) noteDeleted(id string) {
+	s.Bus.Publish("notes_changed", map[string]string{"id": id})
 	s.knowledgeChanged()
 }
 

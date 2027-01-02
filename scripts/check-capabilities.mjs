@@ -91,7 +91,8 @@ export async function audit() {
 
 function report({ capabilities }) {
 	const open = capabilities.filter((capability) => capability.effect !== "human");
-	const missing = (surface) => open.filter((capability) => !capability[surface]);
+	const missing = (surface) => open.filter((capability) =>
+		!capability[surface] && !(surface === "external" && (capability.op || capability.daemon)));
 	console.log(`${capabilities.length} capabilities, ${capabilities.length - open.length} for the learner only`);
 	for (const [surface, label] of [["assistant", "resident assistant"], ["external", "external assistants"]]) {
 		const gaps = missing(surface);

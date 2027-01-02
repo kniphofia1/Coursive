@@ -94,12 +94,66 @@
 	{
 		"id": "outline.read",
 		"title": "Read a lecture outline",
-		"effect": "read"
+		"effect": "read",
+		"daemon": true,
+		"input": {
+			"type": "object",
+			"required": [
+				"lecture_id"
+			],
+			"properties": {
+				"lecture_id": {
+					"type": "string"
+				}
+			}
+		}
 	},
 	{
 		"id": "outline.write",
 		"title": "Create or replace a lecture outline",
-		"effect": "reversible"
+		"effect": "reversible",
+		"daemon": true,
+		"input": {
+			"type": "object",
+			"description": "Supply chapters or text. The outline must contain at least one chapter.",
+			"required": [
+				"lecture_id"
+			],
+			"properties": {
+				"lecture_id": {
+					"type": "string"
+				},
+				"text": {
+					"type": "string",
+					"maxLength": 65536,
+					"description": "One MM:SS-MM:SS title per line, used when chapters is empty"
+				},
+				"chapters": {
+					"type": "array",
+					"maxItems": 200,
+					"items": {
+						"type": "object",
+						"required": [
+							"start_sec",
+							"title"
+						],
+						"properties": {
+							"start_sec": {
+								"type": "integer",
+								"minimum": 0
+							},
+							"title": {
+								"type": "string"
+							},
+							"summary": {
+								"type": "string",
+								"description": "Appended to the chapter title on the same line, up to 60 characters in total"
+							}
+						}
+					}
+				}
+			}
+		}
 	},
 	{
 		"id": "bookmark.manage",
@@ -109,7 +163,28 @@
 	{
 		"id": "slides.read",
 		"title": "Look at lecture slides and images",
-		"effect": "read"
+		"effect": "read",
+		"daemon": true,
+		"input": {
+			"type": "object",
+			"required": [
+				"lecture_id"
+			],
+			"properties": {
+				"lecture_id": {
+					"type": "string"
+				},
+				"local_only": {
+					"type": "boolean",
+					"description": "Use the local index without contacting the lecture source"
+				},
+				"at_sec": {
+					"type": "number",
+					"minimum": 0,
+					"description": "Also identify the current slide at this time in seconds"
+				}
+			}
+		}
 	},
 	{
 		"id": "download.read",
@@ -207,12 +282,59 @@
 	{
 		"id": "note.read",
 		"title": "Read notes",
-		"effect": "read"
+		"effect": "read",
+		"daemon": true,
+		"input": {
+			"type": "object",
+			"description": "Read one note by ID or list notes for a course or lecture.",
+			"properties": {
+				"note_id": {
+					"type": "string"
+				},
+				"course_id": {
+					"type": "string"
+				},
+				"lecture_id": {
+					"type": "string"
+				}
+			}
+		}
 	},
 	{
 		"id": "note.write",
 		"title": "Create, edit or pin a note",
-		"effect": "reversible"
+		"effect": "reversible",
+		"daemon": true,
+		"input": {
+			"type": "object",
+			"description": "Create a note with title, body and a course_id or lecture_id. To edit, supply note_id and a title or body. Expected values guard against intervening edits.",
+			"properties": {
+				"note_id": {
+					"type": "string"
+				},
+				"course_id": {
+					"type": "string"
+				},
+				"lecture_id": {
+					"type": "string"
+				},
+				"title": {
+					"type": "string"
+				},
+				"body": {
+					"type": "string",
+					"maxLength": 262144,
+					"description": "Markdown content"
+				},
+				"expected_title": {
+					"type": "string"
+				},
+				"expected_body": {
+					"type": "string",
+					"maxLength": 262144
+				}
+			}
+		}
 	},
 	{
 		"id": "note.delete",
