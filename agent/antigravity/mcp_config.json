@@ -1,8 +1,14 @@
 {
   "mcpServers": {
-    "desk": {
+    "coursive": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/scripts/bridge.mjs"]
+      "args": ["${PLUGIN_ROOT}/scripts/bridge.mjs"],
+      "tools": {
+        "canvas_map": { "eager": true },
+        "list_courses": { "eager": true },
+        "find_capabilities": { "eager": true },
+        "ui_snapshot": { "eager": true }
+      }
     }
   }
 }
