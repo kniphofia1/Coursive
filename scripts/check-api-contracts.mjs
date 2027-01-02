@@ -13,16 +13,18 @@ assert.deepEqual(operations.sort(), contract.operations.toSorted());
 console.log('Canvas contract verified for ' + operations.length + ' canonical operations.');
 
 const host = await read('daemon/internal/bootstrap/control.go');
-const node = await read('agent/src/daemon.mjs');
 const flutter = await read('app/lib/core/api.dart');
+const { registry, errors } = await audit();
+const replace = registry.capabilities.find(c => c.id === 'library.replace');
+assert.equal(replace?.effect, 'human', 'library.replace');
 for (const suffix of ['status', 'preflight', 'start', 'cleanup', 'quiesced']) {
   const route = '/api/upgrade/' + (suffix === 'quiesced' ? '{id}/' : '') + suffix;
-  assert.ok(host.includes((suffix === 'status' ? 'GET ' : 'POST ') + route), route);
-  for (const client of [node, flutter]) {
-    assert.ok(client.includes(suffix === 'quiesced' ? '/quiesced' : route), route);
-  }
+  const operation = (suffix === 'status' ? 'GET ' : 'POST ') + route;
+  assert.ok(host.includes(operation), operation);
+  assert.ok(flutter.includes(suffix === 'quiesced' ? '/quiesced' : route), route);
+  if (suffix === 'quiesced') assert.ok(registry.internal.routes[operation], operation);
+  else if (suffix !== 'status') assert.ok(replace.routes.includes(operation), operation);
 }
 
-const { registry, errors } = await audit();
 assert.deepEqual(errors, [], 'classify these in agent/src/tool-registry/capabilities.json');
 console.log('Capabilities verified: ' + registry.capabilities.length + ' definitions cover every tool, changing route and canvas action.');

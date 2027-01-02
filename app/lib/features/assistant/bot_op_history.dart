@@ -24,7 +24,7 @@ final kOpenTargets = <String, String>{
 };
 
 /// A short label for an operation's chip.
-String appOpLabel(Map<String, dynamic> op) => switch (op['op']) {
+String appOpLabel(Map<String, Object?> op) => switch (op['op']) {
   'open' => l10n.botOpened((kOpenTargets[op['target']] ?? op['target']) as Object),
   'player' => switch (op['action']) {
     'play' => l10n.botResumed,
@@ -40,17 +40,17 @@ abstract final class BotOpHistory {
   static int? _backTab;
   static int? _pushedTab;
   static bool _rootPushed = false;
-  static Map<String, dynamic>? _lastOpen;
+  static Map<String, Object?>? _lastOpen;
 
   static bool get canGoBack => _backTab != null;
 
-  static bool canGoBackFrom(Map<String, dynamic> op) => canGoBack && mapEquals(_target(op), _lastOpen);
+  static bool canGoBackFrom(Map<String, Object?> op) => canGoBack && mapEquals(_target(op), _lastOpen);
 
   /// The operation without what its chip adds.
-  static Map<String, dynamic> _target(Map<String, dynamic> op) =>
+  static Map<String, Object?> _target(Map<String, Object?> op) =>
       Map.of(op)..removeWhere((key, _) => const {'label', 'ran', 'proposal_id'}.contains(key));
 
-  static void beginOpen(Map<String, dynamic> op) {
+  static void beginOpen(Map<String, Object?> op) {
     _lastOpen = _target(op);
     _backTab = ShellNav.current;
     _pushedTab = null;

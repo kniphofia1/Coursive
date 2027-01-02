@@ -23,7 +23,7 @@ const inputOf = (id) => Type.Unsafe(registry.capabilities.find((c) => c.id === i
 const lit = (values) => Type.Union(values.map((v) => Type.Literal(v)));
 
 // Hex values of the app's seed palette (kSeedPalette in app/lib/theme/prefs.dart).
-export const COURSE_COLORS = {
+const COURSE_COLORS = {
 	none: "",
 	blue: "#3F6CB4",
 	teal: "#2E6E6A",
@@ -34,7 +34,7 @@ export const COURSE_COLORS = {
 	violet: "#6E5AA8",
 	graphite: "#5D6670",
 };
-export const DOWNLOAD_KINDS = ["video", "slides", "transcript"];
+const DOWNLOAD_KINDS = ["video", "slides", "transcript"];
 const KIND_LABEL = { video: "视频", slides: "PPT 快照", transcript: "转写", courseware: "课件", parse: "课件解析" };
 const JOB_STATE = {
 	queued: "排队中",

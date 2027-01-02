@@ -45,10 +45,10 @@ abstract final class BotOps {
   static bool get canGoBack => BotOpHistory.canGoBack;
 
   /// Whether [op] opened the page [back] would leave (older chips cannot).
-  static bool canGoBackFrom(Map<String, dynamic> op) => BotOpHistory.canGoBackFrom(op);
+  static bool canGoBackFrom(Map<String, Object?> op) => BotOpHistory.canGoBackFrom(op);
 
   /// Returns what happened. A failure also shows to the learner.
-  static Future<OpOutcome> run(BuildContext context, Map<String, dynamic> op) async {
+  static Future<OpOutcome> run(BuildContext context, Map<String, Object?> op) async {
     OpOutcome failed(String state, String reason) {
       if (context.mounted) showToast(context, reason, kind: ToastKind.warning);
       return (state: state, reason: reason, values: null);
@@ -81,7 +81,7 @@ abstract final class BotOps {
           return failed('failed', l10n.studySelectionChanged);
         }
       case 'prefs':
-        final set = (op['set'] as Map?)?.cast<String, dynamic>();
+        final set = (op['set'] as Map?)?.cast<String, Object?>();
         if (set != null && set.isNotEmpty) context.read<UiPrefs>().applyJson(set);
       case 'settings':
         return _settings(context.read<UiPrefs>(), op) ?? failed('failed', l10n.commonFailed);
@@ -94,9 +94,9 @@ abstract final class BotOps {
   /// Reads the settings named in `read`, or replaces those in `set` and
   /// returns what they were. With `expected`, an undo, a setting that has
   /// another value by now stays and is returned instead.
-  static OpOutcome? _settings(UiPrefs prefs, Map<String, dynamic> op) {
+  static OpOutcome? _settings(UiPrefs prefs, Map<String, Object?> op) {
     final now = prefs.toJson();
-    if (op['read'] case final List keys) {
+    if (op['read'] case final List<Object?> keys) {
       return (state: 'done', reason: '', values: {for (final key in keys) '$key': now[key]});
     }
     final set = (op['set'] as Map).cast<String, Object?>();
@@ -116,7 +116,7 @@ abstract final class BotOps {
     );
   }
 
-  static bool _open(BuildContext context, Map<String, dynamic> op) {
+  static bool _open(BuildContext context, Map<String, Object?> op) {
     final target = '${op['target']}';
     BotOpHistory.beginOpen(op);
     final tab = _tabTargets[target];

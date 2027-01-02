@@ -12,24 +12,24 @@ import '../../l10n/l10n.dart';
 /// docs/specs/0008-assistant-runtime-setup.md.
 class RuntimeStatus {
   RuntimeStatus(this.j);
-  final Map<String, dynamic> j;
-  Map get _node => (j['node'] as Map?) ?? const {};
-  Map get _deps => (j['deps'] as Map?) ?? const {};
-  Map get _install => (j['install'] as Map?) ?? const {};
+  final Map<String, Object?> j;
+  Map<String, Object?> _section(String key) => (j[key] as Map?)?.cast<String, Object?>() ?? const {};
+  Map<String, Object?> get _node => _section('node');
+  Map<String, Object?> get _install => _section('install');
   bool get nodeOk => _node['ok'] == true;
   String get nodeVersion => '${_node['version'] ?? ''}';
   String get nodeSource => '${_node['source'] ?? 'none'}';
-  bool get depsOk => _deps['ok'] == true;
+  bool get depsOk => _section('deps')['ok'] == true;
   String get state => '${_install['state'] ?? 'idle'}';
   String get step => '${_install['step'] ?? ''}';
   double get progress => ((_install['progress'] as num?) ?? 0).toDouble().clamp(0, 1);
   String get error => '${_install['error'] ?? ''}';
-  List<String> get log => ((_install['log'] as List?) ?? const []).map((e) => '$e').toList();
+  List<String> get log => ((_install['log'] as List<Object?>?) ?? const []).map((e) => '$e').toList();
   bool get embedded => j['engine'] == 'webkit';
   bool get ready => (embedded || nodeOk) && depsOk;
   bool get running => state == 'running';
 
-  RuntimeStatus withInstall(Map<String, dynamic> install) => RuntimeStatus({...j, 'install': install});
+  RuntimeStatus withInstall(Map<String, Object?> install) => RuntimeStatus({...j, 'install': install});
 }
 
 /// Offers the one-click install of Node.js and the agent's dependencies and
@@ -39,7 +39,7 @@ class RuntimeSetupCard extends StatefulWidget {
 
   /// Defaults to the app's daemon client and event stream.
   final ApiCall? api;
-  final Stream<Map<String, dynamic>>? events;
+  final Stream<Map<String, Object?>>? events;
 
   @override
   State<RuntimeSetupCard> createState() => _RuntimeSetupCardState();
@@ -49,7 +49,7 @@ class _RuntimeSetupCardState extends State<RuntimeSetupCard> {
   RuntimeStatus? _st;
   Object? _error;
   String _mirror = 'npmmirror';
-  StreamSubscription? _sub;
+  StreamSubscription<Map<String, Object?>>? _sub;
   late final ApiCall _api = widget.api ?? context.read<AppState>().api.call;
 
   @override
@@ -57,8 +57,8 @@ class _RuntimeSetupCardState extends State<RuntimeSetupCard> {
     super.initState();
     _sub = (widget.events ?? context.read<AppState>().events).listen((e) {
       if (!mounted) return;
-      if (e['type'] == 'runtime' && e['data'] is Map && _st != null) {
-        final install = (e['data'] as Map).cast<String, dynamic>();
+      if (e case {'type': 'runtime', 'data': final Map data} when _st != null) {
+        final install = data.cast<String, Object?>();
         setState(() => _st = _st!.withInstall(install));
         if (install['state'] == 'done' || install['state'] == 'failed') _load();
       } else if (e.concerns(const {'agent'})) {
@@ -76,7 +76,7 @@ class _RuntimeSetupCardState extends State<RuntimeSetupCard> {
 
   Future<void> _load() async {
     try {
-      final r = (await _api('GET', '/api/agent/runtime') as Map).cast<String, dynamic>();
+      final r = (await _api('GET', '/api/agent/runtime') as Map).cast<String, Object?>();
       if (mounted) {
         setState(() {
           _st = RuntimeStatus(r);
@@ -90,7 +90,7 @@ class _RuntimeSetupCardState extends State<RuntimeSetupCard> {
 
   Future<void> _install() async {
     try {
-      final r = (await _api('POST', '/api/agent/runtime/install', {'mirror': _mirror}) as Map).cast<String, dynamic>();
+      final r = (await _api('POST', '/api/agent/runtime/install', {'mirror': _mirror}) as Map).cast<String, Object?>();
       if (mounted) setState(() => _st = RuntimeStatus(r));
     } catch (e) {
       if (mounted) setState(() => _error = e);

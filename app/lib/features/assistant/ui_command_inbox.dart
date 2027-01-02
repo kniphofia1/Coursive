@@ -22,7 +22,7 @@ class UiCommandInbox {
   final AppState app;
   final UiViews views;
   final BuildContext context;
-  late final StreamSubscription<Map<String, dynamic>> _events;
+  late final StreamSubscription<Map<String, Object?>> _events;
   final _seen = <String>{};
 
   Future<void> _receive(UiCommandEvent command) async {
@@ -38,7 +38,7 @@ class UiCommandInbox {
       outcome = (state: 'stale', reason: l10n.assistantLearnerBusy, values: null);
     } else {
       try {
-        outcome = await BotOps.run(context, op.cast<String, dynamic>());
+        outcome = await BotOps.run(context, op.cast<String, Object?>());
       } catch (_) {
         outcome = (state: 'failed', reason: l10n.commonFailed, values: null);
       }

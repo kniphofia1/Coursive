@@ -174,12 +174,3 @@ export async function documentParseProgress(canvas, task) {
 	const status = await get(`${canvasPath(canvas)}/media/${encodeURIComponent(task)}`);
 	return { state: status.state, awaitingReview: Boolean(status.review) };
 }
-
-// Owner control API. This client is intentionally outside the model tool list.
-export const upgradeStatus = () => get("/api/upgrade/status");
-export const preflightLibrary = (source) => api("POST", "/api/upgrade/preflight", { source });
-export const importLibrary = (source) => api("POST", "/api/upgrade/start", { source });
-export const quiesced = (operationId, ready = true) =>
-	api("POST", "/api/upgrade/" + encodeURIComponent(operationId) + "/quiesced", { ready });
-export const cleanupLibraryBackup = ({ libraryId, epoch }, confirm) =>
-	api("POST", "/api/upgrade/cleanup", { libraryId, epoch, confirm });

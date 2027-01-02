@@ -13,9 +13,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-export const SHAPES = ["pebble", "mochi", "bean", "circle", "squircle", "capsule", "droplet", "ghost"];
+const SHAPES = ["pebble", "mochi", "bean", "circle", "squircle", "capsule", "droplet", "ghost"];
 // Keys of the app's seed palette (kSeedPalette in app/lib/theme/prefs.dart), in order.
-export const COLORS = ["theme", "blue", "teal", "green", "amber", "red", "rose", "violet", "graphite"];
+const COLORS = ["theme", "blue", "teal", "green", "amber", "red", "rose", "violet", "graphite"];
 const MAX_PROPOSALS = 200;
 const MAX_RUNS = 100;
 export const PROPOSAL_TTL_MS = 7 * 86_400_000;
@@ -29,7 +29,7 @@ async function writePrivate(path, value) {
 	await replaceFile(path, JSON.stringify(value, null, 1));
 }
 
-export const DEFAULT_BOT = Object.freeze({
+const DEFAULT_BOT = Object.freeze({
 	name: "小 C",
 	shape: "mochi",
 	color: "theme",
@@ -373,8 +373,8 @@ export class Bot {
 
 // ---- consolidation ----
 
-export const CONSOLIDATE_IDLE_MS = 2 * 60_000;
-export const CONSOLIDATE_TURNS = 6;
+const CONSOLIDATE_IDLE_MS = 2 * 60_000;
+const CONSOLIDATE_TURNS = 6;
 export const CONSOLIDATE_CALLS = 16;
 export const CONSOLIDATE_TIMEOUT_MS = 3 * 60_000;
 
