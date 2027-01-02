@@ -56,9 +56,9 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
   @override
   final snapshots = <String, StudySnapshot>{};
   @override
-  List<Map<String, dynamic>> turns = [];
+  List<ChatTurn> turns = [];
   @override
-  final copied = <Map<String, dynamic>>[];
+  final copied = <ChatTurn>[];
   @override
   List<String> matches = [];
   @override
@@ -208,7 +208,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
   }
 
   @override
-  Future<void> regenerate(Map<String, dynamic> turn) async {
+  Future<void> regenerate(ChatTurn turn) async {
     if (busy || binding > 0) return;
     final question = '${turn['question'] ?? ''}'.trim();
     if (question.isEmpty) return;
@@ -375,7 +375,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
     // have their own scoped sidecars and can be continued explicitly.
     final data = await api.studyConversation(owner.widget.apiWorkspace, session) as Map;
     if (!mounted) return;
-    final saved = (data['turns'] as List? ?? []).whereType<Map>().map(Map<String, dynamic>.from).toList();
+    final saved = (data['turns'] as List? ?? []).whereType<Map>().map(ChatTurn.from).toList();
     setState(() {
       revision = data['revision'] as int? ?? 0;
       core.store.restore(data);
@@ -406,7 +406,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
     }
   }
 
-  Future<void> _resume(Map<String, dynamic> turn, String job) async {
+  Future<void> _resume(ChatTurn turn, String job) async {
     try {
       await _poll(turn, await api.canvasRun(job) as Map);
     } catch (error) {
@@ -472,7 +472,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         final id = drawerHash('${card.conversationId}/${t['id']}');
         if ([...turns, ...copied].any((e) => e['id'] == id)) continue;
         // Turn-local images are never replayed. Preserve the original sidecar.
-        copied.add({...Map<String, dynamic>.from(t), 'id': id});
+        copied.add({...ChatTurn.from(t), 'id': id});
       }
       if (input.text.isEmpty && draft.isNotEmpty) input.text = draft;
       for (final anchor in card.sources) {
@@ -565,7 +565,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
     search(input.text);
   }
 
-  Future<void> _save(List<Map<String, dynamic>> next) {
+  Future<void> _save(List<ChatTurn> next) {
     draftTimer?.cancel();
     pendingDraft = null;
     final draft = input.text;
@@ -584,12 +584,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
   }
 
   @override
-  Future<void> send({
-    String? preset,
-    String? intent,
-    Map<String, dynamic>? shortcut,
-    Map<String, dynamic>? retryTurn,
-  }) async {
+  Future<void> send({String? preset, String? intent, Map<String, dynamic>? shortcut, ChatTurn? retryTurn}) async {
     if (core.pendingFiles > 0) {
       owner.toast(l10n.attUpload);
       return;
@@ -610,9 +605,10 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
     // Opening the saved session can resume a job while a new question is typed.
     if (!mounted || busy || binding > 0) return;
     if (retryTurn != null && !turns.contains(retryTurn)) return;
-    if (retryTurn != null &&
-        question == retryTurn['question'] &&
-        (retryTurn['state'] == 'error' || retryTurn['result']?['recovery_action'] != null)) {
+    final sameQuestion = retryTurn != null && question == retryTurn['question'];
+    final recovering =
+        sameQuestion && (retryTurn['state'] == 'error' || retryTurn['result']?['recovery_action'] != null);
+    if (recovering) {
       final retry = shortcutRetries[retryTurn['id']];
       intent ??= retry?.intent;
       shortcut ??= retry?.shortcut;
@@ -629,21 +625,21 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         ? ambientFocus
         : retryTurn['ambient_focus'];
     final useVisuals = !digest && visuals;
-    final mode = studyMode == 'handout' && (intent == 'widget' || shortcut?['outputMode'] == 'widget')
-        ? 'handout'
-        : intent == 'hint'
-        ? 'socratic'
-        : intent == 'quiz'
-        ? 'quiz'
-        : intent != null || retryTurn != null
-        ? 'chat'
-        : studyMode;
-    final apply = autoApply && mode == 'propose';
-    if ((studyMode == 'chat' || studyMode == 'socratic') &&
-        (intent == 'widget' || shortcut?['outputMode'] == 'widget')) {
-      return;
-    }
-    final inheriting = retryTurn == null && !digest ? List.of(copied) : <Map<String, dynamic>>[];
+    final wantsWidget = intent == 'widget' || shortcut?['outputMode'] == 'widget';
+    if (wantsWidget && (studyMode == 'chat' || studyMode == 'socratic')) return;
+    const modes = {'chat', 'propose', 'quiz', 'handout', 'socratic'};
+    final savedMode = retryTurn?['result']?['drawer_mode'];
+    final mode = switch (intent) {
+      'hint' => 'socratic',
+      'quiz' => 'quiz',
+      _ when wantsWidget && studyMode == 'handout' => 'handout',
+      null when retryTurn == null => studyMode,
+      null when sameQuestion && savedMode is String && modes.contains(savedMode) => savedMode,
+      _ => 'chat',
+    };
+    // A retry restores the turn's own mode. Unattended edits also need the mode on screen.
+    final apply = autoApply && mode == 'propose' && studyMode == 'propose';
+    final inheriting = retryTurn == null && !digest ? List.of(copied) : <ChatTurn>[];
     final receiptTurn = retryTurn ?? turns.lastOrNull;
     final receipts = {
       for (final a in (receiptTurn?['attachments'] as List? ?? []).whereType<Map>())
@@ -657,14 +653,10 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
       cancelling = false;
       problem = null;
     });
-    Map<String, dynamic>? pending;
+    ChatTurn? pending;
     bool admitted = false;
     try {
-      final reuse =
-          retryTurn != null &&
-          identical(turns.lastOrNull, retryTurn) &&
-          question == retryTurn['question'] &&
-          (retryTurn['state'] == 'error' || retryTurn['result']?['recovery_action'] != null);
+      final reuse = recovering && identical(turns.lastOrNull, retryTurn);
       if (!reuse && !core.store.canAppend(turns, inheriting.length + 1)) {
         throw UserFacingError(l10n.drawerFull);
       }
@@ -707,6 +699,8 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         if (intent == 'digest') 'digest': true,
         'question': question,
         'answer': '',
+        // Only the mode survives a reload. One-shot shortcuts stay local to this drawer.
+        'result': {'drawer_mode': intent == null ? mode : 'chat'},
         'state': interrupted ? 'cancelled' : 'preparing',
         'context_scope': 'selected',
         'chips': archived,
@@ -720,7 +714,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         await _enqueue(() async {
           for (var attempt = 0; ; attempt++) {
             final current = await api.studyConversation(workspace, session) as Map;
-            final updatedTurns = [for (final t in current['turns'] as List) Map<String, dynamic>.from(t as Map), next];
+            final updatedTurns = [for (final t in current['turns'] as List) ChatTurn.from(t as Map), next];
             try {
               final saved = await api.saveStudyConversation(workspace, session, {
                 ...current,
@@ -788,7 +782,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
           'intent': ?intent,
           'shortcut': ?shortcut,
           if (mode == 'handout' || mode == 'socratic') 'skill': mode,
-          if (mode == 'propose' || intent == 'widget' || shortcut?['outputMode'] == 'widget') 'proposal_grant': true,
+          if (mode == 'propose' || wantsWidget) 'proposal_grant': true,
           if (mode == 'quiz') 'quiz_grant': true,
         },
       }) as Map;
@@ -815,7 +809,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         lessonMatches = [];
         searchTicket++;
         anchorTurnId = id;
-        next['result'] = {'run_id': run};
+        next['result']['run_id'] = run;
         next['state'] = 'running';
       });
       scrollToTurn(id);
@@ -859,7 +853,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
     }
   }
 
-  Future<void> _poll(Map<String, dynamic> turn, Map status) async {
+  Future<void> _poll(ChatTurn turn, Map status) async {
     while (mounted) {
       final state = status['state'] ?? 'preparing';
       final live = '${status['answer'] ?? ''}';
@@ -880,7 +874,7 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
         turn.remove('activities');
         turn.addAll({
           'state': state,
-          'result': status,
+          'result': {...status, 'drawer_mode': ?turn['result']?['drawer_mode']},
           'context_key': status['context_key'] ?? '',
           'error': status['error'] ?? '',
         });
