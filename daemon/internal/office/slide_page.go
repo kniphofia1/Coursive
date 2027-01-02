@@ -1,7 +1,6 @@
 package office
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -9,6 +8,13 @@ import (
 	"io"
 	"path"
 	"strings"
+)
+
+const (
+	slideXMLLimit = 8 << 20
+	// A picture over its limit is left out, so it cannot hide the rest of the slide.
+	maxImageBytes      = 16 << 20
+	maxSlideImageBytes = 32 << 20
 )
 
 type SlideShape struct {
@@ -53,16 +59,33 @@ type slideRelation struct {
 	Mode   string `xml:"TargetMode,attr"`
 }
 
-func slideRelations(entries map[string]*zip.File, part string) (map[string]slideRelation, error) {
-	result := map[string]slideRelation{}
-	p := path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")
-	if entries[p] == nil {
-		return result, nil
+type slideDeck struct {
+	*officePackage
+	relations map[string]map[string]slideRelation
+	templates map[string]slideLayout
+}
+
+func newSlideDeck(pkg *officePackage) *slideDeck {
+	return &slideDeck{
+		officePackage: pkg,
+		relations:     make(map[string]map[string]slideRelation),
+		templates:     make(map[string]slideLayout),
 	}
+}
+
+func (d *slideDeck) relationships(part string) (map[string]slideRelation, error) {
+	if rels, ok := d.relations[part]; ok {
+		return rels, nil
+	}
+	p := path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")
+	if d.entries[p] == nil {
+		return nil, nil
+	}
+	result := map[string]slideRelation{}
 	var list struct {
 		Items []slideRelation `xml:"Relationship"`
 	}
-	if e := withXML(entries[p], func(d *xml.Decoder) error { return d.Decode(&list) }); e != nil {
+	if e := d.withXML(p, slideXMLLimit, func(d *xml.Decoder) error { return d.Decode(&list) }); e != nil {
 		return nil, e
 	}
 	for _, rel := range list.Items {
@@ -78,14 +101,13 @@ func slideRelations(entries map[string]*zip.File, part string) (map[string]slide
 			result[rel.ID] = rel
 		}
 	}
+	d.relations[part] = result
 	return result, nil
 }
-func slideItems(ctx context.Context, file *zip.File) ([]slideItem, error) {
+
+func (d *slideDeck) slideItems(ctx context.Context, name string) ([]slideItem, error) {
 	var items []slideItem
-	if file == nil || file.UncompressedSize64 > 8<<20 {
-		return nil, ErrInvalid
-	}
-	e := withXML(file, func(d *xml.Decoder) error {
+	e := d.withXML(name, slideXMLLimit, func(d *xml.Decoder) error {
 		for {
 			if e := ctx.Err(); e != nil {
 				return e
@@ -118,18 +140,21 @@ func slideItems(ctx context.Context, file *zip.File) ([]slideItem, error) {
 // Only package parts are opened. External relationships and active content
 // have no role in rendering a page.
 func ReadSlidePage(ctx context.Context, file io.ReaderAt, size int64, page int) (SlidePage, error) {
-	var out SlidePage
-	z, e := zip.NewReader(file, size)
-	if e != nil || len(z.File) > 20000 {
-		return out, ErrInvalid
+	read, err := openSlides(ctx, file, size)
+	if err != nil {
+		return SlidePage{}, err
 	}
-	entries := map[string]*zip.File{}
-	for _, f := range z.File {
-		if entries[f.Name] != nil {
-			return out, ErrInvalid
-		}
-		entries[f.Name] = f
+	return read(page)
+}
+
+type slideReader func(int) (SlidePage, error)
+
+func openSlides(ctx context.Context, file io.ReaderAt, size int64) (slideReader, error) {
+	pkg, e := openPackage(file, size)
+	if e != nil {
+		return nil, e
 	}
+	deck := newSlideDeck(pkg)
 	pres := "ppt/presentation.xml"
 	var doc struct {
 		IDs []struct {
@@ -138,55 +163,110 @@ func ReadSlidePage(ctx context.Context, file io.ReaderAt, size int64, page int) 
 		} `xml:"sldIdLst>sldId"`
 		Size slideSize `xml:"sldSz"`
 	}
-	if e = withXML(entries[pres], func(d *xml.Decoder) error { return d.Decode(&doc) }); e != nil {
-		return out, e
+	if e = deck.withXML(pres, slideXMLLimit, func(d *xml.Decoder) error { return d.Decode(&doc) }); e != nil {
+		return nil, e
 	}
-	out.Count = len(doc.IDs)
-	if out.Count > 5000 || page < 1 || page > out.Count || doc.Size.W <= 0 || doc.Size.H <= 0 {
-		return out, ErrInvalid
+	if len(doc.IDs) == 0 || len(doc.IDs) > maxPages || !(doc.Size.W > 0 && doc.Size.H > 0) {
+		return nil, ErrInvalid
 	}
-	out.Width, out.Height = doc.Size.W, doc.Size.H
-	rels, e := slideRelations(entries, pres)
+	rels, e := deck.relationships(pres)
 	if e != nil {
-		return out, e
+		return nil, e
 	}
-	id := doc.IDs[page-1].ID
-	if id == "" {
-		id = doc.IDs[page-1].Strict
+	return func(page int) (SlidePage, error) {
+		out := SlidePage{Width: doc.Size.W, Height: doc.Size.H, Count: len(doc.IDs)}
+		if page < 1 || page > out.Count {
+			return out, ErrInvalid
+		}
+		id := doc.IDs[page-1].ID
+		if id == "" {
+			id = doc.IDs[page-1].Strict
+		}
+		slide := rels[id]
+		if !strings.HasSuffix(slide.Kind, "/slide") {
+			return out, ErrInvalid
+		}
+		return deck.readSlide(ctx, slide.Target, out)
+	}, nil
+}
+
+// Keep only shared placeholder geometry. Slide text and images are released
+// after rendering each page.
+type slideFrame struct {
+	offset slidePoint
+	size   slideSize
+}
+
+type slideLayout map[string]slideFrame
+
+func (l slideLayout) frame(i slideItem) slideFrame {
+	key := i.Placeholder
+	if f, ok := l[key.Index+"|"+key.Type]; ok {
+		return f
 	}
-	slide := rels[id]
-	if !strings.HasSuffix(slide.Kind, "/slide") {
-		return out, ErrInvalid
-	}
-	children, e := slideRelations(entries, slide.Target)
-	if e != nil {
-		return out, e
-	}
-	layout := map[string]slideItem{}
-	for _, r := range children {
-		if strings.HasSuffix(r.Kind, "/slideLayout") {
-			items, e := slideItems(ctx, entries[r.Target])
-			if e != nil {
-				return out, e
+	return l[key.Index]
+}
+
+func (d *slideDeck) layout(ctx context.Context, rels map[string]slideRelation, kind string) (slideLayout, error) {
+	var target string
+	for _, rel := range rels {
+		if strings.HasSuffix(rel.Kind, kind) {
+			if target != "" {
+				return nil, ErrInvalid
 			}
-			for _, i := range items {
-				layout[i.Placeholder.Index+"|"+i.Placeholder.Type] = i
-				layout[i.Placeholder.Index] = i
-			}
+			target = rel.Target
 		}
 	}
-	items, e := slideItems(ctx, entries[slide.Target])
+	if target == "" || d.templates[target] != nil {
+		return d.templates[target], nil
+	}
+	var master slideLayout
+	if kind == "/slideLayout" {
+		children, err := d.relationships(target)
+		if err != nil {
+			return nil, err
+		}
+		master, err = d.layout(ctx, children, "/slideMaster")
+		if err != nil {
+			return nil, err
+		}
+	}
+	items, err := d.slideItems(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	layout := slideLayout{}
+	for _, i := range items {
+		f := slideFrame{i.Offset, i.Size}
+		if f.size.W == 0 && master != nil {
+			f = master.frame(i)
+		}
+		layout[i.Placeholder.Index+"|"+i.Placeholder.Type] = f
+		layout[i.Placeholder.Index] = f
+	}
+	d.templates[target] = layout
+	return layout, nil
+}
+
+func (d *slideDeck) readSlide(ctx context.Context, target string, out SlidePage) (SlidePage, error) {
+	children, e := d.relationships(target)
 	if e != nil {
 		return out, e
 	}
+	layout, e := d.layout(ctx, children, "/slideLayout")
+	if e != nil {
+		return out, e
+	}
+	items, e := d.slideItems(ctx, target)
+	if e != nil {
+		return out, e
+	}
+	var textBytes int
 	var imageBytes uint64
 	for _, i := range items {
 		if i.Size.W == 0 {
-			shape, ok := layout[i.Placeholder.Index+"|"+i.Placeholder.Type]
-			if !ok {
-				shape = layout[i.Placeholder.Index]
-			}
-			i.Size, i.Offset = shape.Size, shape.Offset
+			frame := layout.frame(i)
+			i.Size, i.Offset = frame.size, frame.offset
 		}
 		shape := SlideShape{X: i.Offset.X / out.Width, Y: i.Offset.Y / out.Height, W: i.Size.W / out.Width, H: i.Size.H / out.Height}
 		var content strings.Builder
@@ -198,27 +278,27 @@ func ReadSlidePage(ctx context.Context, file io.ReaderAt, size int64, page int) 
 				appendText(&content, r.Text)
 			}
 		}
+		textBytes += content.Len()
+		if textBytes > MaxText {
+			return out, ErrInvalid
+		}
 		shape.Text = content.String()
 		if out.Title == "" && (i.Placeholder.Type == "title" || i.Placeholder.Type == "ctrTitle") {
 			out.Title = shape.Text
 		}
 		if rel := children[i.Blip.ID]; i.Blip.ID != "" && strings.HasSuffix(rel.Kind, "/image") {
-			f := entries[rel.Target]
-			if f == nil || f.UncompressedSize64 > 8<<20 {
-				return out, ErrInvalid
-			}
-			imageBytes += f.UncompressedSize64
-			if imageBytes > 32<<20 {
-				return out, ErrInvalid
-			}
-			rc, e := f.Open()
-			if e != nil {
-				return out, e
-			}
-			shape.Image, e = io.ReadAll(io.LimitReader(rc, 8<<20))
-			rc.Close()
-			if e != nil {
-				return out, e
+			f := d.entries[rel.Target]
+			if f != nil && f.UncompressedSize64 <= maxImageBytes && imageBytes+f.UncompressedSize64 <= maxSlideImageBytes {
+				imageBytes += f.UncompressedSize64
+				rc, e := d.openEntry(rel.Target)
+				if e != nil {
+					return out, e
+				}
+				shape.Image, e = io.ReadAll(io.LimitReader(rc, maxImageBytes))
+				rc.Close()
+				if e != nil {
+					return out, e
+				}
 			}
 		}
 		out.Shapes = append(out.Shapes, shape)
@@ -230,24 +310,38 @@ func ReadSlidePage(ctx context.Context, file io.ReaderAt, size int64, page int) 
 // slide streams. MS-PPT sections 2.4.14.3 and 2.7.1 define the text references
 // and the master-unit rectangle of each visible shape.
 func ReadBinarySlidePage(ctx context.Context, file io.ReaderAt, size int64, page int) (SlidePage, error) {
-	var result SlidePage
+	read, err := openBinarySlides(ctx, file, size)
+	if err != nil {
+		return SlidePage{}, err
+	}
+	return read(page)
+}
+
+func openBinarySlides(ctx context.Context, file io.ReaderAt, size int64) (slideReader, error) {
+	if size <= 0 || size > maxSourceBytes {
+		return nil, ErrInvalid
+	}
 	streams := map[string][]byte{"powerpoint document": nil, "current user": nil, "pictures": nil}
 	if e := readCompound(ctx, io.NewSectionReader(file, 0, size), streams); e != nil {
-		return result, e
+		return nil, e
 	}
 	doc := streams["powerpoint document"]
+	var read slideReader
 	e := currentPowerPoint(ctx, doc, streams["current user"], func(current pptRecord, offsets map[uint32]int) error {
-		var list, slide []byte
-		var outlines []string
+		var list []byte
+		var width, height float64
 		var pictureOffsets []uint32
 		visit := func(r pptRecord) error {
 			switch {
 			case r.kind == 1001 && len(r.body) >= 8:
-				result.Width = float64(little.Uint32(r.body))
-				result.Height = float64(little.Uint32(r.body[4:]))
+				width = float64(little.Uint32(r.body))
+				height = float64(little.Uint32(r.body[4:]))
 			case r.kind == 4080 && r.instance == 0:
 				list = r.body
 			case r.kind == 0xf007 && len(r.body) >= 32:
+				if len(pictureOffsets) >= 20000 {
+					return ErrInvalid
+				}
 				pictureOffsets = append(pictureOffsets, little.Uint32(r.body[28:]))
 			}
 			return nil
@@ -255,116 +349,157 @@ func ReadBinarySlidePage(ctx context.Context, file io.ReaderAt, size int64, page
 		if e := walkPPTRecords(ctx, current.body, 0, visit); e != nil {
 			return e
 		}
-		if result.Width <= 0 || result.Height <= 0 || page < 1 {
+		if width <= 0 || height <= 0 {
 			return ErrInvalid
 		}
+		// Index the current revision once. Each page only visits its own outline.
+		var starts []int
 		for pos := 0; pos < len(list); {
-			r, next, e := pptAt(list, pos)
-			if e != nil {
-				return e
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			pos = next
+			r, next, err := pptAt(list, pos)
+			if err != nil {
+				return err
+			}
 			if r.kind == 1011 {
-				result.Count++
-				if result.Count > 5000 || len(r.body) < 4 {
+				if len(starts) >= maxPages || len(r.body) < 4 {
 					return ErrInvalid
 				}
-				if result.Count == page {
-					offset, ok := offsets[little.Uint32(r.body)]
-					s, _, e := pptAt(doc, offset)
-					if !ok || e != nil || s.kind != 1006 {
-						return ErrInvalid
-					}
-					slide = s.body
+				starts = append(starts, pos)
+			}
+			pos = next
+		}
+		count := len(starts)
+		starts = append(starts, len(list))
+		read = func(page int) (SlidePage, error) {
+			result := SlidePage{Count: count, Width: width, Height: height}
+			if page < 1 || page > count {
+				return result, ErrInvalid
+			}
+			entry, pos, err := pptAt(list, starts[page-1])
+			if err != nil {
+				return result, err
+			}
+			offset, ok := offsets[little.Uint32(entry.body)]
+			slide, _, err := pptAt(doc, offset)
+			if !ok || err != nil || slide.kind != 1006 {
+				return result, ErrInvalid
+			}
+			var outlines []string
+			var text strings.Builder
+			var start int
+			for pos < starts[page] {
+				r, next, err := pptAt(list, pos)
+				if err != nil {
+					return result, err
 				}
-			} else if result.Count == page {
+				pos = next
 				if r.kind == 3999 {
+					if len(outlines) >= 2048 {
+						return result, ErrInvalid
+					}
 					outlines = append(outlines, "")
+					start = text.Len()
 				}
 				if len(outlines) > 0 && (r.kind == 4000 || r.kind == 4008) {
-					var b strings.Builder
-					writePPTText(r, &b)
-					outlines[len(outlines)-1] += b.String()
+					writePPTText(r, &text)
+					outlines[len(outlines)-1] = text.String()[start:]
 				}
 			}
+			err = readBinaryShapes(ctx, slide.body, streams["pictures"], pictureOffsets, outlines, &result)
+			if err == nil && len(result.Shapes) == 0 && text.Len() > 0 {
+				result.Shapes = []SlideShape{{X: .05, Y: .05, W: .9, H: .9, Text: strings.TrimSpace(text.String())}}
+			}
+			return result, err
 		}
-		if slide == nil {
+		return nil
+	})
+	return read, e
+}
+
+func readBinaryShapes(ctx context.Context, slide, pictures []byte, pictureOffsets []uint32, outlines []string, result *SlidePage) error {
+	var textBytes, imageBytes int
+	return walkPPTRecords(ctx, slide, 0, func(r pptRecord) error {
+		if r.kind != 0xf004 {
+			return nil
+		}
+		if len(result.Shapes) >= 2048 {
 			return ErrInvalid
 		}
-		return walkPPTRecords(ctx, slide, 0, func(r pptRecord) error {
-			if r.kind != 0xf004 {
-				return nil
-			}
-			if len(result.Shapes) >= 2048 {
-				return ErrInvalid
-			}
-			var shape SlideShape
-			var body strings.Builder
-			e := walkPPTRecords(ctx, r.body, 0, func(atom pptRecord) error {
-				raw := atom.body
-				switch atom.kind {
-				case 0xf010:
-					var q [4]float64
-					switch len(raw) {
-					case 8:
-						for i := range q {
-							q[i] = float64(int16(little.Uint16(raw[2*i:])))
-						}
-					case 16:
-						for i := range q {
-							q[i] = float64(int32(little.Uint32(raw[4*i:])))
-						}
-					default:
-						return ErrInvalid
+		var shape SlideShape
+		var body strings.Builder
+		e := walkPPTRecords(ctx, r.body, 0, func(atom pptRecord) error {
+			raw := atom.body
+			switch atom.kind {
+			case 0xf010:
+				var q [4]float64
+				switch len(raw) {
+				case 8:
+					for i := range q {
+						q[i] = float64(int16(little.Uint16(raw[2*i:])))
 					}
-					shape.X, shape.Y = q[1]/result.Width, q[0]/result.Height
-					shape.W, shape.H = (q[2]-q[1])/result.Width, (q[3]-q[0])/result.Height
-				case 3998:
-					if len(raw) < 4 {
-						return ErrInvalid
+				case 16:
+					for i := range q {
+						q[i] = float64(int32(little.Uint32(raw[4*i:])))
 					}
-					idx := little.Uint32(raw)
-					if uint64(idx) < uint64(len(outlines)) {
-						appendText(&body, outlines[idx])
+				default:
+					return ErrInvalid
+				}
+				shape.X, shape.Y = q[1]/result.Width, q[0]/result.Height
+				shape.W, shape.H = (q[2]-q[1])/result.Width, (q[3]-q[0])/result.Height
+			case 3998:
+				if len(raw) < 4 {
+					return ErrInvalid
+				}
+				idx := little.Uint32(raw)
+				if uint64(idx) < uint64(len(outlines)) {
+					appendText(&body, outlines[idx])
+				}
+			case 4000, 4008:
+				writePPTText(atom, &body)
+			case 0xf00b:
+				for i := 0; i < int(atom.instance) && i*6+6 <= len(raw); i++ {
+					prop := raw[i*6:]
+					if little.Uint16(prop)&0x3fff != 0x104 {
+						continue
 					}
-				case 4000, 4008:
-					writePPTText(atom, &body)
-				case 0xf00b:
-					for i := 0; i < int(atom.instance) && i*6+6 <= len(raw); i++ {
-						prop := raw[i*6:]
-						if little.Uint16(prop)&0x3fff != 0x104 {
-							continue
-						}
-						index := little.Uint32(prop[2:])
-						if index < 1 || uint64(index) > uint64(len(pictureOffsets)) {
-							continue
-						}
-						img, _, e := pptAt(streams["pictures"], int(pictureOffsets[index-1]))
-						if e != nil || len(img.body) > 8<<20 {
-							continue
-						}
-						header := img.body[:min(65, len(img.body))]
-						for _, sig := range [][]byte{{0xff, 0xd8, 0xff}, {0x89, 'P', 'N', 'G', 13, 10, 26, 10}} {
-							if at := bytes.Index(header, sig); at >= 0 {
-								shape.Image = img.body[at:]
-								break
-							}
+					index := little.Uint32(prop[2:])
+					if index < 1 || uint64(index) > uint64(len(pictureOffsets)) {
+						continue
+					}
+					img, _, e := pptAt(pictures, int(pictureOffsets[index-1]))
+					if e != nil || len(img.body) > maxImageBytes {
+						continue
+					}
+					header := img.body[:min(65, len(img.body))]
+					for _, sig := range [][]byte{{0xff, 0xd8, 0xff}, {0x89, 'P', 'N', 'G', 13, 10, 26, 10}} {
+						if at := bytes.Index(header, sig); at >= 0 {
+							shape.Image = img.body[at:]
+							break
 						}
 					}
 				}
-				return nil
-			})
-			if e != nil {
-				return e
-			}
-			shape.Text = strings.TrimSpace(body.String())
-			if shape.Text != "" || len(shape.Image) > 0 {
-				result.Shapes = append(result.Shapes, shape)
 			}
 			return nil
 		})
+		if e != nil {
+			return e
+		}
+		textBytes += body.Len()
+		if textBytes > MaxText {
+			return ErrInvalid
+		}
+		if imageBytes+len(shape.Image) > maxSlideImageBytes {
+			shape.Image = nil
+		}
+		imageBytes += len(shape.Image)
+		shape.Text = strings.TrimSpace(body.String())
+		if shape.Text != "" || len(shape.Image) > 0 {
+			result.Shapes = append(result.Shapes, shape)
+		}
+		return nil
 	})
-	return result, e
 }
 func walkPPTRecords(ctx context.Context, data []byte, depth int, visit func(pptRecord) error) error {
 	if depth > 48 {

@@ -9,77 +9,20 @@ import (
 	"image/png"
 	"io"
 	"math"
-	"os"
 	"path"
-	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf16"
 
 	"github.com/walkerkiller/coursive/daemon/internal/office"
-	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/basicfont"
-	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
-func isSlides(name string) bool {
-	ext := strings.ToLower(path.Ext(name))
-	return ext == ".ppt" || ext == ".pptx"
-}
-
 // PagedDocument reports whether cards show the file page by page.
 func PagedDocument(name string) bool {
-	return isSlides(name) || strings.EqualFold(path.Ext(name), ".pdf")
-}
-
-// renderDocumentPage renders one page of the checked original f into output.
-func (l *Service) renderDocumentPage(ctx context.Context, name, output string, page int, f *os.File) (StudyPDFPage, error) {
-	if !isSlides(name) {
-		return l.renderPage(ctx, "", output, page, f)
-	}
-	var out StudyPDFPage
-	st, err := f.Stat()
-	if err != nil {
-		return out, err
-	}
-	p, err := RenderSlidePage(ctx, f, st.Size(), page, strings.EqualFold(path.Ext(name), ".ppt"))
-	if err != nil {
-		return out, err
-	}
-	out = StudyPDFPage{File: "page-" + strconv.Itoa(page) + ".png", Width: p.Width, Height: p.Height, Text: p.Text, Count: p.Count, Boxes: p.Boxes}
-	out.NormalizeBoxes()
-	return out, vault.WriteInput(output, out.File, p.PNG)
-}
-
-// slideCard turns card into a paged document when its first slide can be drawn.
-// Otherwise the caller keeps the text it extracted.
-func (l *Service) slideCard(ctx context.Context, card *StudyObject, name string, f *os.File) bool {
-	if !isSlides(name) {
-		return false
-	}
-	temp, err := os.MkdirTemp("", "coursive-slides-")
-	if err != nil {
-		return false
-	}
-	defer os.RemoveAll(temp)
-	page, err := l.renderDocumentPage(ctx, name, temp, 1, f)
-	if err != nil {
-		return false
-	}
-	card.show(page)
-	return true
-}
-
-// show fills a paged card with its first page. The image is rendered on demand.
-func (o *StudyObject) show(page StudyPDFPage) {
-	o.Type, o.Path, o.Text = "pdfdoc", "", page.Text
-	o.Page, o.PageCount, o.TextBoxes = 1, page.Count, page.Boxes
-	o.PageAspect = float64(page.Width) / float64(page.Height)
-	o.W, o.H = 600, 600/o.PageAspect+86
+	ext := path.Ext(name)
+	return office.Supported(ext) || strings.EqualFold(ext, ".pdf")
 }
 
 // RenderSlidePage draws the text and pictures of one slide at their positions.
@@ -139,48 +82,12 @@ func RenderSlidePage(ctx context.Context, file io.ReaderAt, size int64, page int
 	return out, nil
 }
 
-// The first readable system font with Chinese glyphs.
-var textFont = sync.OnceValue(func() *opentype.Font {
-	for _, file := range []string{
-		"/System/Library/Fonts/PingFang.ttc",
-		"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-		"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-		"/system/fonts/NotoSansCJK-Regular.ttc",
-		"/system/fonts/HarmonyOS_Sans_SC.ttf",
-		"C:/Windows/Fonts/msyh.ttc",
-	} {
-		b, e := os.ReadFile(filepath.FromSlash(file))
-		if e != nil {
-			continue
-		}
-		collection, e := opentype.ParseCollection(b)
-		if e != nil {
-			continue
-		}
-		f, e := collection.Font(0)
-		if e == nil {
-			return f
-		}
-	}
-	return nil
-})
-
-func textFace(size float64) font.Face {
-	if f := textFont(); f != nil {
-		face, e := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72})
-		if e == nil {
-			return face
-		}
-	}
-	return basicfont.Face7x13
-}
-
 // DrawText wraps body inside area and drops the lines that do not fit.
 func DrawText(dst *image.RGBA, area image.Rectangle, body string, size float64) {
 	if area.Empty() {
 		return
 	}
-	face := textFace(size)
+	face := office.TextFace(size)
 	defer face.Close()
 	d := font.Drawer{Dst: dst.SubImage(area).(*image.RGBA), Src: image.NewUniform(color.RGBA{30, 34, 38, 255}), Face: face}
 	step := face.Metrics().Height.Ceil() + 2

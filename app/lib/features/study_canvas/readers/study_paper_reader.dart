@@ -533,8 +533,7 @@ class PdfTextSurface extends StatefulWidget {
   final Widget Function(SelectionContext selection, Offset global, VoidCallback dismiss) toolbar;
   final void Function(bool empty) unavailable;
 
-  /// Takes the dragged area of a page without a text layer, as two opposite
-  /// global corners.
+  /// A drag that starts away from text frames a region in global coordinates.
   final void Function(Offset from, Offset to)? onFrame;
   @override
   State<PdfTextSurface> createState() => _PdfTextSurfaceState();
@@ -559,6 +558,7 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
   PdfTextGeometry? _geometry;
   SelectionContext? _value;
   Rect? _frame;
+  bool _framing = false;
   bool _ended = false;
 
   void _cancel() {
@@ -586,6 +586,8 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
       final page = _geometry ?? await widget.load();
       if (!mounted || epoch != _epoch) return;
       _geometry = page;
+      final box = context.findRenderObject() as RenderBox;
+      _framing = widget.onFrame != null && page._nearest(p, box.size, initial: true) == null;
       _update();
     } catch (_) {
       if (mounted && epoch == _epoch) widget.unavailable(false);
@@ -597,7 +599,7 @@ class _PdfTextSurfaceState extends State<PdfTextSurface> {
     final geometry = _geometry;
     if (geometry == null || _from == null) return;
     final box = context.findRenderObject() as RenderBox;
-    if (widget.onFrame case final onFrame? when geometry.isEmpty) return _drawFrame(box, onFrame);
+    if (widget.onFrame case final onFrame? when _framing) return _drawFrame(box, onFrame);
     final selection = geometry.select(widget.cardId, widget.page, box.size, _from!, _to!);
     final before = _value?.toJson()['utf16_range'] as List<int>?;
     final after = selection?.toJson()['utf16_range'] as List<int>?;

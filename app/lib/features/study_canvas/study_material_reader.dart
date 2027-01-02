@@ -685,7 +685,7 @@ class MaterialReaderController extends MaterialReaderBase
     fit: StackFit.expand,
     children: [
       const ColoredBox(color: Colors.white),
-      _filePreview(card),
+      CanvasPageImage(key: ValueKey('pdf-page/${card.id}/${card.path}'), owner: canvasScope, card: card),
       if (card.pageAspect > 0 && canvasScope.tools.activeTool == StudyTool.select)
         Center(
           child: AspectRatio(aspectRatio: card.pageAspect, child: pdfTextLayer(card, math.max(1, card.page))),

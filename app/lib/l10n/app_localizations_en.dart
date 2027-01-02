@@ -550,6 +550,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not reach the background service. Make sure Coursive is running and try again.';
 
   @override
+  String get studyOfficePreview => 'Drawing the page preview…';
+
+  @override
   String get studyCheckFile => 'Check the file format and read permission and try again.';
 
   @override
@@ -6261,7 +6264,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get coursewareReadParsed => '阅读解析结果';
 
   @override
-  String get coursewareOpenOriginal => '打开原文件';
+  String get coursewareOpenOriginal => 'Open original file';
 
   @override
   String get coursewareReparse => '重新解析';

@@ -396,7 +396,7 @@ StudyCard combineCard(StudyCard local, StudyCard base, StudyCard incoming) {
   final l = cardRow(local), b = cardRow(base), r = cardRow(incoming);
   // Left and width describe one frame. Mixing them would draw a third one.
   const frame = {'x', 'y', 'w', 'h', 'expanded_h', 'collapsed'};
-  bool moved(Map<String, dynamic> row) => frame.any((key) => !sameJson(row[key], b[key]));
+  bool moved(Map<String, Object?> row) => frame.any((key) => !sameJson(row[key], b[key]));
   if (moved(l) && moved(r) && frame.any((key) => !sameJson(l[key], r[key]))) throw const MergeOverlap();
   for (final key in {...l.keys, ...b.keys, ...r.keys}) {
     if (sameJson(r[key], b[key]) || sameJson(l[key], r[key])) continue;

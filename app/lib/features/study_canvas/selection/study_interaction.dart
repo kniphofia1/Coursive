@@ -270,7 +270,8 @@ mixin StudyInteraction on EditingBase {
   bool get hasSelectedImage => document!.cards.any(
     (card) =>
         selection.contains(card.id) &&
-        (card.type == 'image' || (const {'pdf', 'pdfdoc'}.contains(card.type) && card.text.trim().isEmpty)),
+        // A frame can cover a figure even when another part of the slide has text.
+        (card.type == 'image' || (cropOnly && card.officeSource) || (card.pdfSheet && card.text.trim().isEmpty)),
   );
 
   /// What the selection binds, one entry per source, as the composer names it.

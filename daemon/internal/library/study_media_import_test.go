@@ -86,8 +86,11 @@ func TestNotebookOfficeAndTranscriptKeepOriginal(t *testing.T) {
 		o := out.Objects[0]
 		if isOffice {
 			data, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + o.Source))
-			if err != nil || !bytes.Equal(data, input) || o.Generation != "office-original" {
+			if err != nil || !bytes.Equal(data, input) {
 				t.Fatal(name, "original was not preserved", err)
+			}
+			if o.Type != "pdfdoc" || o.Generation != "" || o.Page != 1 || o.PageCount < 1 || o.PageAspect <= 0 || len(o.TextBoxes) == 0 {
+				t.Fatalf("%s: expected a selectable Word page, got %+v", name, o)
 			}
 		}
 		if !strings.Contains(o.Text, want) {
@@ -136,15 +139,27 @@ func TestNotebookSlidesBecomePages(t *testing.T) {
 			t.Fatal(name, err)
 		}
 		o := out.Objects[0]
-		if o.Type != "pdfdoc" || o.Page != 1 || o.PageCount < 2 || o.PageAspect <= 1 || !strings.Contains(o.Text, "进程调度：PCB") {
+		if o.Type != "pdfdoc" || o.Page != 1 || o.PageCount < 2 || o.PageAspect <= 1 || len(o.TextBoxes) == 0 || !strings.Contains(o.Text, "进程调度：PCB") {
 			t.Fatalf("%s: %+v", name, o)
 		}
 		if kept, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + o.Source)); err != nil || !bytes.Equal(kept, input) {
 			t.Fatal(name, "original was not preserved", err)
 		}
+		cache := canvas.StudyPDFCacheDir(boardDir(t, l, n.ID), o.Source)
+		suffix := "-" + canvas.StudyHash(string(input))[:12] + ".png"
 		page, err := l.NotebookPDFPage(t.Context(), n.ID, o.Source, 2)
-		if err != nil || !strings.Contains(page.Text, "内存管理：TLB") || page.Width < 1 {
+		if err != nil || !strings.Contains(page.Text, "内存管理：TLB") || page.Width < 1 || len(page.Boxes) == 0 || page.File != cache+"/page-2"+suffix {
 			t.Fatal(name, page, err)
+		}
+		drawn, err := os.Stat(l.Abs(page.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := l.NotebookPDFPage(t.Context(), n.ID, o.Source, 2); err != nil || again.File != page.File {
+			t.Fatal(name, again, err)
+		}
+		if kept, err := os.Stat(l.Abs(page.File)); err != nil || !os.SameFile(drawn, kept) {
+			t.Fatalf("%s: an unchanged page was drawn twice: %v", name, err)
 		}
 		d, err := l.NotebookCanvas(t.Context(), n.ID, nil)
 		if err != nil {

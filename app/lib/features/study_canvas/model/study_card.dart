@@ -15,8 +15,12 @@ class StudyLayer {
   String name;
   bool visible, locked;
   StudyLayer copy() => StudyLayer(id, name, visible: visible, locked: locked);
-  Map<String, dynamic> json() => {'id': id, 'name': name, 'visible': visible, 'locked': locked};
+  Map<String, Object> json() => {'id': id, 'name': name, 'visible': visible, 'locked': locked};
 }
+
+final _officeFile = RegExp(r'\.(?:pptx?|docx?)$', caseSensitive: false);
+
+bool isOfficeFile(String name) => _officeFile.hasMatch(name);
 
 class StudyCard {
   StudyCard({
@@ -228,19 +232,24 @@ class StudyCard {
   bool get onCanvas => !hiddenBySection && (type != 'conversation' || canvasAside);
   bool get duplicable => type != 'lecture' && type != 'conversation';
 
-  /// Slides are drawn page by page in the daemon. Only a real PDF opens in the
-  /// native viewer, which also owns its ink.
-  bool get slides => (type == 'pdfdoc' || type == 'pdf') && RegExp(r'\.pptx?$', caseSensitive: false).hasMatch(source);
+  /// Office pages and their text boxes come from the daemon. The original
+  /// stays available to the system handler and cannot be opened by PDFDock.
+  bool get officeSource => pdfSheet && isOfficeFile(source);
 
   /// Fills the card from a page the daemon rendered.
   void showPage(Map page) {
+    final count = page['count'];
+    if (count is int && count > 0) {
+      pageCount = count;
+      if (this.page > count) this.page = count;
+    }
     path = page['file'] as String;
     text = page['text'] as String;
     textBoxes = (page['boxes'] as List? ?? const []).cast<Map>();
     pageAspect = (page['width'] as num) / (page['height'] as num);
   }
 
-  bool get nativePdf => type == 'pdfdoc' && !slides;
+  bool get nativePdf => type == 'pdfdoc' && !officeSource;
   bool get readerCard => generated || markdownReader;
   bool get pdfSheet => type == 'pdf' || type == 'pdfdoc';
   bool get readingSurface => readerCard || canvasAside || type == 'text' || pdfSheet;
@@ -379,7 +388,7 @@ class StudyCard {
     return fields();
   }
 
-  Map<String, dynamic> fields() {
+  Map<String, Object?> fields() {
     final frame = collapsed && unfoldedLayoutWidth != null ? withLayoutWidth(unfoldedLayoutWidth!) : rect;
     return {
       'id': id,
@@ -455,7 +464,7 @@ class PdfOrigin {
     _ => null,
   };
 
-  Map<String, dynamic> json() => {
+  Map<String, Object> json() => {
     'objectId': cardId,
     'spaceId': ?spaceId,
     'materialId': ?materialId,
@@ -478,12 +487,7 @@ class StudyOrigin {
           (m['forked_at'] as num? ?? 0).toInt(),
         )
       : null;
-  Map<String, dynamic> json() => {
-    'canvas_id': canvasId,
-    'card_id': cardId,
-    'revision': revision,
-    'forked_at': forkedAt,
-  };
+  Map<String, Object> json() => {'canvas_id': canvasId, 'card_id': cardId, 'revision': revision, 'forked_at': forkedAt};
 }
 
 enum StudySelectionKind { ink, text, document, video, other }
@@ -596,7 +600,7 @@ int writtenFormat({
 
 // Rect width and height subtract two world coordinates. A rotation at a
 // limit can turn 24 into 23.99999999999997. Keep larger errors observable.
-Map<String, dynamic> cardRow(StudyCard card) {
+Map<String, Object?> cardRow(StudyCard card) {
   final row = card.json();
   for (final key in const ['w', 'h']) {
     final size = row[key] as double;

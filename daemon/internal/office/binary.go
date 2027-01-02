@@ -70,11 +70,11 @@ func utf16Text(data []byte) string {
 func normalizeControls(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
-		case '\r', '\v', '\f':
+		case '\r', '\v':
 			return '\n'
 		case 7:
 			return '\t'
-		case '\n', '\t':
+		case '\n', '\t', '\f':
 			return r
 		default:
 			if r < 32 {
@@ -114,7 +114,7 @@ func readWord97(streams map[string][]byte, out *strings.Builder) error {
 	mainChars := int(little.Uint32(word[pos+3*4:]))
 	clx := fc + 2 + 33*8
 	start, size := int(little.Uint32(word[clx:])), int(little.Uint32(word[clx+4:]))
-	if start > len(table) || size > len(table)-start {
+	if start < 0 || size < 0 || start > len(table) || size > len(table)-start {
 		return ErrInvalid
 	}
 	data := table[start : start+size]
@@ -140,7 +140,7 @@ func readWord97(streams map[string][]byte, out *strings.Builder) error {
 	for i := 0; i < count && out.Len() < MaxText; i++ {
 		first := int(little.Uint32(pieces[4*i:]))
 		last := int(little.Uint32(pieces[4*i+4:]))
-		if last < first {
+		if first < 0 || last < first {
 			return ErrInvalid
 		}
 		if first >= mainChars {
@@ -335,13 +335,17 @@ func walkSlide(data []byte, out *strings.Builder, depth int) error {
 }
 
 func writePPTText(rec pptRecord, out *strings.Builder) {
+	remaining := MaxText - out.Len()
+	if remaining <= 0 {
+		return
+	}
 	var text string
 	switch rec.kind {
 	case 4000:
-		text = utf16Text(rec.body)
+		text = utf16Text(rec.body[:min(len(rec.body), 2*(remaining+1))])
 	case 4008:
 		var decoded strings.Builder
-		for _, b := range rec.body {
+		for _, b := range rec.body[:min(len(rec.body), remaining)] {
 			decoded.WriteRune(rune(b))
 		}
 		text = decoded.String()

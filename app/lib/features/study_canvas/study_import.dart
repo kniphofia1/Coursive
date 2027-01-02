@@ -16,6 +16,7 @@ import '../../core/open_path.dart' show libraryOriginal, openStudyOriginal, reve
 import '../../core/platform_drop_target.dart';
 import '../../core/study_reference.dart';
 import '../../l10n/l10n.dart';
+import '../../theme/tokens.dart';
 import '../../widgets/states.dart';
 import 'model/study_document.dart';
 import 'scope/canvas_config.dart';
@@ -351,11 +352,18 @@ class ImportExportService extends ImportExportBase with StudySelectionExport, Ca
       );
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg),
       child: ValueListenableBuilder<double?>(
         valueListenable: progress,
         builder: (_, value, _) => Center(
-          child: LinearProgressIndicator(value: value == 1 ? null : value, semanticsLabel: l10n.studyImporting),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: Space.sm,
+            children: [
+              if (value == 1 && isOfficeFile(card.title)) Text(l10n.studyOfficePreview),
+              LinearProgressIndicator(value: value == 1 ? null : value, semanticsLabel: l10n.studyImporting),
+            ],
+          ),
         ),
       ),
     );
@@ -364,14 +372,13 @@ class ImportExportService extends ImportExportBase with StudySelectionExport, Ca
   @override
   Future<void> openOffice(StudyCard card) async {
     final base = widget.pdfLibraryRoot;
-    if (base == null ||
-        card.source.isEmpty ||
-        (card.generation != 'file-original' &&
-            !_officeExtensions.contains(file_path.posix.extension(card.source).toLowerCase().replaceFirst('.', '')))) {
+    var source = card.generation == 'office-original' && card.source.isEmpty ? card.path : card.source;
+    if (source.isEmpty || (card.generation != 'file-original' && !isOfficeFile(source))) return;
+    if (base == null) {
+      toast(l10n.studyOriginalUnavailable, kind: ToastKind.warning);
       return;
     }
     try {
-      var source = card.source;
       if (source.startsWith('materials/')) {
         // Shared materials are addressed inside the workspace that owns this canvas.
         final folder = await widget.api.listCanvasFolder(widget.canvasId);
@@ -499,8 +506,6 @@ List<StudyCard> _placeImport(StudyCard slot, List data) {
 }
 
 const _recordingExtensions = {'mp4', 'mov', 'm4v', 'webm', 'mkv', 'm4a', 'wav', 'ogg', 'mp3'};
-
-const _officeExtensions = {'doc', 'docx', 'ppt', 'pptx'};
 
 String? _clipboardImageExtension(Uint8List bytes) {
   bool matches(List<int> signature, [int at = 0]) =>
