@@ -20,6 +20,8 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
+const maxImagePixels = 32 << 20
+
 func Supported(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".ppt", ".pptx", ".doc", ".docx":
@@ -146,124 +148,89 @@ func wordPages(text string) [][]string {
 	return pages
 }
 
-func previewWord(ctx context.Context, text string, fallback font.Face, emit func(int, Page) error) error {
-	pages := wordPages(text)
-	if len(pages) == 0 {
-		return ErrInvalid
-	}
+func drawWordPage(lines []string, count int, fallback font.Face) Page {
 	regular, _ := opentype.NewFace(regularFont(), &opentype.FaceOptions{Size: wordSize, DPI: 72})
 	defer regular.Close()
 	const left, top, step = 105, 102, 48
-	for n, lines := range pages {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		p := Page{Image: image.NewRGBA(image.Rect(0, 0, 1320, 1866)), Count: len(pages), Text: strings.Join(lines, "\n")}
-		draw.Draw(p.Image, p.Image.Bounds(), image.White, image.Point{}, draw.Src)
-		units := 0
-		for i, line := range lines {
-			y := top + i*step
-			dot := fixed.P(left, y+wordSize)
-			start := units
-			for _, r := range line {
-				advance, bundled := wordAdvance(r)
-				next := dot.X + advance
-				face := regular
-				if !bundled && fallback != nil {
-					face = fallback
-				}
-				rect, mask, origin, _, ok := face.Glyph(dot, r)
-				if !ok {
-					rect, mask, origin, _, _ = regular.Glyph(dot, '�')
-				}
-				slot := image.Rect(dot.X.Ceil(), y, next.Ceil(), y+step)
-				visible := rect.Intersect(slot)
-				if !visible.Empty() {
-					draw.DrawMask(p.Image, visible, image.Black, image.Point{}, mask, origin.Add(visible.Min.Sub(rect.Min)), draw.Over)
-				}
-				dot.X = next
-				units += utf16.RuneLen(r)
+	p := Page{Image: image.NewRGBA(image.Rect(0, 0, 1320, 1866)), Count: count, Text: strings.Join(lines, "\n")}
+	draw.Draw(p.Image, p.Image.Bounds(), image.White, image.Point{}, draw.Src)
+	units := 0
+	for i, line := range lines {
+		y := top + i*step
+		dot := fixed.P(left, y+wordSize)
+		start := units
+		for _, r := range line {
+			advance, bundled := wordAdvance(r)
+			next := dot.X + advance
+			face := regular
+			if !bundled && fallback != nil {
+				face = fallback
 			}
-			if start < units {
-				p.Lines = append(p.Lines, Line{start, units, image.Rect(left, y, dot.X.Ceil(), y+step)})
+			rect, mask, origin, _, ok := face.Glyph(dot, r)
+			if !ok {
+				rect, mask, origin, _, _ = regular.Glyph(dot, '�')
 			}
-			units++ // Newline between lines in Page.Text.
+			slot := image.Rect(dot.X.Ceil(), y, next.Ceil(), y+step)
+			visible := rect.Intersect(slot)
+			if !visible.Empty() {
+				draw.DrawMask(p.Image, visible, image.Black, image.Point{}, mask, origin.Add(visible.Min.Sub(rect.Min)), draw.Over)
+			}
+			dot.X = next
+			units += utf16.RuneLen(r)
 		}
-		if err := emit(n+1, p); err != nil {
-			return err
+		if start < units {
+			p.Lines = append(p.Lines, Line{start, units, image.Rect(left, y, dot.X.Ceil(), y+step)})
 		}
+		units++ // Newline between lines in Page.Text.
 	}
-	return nil
+	return p
 }
 
-// Render each page once. The caller can publish it immediately without
-// retaining an entire deck of uncompressed images in memory.
-func Preview(ctx context.Context, file *os.File, ext string, emit func(int, Page) error) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+// RenderPage draws one page. Word pages hold the text alone: a document without
+// any has no page to show.
+func RenderPage(ctx context.Context, file *os.File, ext string, page int) (Page, error) {
 	info, err := file.Stat()
 	if err != nil {
-		return err
+		return Page{}, err
 	}
-	if info.Size() <= 0 || info.Size() > maxSourceBytes {
-		return ErrInvalid
-	}
-	ext = strings.ToLower(ext)
-	var read slideReader
-	switch ext {
-	case ".ppt", ".pptx":
-		open := openSlides
-		if ext == ".ppt" {
-			open = openBinarySlides
-		}
-		read, err = open(ctx, file, info.Size())
-		if err != nil {
-			return err
-		}
+	read := ReadSlidePage
+	switch ext = strings.ToLower(ext); ext {
+	case ".pptx":
+	case ".ppt":
+		read = ReadBinarySlidePage
 	case ".doc", ".docx":
-		text, err := Read(ctx, file, ext)
+		text, err := readText(ctx, file, ext)
 		if err != nil {
-			return err
+			return Page{}, err
+		}
+		pages := wordPages(text)
+		if text == "" || page < 1 || page > len(pages) {
+			return Page{}, ErrInvalid
 		}
 		fallback := TextFace(wordSize)
 		defer fallback.Close()
-		return previewWord(ctx, text, fallback, emit)
+		return drawWordPage(pages[page-1], len(pages), fallback), nil
 	default:
-		return ErrInvalid
+		return Page{}, ErrInvalid
 	}
-	for n := 1; ; n++ {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		s, e := read(n)
-		if e != nil {
-			return e
-		}
-		if s.Count < n || s.Count > maxPages || !(s.Width > 0 && s.Height > 0) || math.IsInf(max(s.Width, s.Height), 1) {
-			return ErrInvalid
-		}
-		p, err := renderPreviewPage(ctx, s)
-		if err != nil {
-			return err
-		}
-		if err := emit(n, p); err != nil {
-			return err
-		}
-		if n == s.Count {
-			return nil
-		}
+	s, err := read(ctx, file, info.Size(), page)
+	if err != nil {
+		return Page{}, err
 	}
+	if s.Count < page || s.Count > maxPages || !(s.Width > 0 && s.Height > 0) || math.IsInf(max(s.Width, s.Height), 1) {
+		return Page{}, ErrInvalid
+	}
+	return renderSlide(ctx, s)
 }
 
-func renderPreviewPage(ctx context.Context, s SlidePage) (Page, error) {
+func renderSlide(ctx context.Context, s SlidePage) (Page, error) {
 	long := max(s.Width, s.Height)
 	w := max(100, int(math.Round(s.Width/long*1866)))
 	h := max(100, int(math.Round(s.Height/long*1866)))
 	p := Page{Image: image.NewRGBA(image.Rect(0, 0, w, h)), Count: s.Count}
 	draw.Draw(p.Image, p.Image.Bounds(), image.White, image.Point{}, draw.Src)
 	var body strings.Builder
-	units, imagePixels := 0, 0
+	units := 0
 	for i, shape := range s.Shapes {
 		if err := ctx.Err(); err != nil {
 			return Page{}, err
@@ -276,19 +243,11 @@ func renderPreviewPage(ctx context.Context, s SlidePage) (Page, error) {
 			top := i * h / len(s.Shapes)
 			area = image.Rect(w/16, top, w-w/16, max(top+1, (i+1)*h/len(s.Shapes)))
 		}
-		if len(shape.Image) > 0 {
-			cfg, _, e := image.DecodeConfig(bytes.NewReader(shape.Image))
-			if e == nil {
-				if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 16384 || cfg.Height > 16384 || cfg.Width > (16<<20)/cfg.Height {
-					return Page{}, ErrInvalid
-				}
-				imagePixels += cfg.Width * cfg.Height
-				if imagePixels > 64<<20 {
-					return Page{}, ErrInvalid
-				}
-				if img, _, e := image.Decode(bytes.NewReader(shape.Image)); e == nil {
-					xdraw.ApproxBiLinear.Scale(p.Image, area, img, img.Bounds(), draw.Over, nil)
-				}
+		// A picture this device cannot afford to decode is left out of the page.
+		if cfg, _, e := image.DecodeConfig(bytes.NewReader(shape.Image)); e == nil &&
+			cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= maxImagePixels/cfg.Height {
+			if img, _, e := image.Decode(bytes.NewReader(shape.Image)); e == nil {
+				xdraw.ApproxBiLinear.Scale(p.Image, area, img, img.Bounds(), draw.Over, nil)
 			}
 		}
 		if shape.Text == "" {

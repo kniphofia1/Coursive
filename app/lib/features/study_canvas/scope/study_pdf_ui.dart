@@ -147,6 +147,65 @@ class _PDFBodyState extends State<CanvasPDFBody> {
   }
 }
 
+/// One page of an expanded document. Its picture is this device's cache, so a
+/// missing one is drawn again from the original. The card itself is unchanged.
+class CanvasPageImage extends StatefulWidget {
+  const CanvasPageImage({super.key, required this.owner, required this.card});
+  final CanvasScope owner;
+  final StudyCard card;
+  @override
+  State<CanvasPageImage> createState() => _CanvasPageImageState();
+}
+
+class _CanvasPageImageState extends State<CanvasPageImage> {
+  late String _file = widget.card.path;
+  int _attempt = 0;
+  bool _drawing = false, _failed = false;
+
+  Future<void> _draw() async {
+    if (_drawing || !mounted) return;
+    setState(() {
+      _drawing = true;
+      _failed = false;
+    });
+    try {
+      final page = await widget.owner.edits.loadPDFPage(widget.card, math.max(1, widget.card.page)) as Map;
+      _file = page['file'] as String;
+      _attempt++;
+    } catch (_) {
+      _failed = true;
+    } finally {
+      _drawing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _missing() {
+    if (_failed || _attempt > 0) {
+      return Center(child: PdfNotice(l10n.canvasPdfPageFailed, _draw, label: l10n.canvasPdfReload));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_draw()));
+    return const Center(child: CircularProgressIndicator());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_drawing) return const Center(child: CircularProgressIndicator());
+    if (_failed || _file.isEmpty) return _missing();
+    return Image(
+      key: ValueKey(_attempt),
+      image: ResizeImage(
+        NetworkImage(widget.owner.widget.api.fileUrl(_file)),
+        width: 1500,
+        height: 1500,
+        policy: ResizeImagePolicy.fit,
+      ),
+      fit: BoxFit.contain,
+      errorBuilder: (_, e, s) => _missing(),
+    );
+  }
+}
+
 /// The local screenshot deck uses one page per timestamped slide, in order.
 int? studySlidePage(String path, List<Slide> slides, int pages, int ms) {
   if (!path.endsWith('_课件截图版.pdf') || pages != slides.length || slides.isEmpty) return null;

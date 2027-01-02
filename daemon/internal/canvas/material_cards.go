@@ -83,11 +83,9 @@ func (l *Service) materialCard(ctx context.Context, b spaces.Canvas, m spaces.Ma
 			card.H = 850
 		}
 	case ".doc", ".docx", ".ppt", ".pptx":
-		page, err := officePreview(ctx, root, b.Dir(g.Spaces[b.SpaceID]), card.Source, f, 1)
-		if err != nil {
+		if err := officeCard(ctx, &card, f); err != nil {
 			return out, err
 		}
-		previewCard(&card, page)
 	default:
 		card.Type, card.Generation = "text", "file-original"
 		card.W, card.H = 380, 116

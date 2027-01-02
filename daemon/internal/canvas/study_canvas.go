@@ -225,7 +225,9 @@ func materialPaths(d StudyDocument) map[string]bool {
 	return paths
 }
 
-var cachedPageName = regexp.MustCompile(`^page-[1-9][0-9]{0,3}(-[0-9a-f]{12})?\.png$`)
+// An expanded page names its picture in the cache of its document. The picture
+// is drawn again on a device that does not have it.
+var cachedPageFile = regexp.MustCompile(`^[0-9a-f]{64}/page-[1-9][0-9]{0,3}(-[0-9a-f]{12})?\.png$`)
 
 // validateStudy lets a file in known be missing. A card outlives its material,
 // which may be deleted elsewhere or not have arrived on this device.
@@ -344,8 +346,8 @@ func validateStudy(d StudyDocument, root *os.Root, dir string, standalone bool, 
 		if a.Origin != nil && !a.Origin.valid() {
 			return invalid("卡片来源")
 		}
-		cachePage := (a.Type == "pdfdoc" || a.Type == "pdf") && PagedDocument(a.Source) &&
-			cachedPageName.MatchString(path.Base(a.Path)) && path.Dir(a.Path) == StudyPDFCacheDir(dir, a.Source)
+		cached, inCache := strings.CutPrefix(a.Path, dir+"/.study-cache/")
+		cachePage := a.Type == "pdfdoc" || a.Type == "pdf" && inCache && PagedDocument(a.Source) && cachedPageFile.MatchString(cached)
 		if !ValidStudyID(a.ID) || ids[a.ID] || !layers[a.Layer] || !finite(a.X) || !finite(a.Y) || !finite(a.W) || !finite(a.H) || a.W < 24 || a.H < 24 || a.W > 100000 || a.H > 100000 || len(a.Title) > 960 || len(a.HeaderTitle) > 960 || len(a.Text) > 800000 || !utf8.ValidString(a.Text) || !asset(a.Path, cachePage) || !asset(a.Source, false) {
 			return invalid("卡片或素材引用")
 		}

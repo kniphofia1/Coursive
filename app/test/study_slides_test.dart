@@ -107,6 +107,14 @@ void main() {
     expect(saved.map((c) => (c.type, c.page, c.path, c.source)), [
       for (var n = 1; n <= 3; n++) ('pdf', n, _previewFile(deck.source, n), deck.source),
     ]);
+    // Pictures never load here, as on a device that has not drawn these pages.
+    // Each is asked for once more, and the saved card keeps its path.
+    expect(api.pages.where((n) => n == '1').length, 2);
+    expect(find.text(l10n.canvasPdfPageFailed), findsWidgets);
+    await t.tap(find.text(l10n.canvasPdfReload).first);
+    await t.pumpAndSettle();
+    expect(api.pages.length, greaterThan(4));
+    expect(key.currentState!.document!.pdfPages(deck.id).first.path, _previewFile(deck.source, 1));
     await fixture.close(t);
   });
 

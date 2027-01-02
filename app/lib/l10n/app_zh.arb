@@ -177,7 +177,7 @@
   "commonTryAgain": "操作未完成，请稍后重试。",
   "commonTimedOut": "请求超时，请检查网络后重试。",
   "commonConnectionFailed": "无法连接后台服务，请确认 Coursive 正在运行后重试。",
-  "studyOfficePreview": "正在转换为 PDF 预览…",
+  "studyOfficePreview": "正在生成页面预览…",
   "studyCheckFile": "请检查文件格式与读取权限后重试。",
   "studyCheckDestination": "请检查保存位置与写入权限后重试。",
   "spaceStorageIndex": "资料库存储与索引",

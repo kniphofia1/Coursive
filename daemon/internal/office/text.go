@@ -25,6 +25,12 @@ var ErrInvalid = errors.New("无效、已加密或不受支持的 Office 文档"
 // Read keeps paragraphs and slide order. It does not open external links,
 // execute macros or interpret embedded objects.
 func Read(ctx context.Context, file *os.File, ext string) (string, error) {
+	text, err := readText(ctx, file, ext)
+	return strings.ReplaceAll(text, "\f", "\n"), err
+}
+
+// readText marks the page breaks of a Word document with form feeds.
+func readText(ctx context.Context, file *os.File, ext string) (string, error) {
 	var out strings.Builder
 	var err error
 	switch ext {
@@ -88,19 +94,17 @@ func openPackage(file io.ReaderAt, size int64) (*officePackage, error) {
 	}
 	dir.remaining = -1
 	entries := make(map[string]*zip.File, len(archive.File))
-	remaining := uint64(maxDecompressedBytes)
 	for _, entry := range archive.File {
-		if entries[entry.Name] != nil || entry.UncompressedSize64 > remaining {
+		if entries[entry.Name] != nil {
 			return nil, ErrInvalid
 		}
-		remaining -= entry.UncompressedSize64
 		entries[entry.Name] = entry
 	}
 	return &officePackage{entries: entries, remaining: maxDecompressedBytes}, nil
 }
 
-// The directory limit counts each part once. Charge actual reads as well,
-// including partial reads and every reuse of an image or XML part.
+// The budget covers the bytes that are read, including partial reads and every
+// reuse of an image or XML part. A video nobody opens costs nothing.
 type entryReader struct {
 	io.ReadCloser
 	doc *officePackage
@@ -149,7 +153,7 @@ func readOpenXML(ctx context.Context, file *os.File, ext string, out *strings.Bu
 			StrictID string `xml:"http://purl.oclc.org/ooxml/officeDocument/relationships id,attr"`
 		} `xml:"sldIdLst>sldId"`
 	}
-	if err := pkg.withXML("ppt/presentation.xml", func(d *xml.Decoder) error { return d.Decode(&pres) }); err != nil {
+	if err := pkg.withXML("ppt/presentation.xml", streamLimit, func(d *xml.Decoder) error { return d.Decode(&pres) }); err != nil {
 		return err
 	}
 	var rels struct {
@@ -160,7 +164,7 @@ func readOpenXML(ctx context.Context, file *os.File, ext string, out *strings.Bu
 			Mode   string `xml:"TargetMode,attr"`
 		} `xml:"Relationship"`
 	}
-	if err := pkg.withXML("ppt/_rels/presentation.xml.rels", func(d *xml.Decoder) error { return d.Decode(&rels) }); err != nil {
+	if err := pkg.withXML("ppt/_rels/presentation.xml.rels", streamLimit, func(d *xml.Decoder) error { return d.Decode(&rels) }); err != nil {
 		return err
 	}
 	slides := make(map[string]string)
@@ -191,14 +195,8 @@ func readOpenXML(ctx context.Context, file *os.File, ext string, out *strings.Bu
 	return nil
 }
 
-func (p *officePackage) withXML(name string, read func(*xml.Decoder) error) error {
+func (p *officePackage) withXML(name string, limit uint64, read func(*xml.Decoder) error) error {
 	part := p.entries[name]
-	limit := uint64(2 << 20)
-	if name == "word/document.xml" {
-		limit = 16 << 20
-	} else if strings.HasPrefix(name, "ppt/slides/") && strings.HasSuffix(name, ".xml") {
-		limit = 8 << 20
-	}
 	if part == nil || part.UncompressedSize64 > limit {
 		return ErrInvalid
 	}
@@ -211,7 +209,7 @@ func (p *officePackage) withXML(name string, read func(*xml.Decoder) error) erro
 }
 
 func (p *officePackage) readXMLText(ctx context.Context, name, ns string, out *strings.Builder) error {
-	return p.withXML(name, func(d *xml.Decoder) error {
+	return p.withXML(name, streamLimit, func(d *xml.Decoder) error {
 		for out.Len() < MaxText {
 			if err := ctx.Err(); err != nil {
 				return err

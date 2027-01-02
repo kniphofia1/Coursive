@@ -550,7 +550,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Could not reach the background service. Make sure Coursive is running and try again.';
 
   @override
-  String get studyOfficePreview => 'Converting to PDF preview…';
+  String get studyOfficePreview => 'Drawing the page preview…';
 
   @override
   String get studyCheckFile => 'Check the file format and read permission and try again.';

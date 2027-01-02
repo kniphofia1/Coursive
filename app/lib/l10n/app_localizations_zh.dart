@@ -530,7 +530,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get commonConnectionFailed => '无法连接后台服务，请确认 Coursive 正在运行后重试。';
 
   @override
-  String get studyOfficePreview => '正在转换为 PDF 预览…';
+  String get studyOfficePreview => '正在生成页面预览…';
 
   @override
   String get studyCheckFile => '请检查文件格式与读取权限后重试。';

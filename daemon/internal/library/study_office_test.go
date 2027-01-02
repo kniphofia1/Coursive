@@ -4,10 +4,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"os"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/walkerkiller/coursive/daemon/internal/canvas"
@@ -172,8 +177,15 @@ func TestSaveExpandedOfficePages(t *testing.T) {
 		t.Fatalf("expanded pages did not survive save: %+v, %v", got, err)
 	}
 	last := &got.Objects[len(got.Objects)-1]
+	if err = os.RemoveAll(l.Abs(path.Dir(last.Path))); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = l.SaveStudyCanvas(ctx, "one", got); err != nil {
+		t.Fatalf("a device without the page pictures could not save: %v", err)
+	}
+	last = &got.Objects[len(got.Objects)-1]
 	cache := path.Dir(last.Path)
-	for _, invalid := range []string{cache + "/../" + path.Base(last.Path), cache + "/page-2.json", cache + "/preview.pdf", cache + "-other/" + path.Base(last.Path)} {
+	for _, invalid := range []string{cache + "/../" + path.Base(last.Path), cache + "/page-2.json", cache + "/notes.png", cache + "-other/" + path.Base(last.Path)} {
 		last.Path = invalid
 		if _, err := l.SaveStudyCanvas(ctx, "one", got); !errors.Is(err, canvas.ErrStudyInvalid) {
 			t.Fatalf("accepted invalid cache reference %q: %v", invalid, err)
@@ -212,9 +224,6 @@ func TestLegacyOfficeReadDuringPartialTransfer(t *testing.T) {
 		}
 		source := out.Objects[0].Source
 		cache := l.Abs(canvas.StudyPDFCacheDir(dir, source))
-		if err := os.Rename(cache, cache+"-old"); err != nil {
-			t.Fatal(err)
-		}
 		old := canvas.StudyObject{ID: "old", Type: "text", Generation: "office-original", Layer: "main", W: 380, H: 116, Path: source, Text: "Legacy text"}
 		d.Objects = append(d.Objects, old)
 		d, err = save(d)
@@ -247,5 +256,135 @@ func TestLegacyOfficeReadDuringPartialTransfer(t *testing.T) {
 		if _, err := save(d); !errors.Is(err, canvasfiles.ErrIncomplete) {
 			t.Fatalf("expected writes to be blocked during partial transfer: %v", err)
 		}
+	}
+}
+
+// testDeck makes one slide with a title and a picture for every entry.
+func testDeck(t *testing.T, pictures ...[]byte) []byte {
+	t.Helper()
+	const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	put := func(name string, body []byte) {
+		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err == nil {
+			_, err = w.Write(body)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids, rels strings.Builder
+	for i, picture := range pictures {
+		n := i + 1
+		fmt.Fprintf(&ids, `<p:sldId id="%d" r:id="r%d"/>`, 255+n, n)
+		fmt.Fprintf(&rels, `<Relationship Id="r%d" Type="%s/slide" Target="slides/slide%d.xml"/>`, n, office, n)
+		put(fmt.Sprintf("ppt/slides/slide%d.xml", n), fmt.Appendf(nil, `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="%s"><p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="400" cy="100"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Slide %d</a:t></a:r></a:p></p:txBody></p:sp><p:pic><p:blipFill><a:blip r:embed="i"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="150"/><a:ext cx="400" cy="150"/></a:xfrm></p:spPr></p:pic></p:sld>`, office, n))
+		put(fmt.Sprintf("ppt/slides/_rels/slide%d.xml.rels", n), fmt.Appendf(nil, `<Relationships><Relationship Id="i" Type="%s/image" Target="../media/%d"/></Relationships>`, office, n))
+		put(fmt.Sprintf("ppt/media/%d", n), picture)
+	}
+	put("ppt/presentation.xml", fmt.Appendf(nil, `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="%s"><p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="400" cy="300"/></p:presentation>`, office, ids.String()))
+	put("ppt/_rels/presentation.xml.rels", []byte("<Relationships>"+rels.String()+"</Relationships>"))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+// One slide must not decide whether the others can be read.
+func TestDeckOpensAroundPicturesItCannotDraw(t *testing.T) {
+	l, _ := reviewFixture(t)
+	picture := func(w, h int) []byte {
+		m := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.RGBA{200, 0, 0, 255}})
+		var b bytes.Buffer
+		if err := png.Encode(&b, m); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	photo := picture(6000, 4000)
+	huge := picture(9000, 9000)
+	heavy := append(picture(40, 30), make([]byte, 20<<20)...)
+	out, err := l.ImportStudyModule(t.Context(), "one", "photos.pptx", bytes.NewReader(testDeck(t, huge, photo, heavy)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := out.Objects[0]
+	if c.Type != "pdfdoc" || c.PageCount != 3 || c.Text != "Slide 1" {
+		t.Fatalf("unexpected card %+v", c)
+	}
+	for n, drawn := range []bool{false, true, false} {
+		p, err := l.StudyPDFPage(t.Context(), "one", c.Source, n+1)
+		if err != nil || p.Text != fmt.Sprintf("Slide %d", n+1) {
+			t.Fatalf("page %d: %+v, %v", n+1, p, err)
+		}
+		f, err := os.Open(l.Abs(p.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, _, _ := m.At(p.Width/2, p.Height*3/4).RGBA()
+		if (r > g) != drawn {
+			t.Errorf("page %d: picture drawn %v, want %v", n+1, r > g, drawn)
+		}
+	}
+}
+
+func TestOfficeCacheStaysBounded(t *testing.T) {
+	l, _ := reviewFixture(t)
+	out, err := l.ImportStudyModule(t.Context(), "one", "long.pptx", bytes.NewReader(testDeck(t, make([][]byte, 40)...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := out.Objects[0]
+	cache := l.Abs(canvas.StudyPDFCacheDir(boardDir(t, l, lectureBoard(t, l, "one")), c.Source))
+	if _, err := os.Stat(cache); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("importing drew pages nobody opened: %v", err)
+	}
+	for n := 1; n <= c.PageCount; n++ {
+		if _, err := l.StudyPDFPage(t.Context(), "one", c.Source, n); err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	files, err := os.ReadDir(cache)
+	if err != nil || len(files) != 2*33 {
+		t.Fatalf("%d files in the page cache, %v", len(files), err)
+	}
+	if err = os.Rename(cache, cache+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(path.Base(cache)+"-saved", cache); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err = l.StudyPDFPage(t.Context(), "one", c.Source, 1); !errors.Is(err, canvas.ErrStudyInvalid) {
+		t.Fatalf("followed a redirected cache: %v", err)
+	}
+}
+
+// A Word file that holds only pictures has no text page to show.
+func TestOfficeWithoutAPageKeepsTheTextCard(t *testing.T) {
+	l, _ := reviewFixture(t)
+	out, err := l.ImportStudyModule(t.Context(), "one", "scan.docx", bytes.NewReader(bytes.Replace(officeHandout(t, ""), []byte("Introduction"), []byte("            "), 1)))
+	if err == nil {
+		t.Fatal("expected the broken checksum to be refused", out)
+	}
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	w, err := z.Create("word/document.xml")
+	if err == nil {
+		_, err = io.WriteString(w, `<document><p/></document>`)
+	}
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = l.ImportStudyModule(t.Context(), "one", "scan.docx", &data); err != nil {
+		t.Fatal(err)
+	}
+	if c := out.Objects[0]; c.Type != "text" || c.Generation != "office-original" || c.Text != "" || c.Source == "" {
+		t.Fatalf("unexpected card %+v", c)
 	}
 }

@@ -4,13 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
-	"fmt"
 	"image"
 	"io"
 	"os"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -20,7 +18,7 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-func TestPreviewTextLayerAndPageOrder(t *testing.T) {
+func TestPagesKeepTextAndOrder(t *testing.T) {
 	for _, name := range []string{"slides.pptx", "slides.ppt", "sample.docx", "sample.doc"} {
 		t.Run(name, func(t *testing.T) {
 			f, err := os.Open("../library/testdata/study-office/" + name)
@@ -28,12 +26,14 @@ func TestPreviewTextLayerAndPageOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			var output bytes.Buffer
-			pdf := NewPDF(&output)
-			count := 0
-			err = Preview(t.Context(), f, path.Ext(name), func(n int, p Page) error {
-				count++
-				if n != count || n > p.Count || len(p.Lines) == 0 || n == 1 && !strings.Contains(p.Text, "PCB") || n == 2 && !strings.Contains(p.Text, "TLB") {
+			count := 1
+			for n := 1; n <= count; n++ {
+				p, err := RenderPage(t.Context(), f, path.Ext(name), n)
+				if err != nil {
+					t.Fatal(n, err)
+				}
+				count = p.Count
+				if len(p.Lines) == 0 || n == 1 && !strings.Contains(p.Text, "PCB") || n == 2 && !strings.Contains(p.Text, "TLB") {
 					t.Fatalf("page %d: %q", n, p.Text)
 				}
 				units := utf16.Encode([]rune(p.Text))
@@ -42,21 +42,14 @@ func TestPreviewTextLayerAndPageOrder(t *testing.T) {
 						t.Fatalf("invalid text line %+v", line)
 					}
 				}
-				return pdf.Add(p)
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := pdf.Finish(); err != nil {
-				t.Fatal(err)
 			}
 			if strings.HasPrefix(name, "slides") && count < 2 {
 				t.Fatal("expected multiple slides")
 			}
-			data := output.Bytes()
-			checkPDFOffsets(t, data)
-			if bytes.Count(data, []byte("/Type /Page ")) != count || !bytes.HasPrefix(data, []byte("%PDF-1.4")) || !bytes.Contains(data, []byte("005000430042")) || !bytes.Contains(data, []byte("/ToUnicode")) || !bytes.HasSuffix(data, []byte("%%EOF\n")) {
-				t.Fatal("incomplete preview")
+			for _, n := range []int{0, count + 1} {
+				if _, err := RenderPage(t.Context(), f, path.Ext(name), n); !errors.Is(err, ErrInvalid) {
+					t.Fatalf("page %d of %d: %v", n, count, err)
+				}
 			}
 		})
 	}
@@ -79,57 +72,28 @@ func (f narrowFallback) Glyph(dot fixed.Point26_6, r rune) (image.Rectangle, ima
 
 func TestWordFallbackChangesOnlyPixels(t *testing.T) {
 	text := strings.Repeat("中🌱", 34*17+1) + "\nLatin\f末尾"
-	var pages []Page
-	if err := previewWord(t.Context(), text, nil, func(_ int, p Page) error {
-		pages = append(pages, p)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	pages := wordPages(text)
+	if len(pages) != 3 {
+		t.Fatalf("page count %d", len(pages))
 	}
-	if len(pages) != 3 || len(pages[0].Lines) != 34 || pages[0].Lines[0].End != 51 || pages[0].Lines[1].Start != 52 {
-		t.Fatal("unexpected pagination or UTF-16 offsets")
-	}
-	err := previewWord(t.Context(), text, narrowFallback{basicfont.Face7x13}, func(n int, p Page) error {
-		want := pages[n-1]
+	for n, lines := range pages {
+		want := drawWordPage(lines, len(pages), nil)
+		if n == 0 && (len(want.Lines) != 34 || want.Lines[0].End != 51 || want.Lines[1].Start != 52) {
+			t.Fatal("unexpected UTF-16 offsets")
+		}
+		p := drawWordPage(lines, len(pages), narrowFallback{basicfont.Face7x13})
 		if p.Count != want.Count || p.Text != want.Text || !slices.Equal(p.Lines, want.Lines) {
-			t.Fatalf("fallback changed layout on page %d", n)
+			t.Fatalf("fallback changed layout on page %d", n+1)
 		}
 		if bytes.Equal(p.Image.Pix, want.Image.Pix) {
-			t.Fatalf("fallback was not drawn on page %d", n)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func checkPDFOffsets(t *testing.T, data []byte) {
-	t.Helper()
-	_, tail, ok := bytes.Cut(data, []byte("\nstartxref\n"))
-	if !ok {
-		t.Fatal("missing PDF cross-reference")
-	}
-	offset, err := strconv.Atoi(strings.SplitN(string(tail), "\n", 2)[0])
-	if err != nil || offset < 0 || offset >= len(data) || !bytes.HasPrefix(data[offset:], []byte("xref\n")) {
-		t.Fatal("bad PDF cross-reference offset")
-	}
-	lines := strings.Split(string(data[offset:]), "\n")
-	var count int
-	if _, err := fmt.Sscanf(lines[1], "0 %d", &count); err != nil || count > len(lines)-2 {
-		t.Fatal("bad cross-reference count")
-	}
-	for i := 1; i < count; i++ {
-		at, err := strconv.Atoi(strings.Fields(lines[i+2])[0])
-		if err != nil || at < 0 || at >= offset || !bytes.HasPrefix(data[at:], []byte(fmt.Sprintf("%d 0 obj\n", i))) {
-			t.Fatalf("bad offset for PDF object %d", i)
+			t.Fatalf("fallback was not drawn on page %d", n+1)
 		}
 	}
 }
 
-func TestPreviewUTF16AcrossShapes(t *testing.T) {
+func TestSlideUTF16AcrossShapes(t *testing.T) {
 	s := SlidePage{Width: 4, Height: 3, Count: 1, Shapes: []SlideShape{{Text: "A🌱\nB"}, {Text: "末尾"}}}
-	p, err := renderPreviewPage(t.Context(), s)
+	p, err := renderSlide(t.Context(), s)
 	if err != nil || p.Text != "A🌱\nB\n末尾" || len(p.Lines) != 3 {
 		t.Fatalf("unexpected page %q: %v", p.Text, err)
 	}
@@ -141,7 +105,7 @@ func TestPreviewUTF16AcrossShapes(t *testing.T) {
 	}
 }
 
-func TestPreviewRejectsOversizedInputBeforeRendering(t *testing.T) {
+func TestOversizedInputIsRefused(t *testing.T) {
 	if pages := wordPages(strings.Repeat("x\f", maxPages) + "x"); pages != nil {
 		t.Fatal("too many explicit page breaks")
 	}
@@ -160,7 +124,7 @@ func TestPreviewRejectsOversizedInputBeforeRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	block := strings.Repeat(" ", 32<<10)
-	for range 512 {
+	for range streamLimit / len(block) {
 		if _, err := io.WriteString(w, block); err != nil {
 			t.Fatal(err)
 		}
@@ -171,15 +135,40 @@ func TestPreviewRejectsOversizedInputBeforeRendering(t *testing.T) {
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
-	emit := func(int, Page) error { t.Fatal("rendered an oversized document"); return nil }
-	if err := Preview(t.Context(), f, ".docx", emit); !errors.Is(err, ErrInvalid) {
+	if _, err := RenderPage(t.Context(), f, ".docx", 1); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized XML part: %v", err)
 	}
 	if err := f.Truncate(maxSourceBytes + 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := Preview(t.Context(), f, ".pptx", emit); !errors.Is(err, ErrInvalid) {
+	if _, err := RenderPage(t.Context(), f, ".pptx", 1); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("oversized source: %v", err)
+	}
+}
+
+// A page break must not reach the text that search and the assistant read.
+func TestReadKeepsPageBreaksPrivate(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "*.docx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z := zip.NewWriter(f)
+	w, err := z.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(w, `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>One</w:t><w:br w:type="page"/><w:t>Two</w:t></w:r></w:p></w:document>`); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := Read(t.Context(), f, ".docx"); err != nil || text != "One\nTwo" {
+		t.Fatalf("%q, %v", text, err)
+	}
+	if p, err := RenderPage(t.Context(), f, ".docx", 2); err != nil || p.Text != "Two" || p.Count != 2 {
+		t.Fatalf("%q, %v", p.Text, err)
 	}
 }
 

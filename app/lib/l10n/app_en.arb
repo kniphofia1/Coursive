@@ -195,7 +195,7 @@
   "commonTimedOut": "The request timed out. Check your connection and try again.",
   "commonConnectionFailed": "Could not reach the background service. Make sure Coursive is running and try again.",
   "studyCardLimit": "A canvas holds up to 2,000 cards and plugin objects. Remove some and try again.",
-  "studyOfficePreview": "Converting to PDF preview…",
+  "studyOfficePreview": "Drawing the page preview…",
   "coursewareOpenOriginal": "Open original file",
   "studyCheckFile": "Check the file format and read permission and try again.",
   "studyCheckDestination": "Check the destination and write permission and try again.",

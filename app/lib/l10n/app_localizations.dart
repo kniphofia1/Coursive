@@ -1112,7 +1112,7 @@ abstract class AppLocalizations {
   /// No description provided for @studyOfficePreview.
   ///
   /// In zh, this message translates to:
-  /// **'正在转换为 PDF 预览…'**
+  /// **'正在生成页面预览…'**
   String get studyOfficePreview;
 
   /// No description provided for @studyCheckFile.

@@ -146,24 +146,20 @@ func TestNotebookSlidesBecomePages(t *testing.T) {
 			t.Fatal(name, "original was not preserved", err)
 		}
 		cache := canvas.StudyPDFCacheDir(boardDir(t, l, n.ID), o.Source)
-		before := make(map[string]os.FileInfo)
 		suffix := "-" + canvas.StudyHash(string(input))[:12] + ".png"
-		for _, file := range []string{"preview.pdf", "page-1" + suffix, "page-2.json", "page-2" + suffix} {
-			st, err := os.Stat(l.Abs(cache + "/" + file))
-			if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-				t.Fatalf("%s missing before page turn: %v", file, err)
-			}
-			before[file] = st
-		}
 		page, err := l.NotebookPDFPage(t.Context(), n.ID, o.Source, 2)
 		if err != nil || !strings.Contains(page.Text, "内存管理：TLB") || page.Width < 1 || len(page.Boxes) == 0 || page.File != cache+"/page-2"+suffix {
 			t.Fatal(name, page, err)
 		}
-		for file, old := range before {
-			st, err := os.Stat(l.Abs(cache + "/" + file))
-			if err != nil || !os.SameFile(old, st) || !old.ModTime().Equal(st.ModTime()) {
-				t.Fatalf("page turn replaced %s: %v", file, err)
-			}
+		drawn, err := os.Stat(l.Abs(page.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := l.NotebookPDFPage(t.Context(), n.ID, o.Source, 2); err != nil || again.File != page.File {
+			t.Fatal(name, again, err)
+		}
+		if kept, err := os.Stat(l.Abs(page.File)); err != nil || !os.SameFile(drawn, kept) {
+			t.Fatalf("%s: an unchanged page was drawn twice: %v", name, err)
 		}
 		d, err := l.NotebookCanvas(t.Context(), n.ID, nil)
 		if err != nil {

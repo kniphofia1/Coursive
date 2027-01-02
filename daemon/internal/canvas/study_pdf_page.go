@@ -264,6 +264,39 @@ func cachedPage(ctx context.Context, root *os.Root, dir string, page int, hash s
 	return p.StudyPDFPage, true
 }
 
+func (l *Service) pdfPagePNG(ctx context.Context, f *os.File, page int) (StudyPDFPage, []byte, error) {
+	temp, e := os.MkdirTemp("", "coursive-pdf-page-")
+	if e != nil {
+		return StudyPDFPage{}, nil, e
+	}
+	defer os.RemoveAll(temp)
+	out, e := l.renderPage(ctx, "", temp, page, f)
+	if e != nil {
+		return out, nil, e
+	}
+	if !vault.ValidSegment(out.File) {
+		return out, nil, ErrStudyInvalid
+	}
+	scratch, e := vault.OpenExternalRoot(temp)
+	if e != nil {
+		return out, nil, e
+	}
+	defer scratch.Close()
+	pngFile, e := vault.OpenFile(scratch, out.File)
+	if e != nil {
+		return out, nil, e
+	}
+	defer pngFile.Close()
+	image, e := io.ReadAll(io.LimitReader(pngFile, 8<<20+1))
+	if e != nil {
+		return out, nil, e
+	}
+	if len(image) > 8<<20 {
+		return out, nil, ErrStudyLimit
+	}
+	return out, image, nil
+}
+
 func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int, notebook bool) (StudyPDFPage, error) {
 	var out StudyPDFPage
 	if page < 1 || page > 5000 || !PagedDocument(source) {
@@ -291,45 +324,29 @@ func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int
 		return out, e
 	}
 	defer f.Close()
-	if office.Supported(path.Ext(source)) {
-		return officePreview(ctx, root, canvasDir, source, f, page)
+	hash, ext := "", path.Ext(source)
+	if office.Supported(ext) {
+		if hash, e = officeHash(ctx, f); e != nil {
+			return out, e
+		}
 	}
 	dir := StudyPDFCacheDir(canvasDir, source)
 	if e := CheckedStudyDir(root, dir, true); e != nil {
 		return out, e
 	}
 	cached := dir + "/page-" + strconv.Itoa(page) + ".json"
-	if p, ok := cachedPage(ctx, root, dir, page, ""); ok {
+	if p, ok := cachedPage(ctx, root, dir, page, hash); ok {
 		return p, nil
 	}
-	temp, e := os.MkdirTemp("", "coursive-pdf-page-")
+	var image []byte
+	if hash != "" {
+		out, image, e = officePagePNG(ctx, f, ext, page)
+		out.File = pagePNG("page-"+strconv.Itoa(page), hash)
+	} else {
+		out, image, e = l.pdfPagePNG(ctx, f, page)
+	}
 	if e != nil {
 		return out, e
-	}
-	defer os.RemoveAll(temp)
-	out, e = l.renderPage(ctx, "", temp, page, f)
-	if e != nil {
-		return out, e
-	}
-	if !vault.ValidSegment(out.File) {
-		return out, ErrStudyInvalid
-	}
-	scratch, e := vault.OpenExternalRoot(temp)
-	if e != nil {
-		return out, e
-	}
-	defer scratch.Close()
-	pngFile, e := vault.OpenFile(scratch, out.File)
-	if e != nil {
-		return out, e
-	}
-	defer pngFile.Close()
-	image, e := io.ReadAll(io.LimitReader(pngFile, 8<<20+1))
-	if e != nil {
-		return out, e
-	}
-	if len(image) > 8<<20 {
-		return out, ErrStudyLimit
 	}
 	out.File = dir + "/" + out.File
 	l.Entities.Lock()
@@ -337,7 +354,7 @@ func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int
 	if e = filecommit.PrivateBytes(root, out.File, image); e != nil {
 		return out, e
 	}
-	b, e := json.Marshal(out)
+	b, e := json.Marshal(cachedPDFPage{out, hash})
 	if e != nil {
 		return out, e
 	}
@@ -364,8 +381,10 @@ func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].at > candidates[j].at })
 	for i := 32; i < len(candidates); i++ {
-		vault.At(root).Remove(dir + "/" + candidates[i].name)
-		vault.At(root).Remove(dir + "/" + strings.TrimSuffix(candidates[i].name, ".png") + ".json")
+		name := candidates[i].name
+		vault.At(root).Remove(dir + "/" + name)
+		number, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSuffix(name, ".png"), "page-"), "-")
+		vault.At(root).Remove(dir + "/page-" + number + ".json")
 	}
 
 	return out, e

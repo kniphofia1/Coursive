@@ -10,6 +10,13 @@ import (
 	"strings"
 )
 
+const (
+	slideXMLLimit = 8 << 20
+	// A picture over its limit is left out, so it cannot hide the rest of the slide.
+	maxImageBytes      = 16 << 20
+	maxSlideImageBytes = 32 << 20
+)
+
 type SlideShape struct {
 	X, Y, W, H float64
 	Text       string
@@ -78,7 +85,7 @@ func (d *slideDeck) relationships(part string) (map[string]slideRelation, error)
 	var list struct {
 		Items []slideRelation `xml:"Relationship"`
 	}
-	if e := d.withXML(p, func(d *xml.Decoder) error { return d.Decode(&list) }); e != nil {
+	if e := d.withXML(p, slideXMLLimit, func(d *xml.Decoder) error { return d.Decode(&list) }); e != nil {
 		return nil, e
 	}
 	for _, rel := range list.Items {
@@ -100,7 +107,7 @@ func (d *slideDeck) relationships(part string) (map[string]slideRelation, error)
 
 func (d *slideDeck) slideItems(ctx context.Context, name string) ([]slideItem, error) {
 	var items []slideItem
-	e := d.withXML(name, func(d *xml.Decoder) error {
+	e := d.withXML(name, slideXMLLimit, func(d *xml.Decoder) error {
 		for {
 			if e := ctx.Err(); e != nil {
 				return e
@@ -156,7 +163,7 @@ func openSlides(ctx context.Context, file io.ReaderAt, size int64) (slideReader,
 		} `xml:"sldIdLst>sldId"`
 		Size slideSize `xml:"sldSz"`
 	}
-	if e = deck.withXML(pres, func(d *xml.Decoder) error { return d.Decode(&doc) }); e != nil {
+	if e = deck.withXML(pres, slideXMLLimit, func(d *xml.Decoder) error { return d.Decode(&doc) }); e != nil {
 		return nil, e
 	}
 	if len(doc.IDs) == 0 || len(doc.IDs) > maxPages || !(doc.Size.W > 0 && doc.Size.H > 0) {
@@ -281,21 +288,17 @@ func (d *slideDeck) readSlide(ctx context.Context, target string, out SlidePage)
 		}
 		if rel := children[i.Blip.ID]; i.Blip.ID != "" && strings.HasSuffix(rel.Kind, "/image") {
 			f := d.entries[rel.Target]
-			if f == nil || f.UncompressedSize64 > 8<<20 {
-				return out, ErrInvalid
-			}
-			imageBytes += f.UncompressedSize64
-			if imageBytes > 32<<20 {
-				return out, ErrInvalid
-			}
-			rc, e := d.openEntry(rel.Target)
-			if e != nil {
-				return out, e
-			}
-			shape.Image, e = io.ReadAll(io.LimitReader(rc, 8<<20))
-			rc.Close()
-			if e != nil {
-				return out, e
+			if f != nil && f.UncompressedSize64 <= maxImageBytes && imageBytes+f.UncompressedSize64 <= maxSlideImageBytes {
+				imageBytes += f.UncompressedSize64
+				rc, e := d.openEntry(rel.Target)
+				if e != nil {
+					return out, e
+				}
+				shape.Image, e = io.ReadAll(io.LimitReader(rc, maxImageBytes))
+				rc.Close()
+				if e != nil {
+					return out, e
+				}
 			}
 		}
 		out.Shapes = append(out.Shapes, shape)
@@ -466,7 +469,7 @@ func readBinaryShapes(ctx context.Context, slide, pictures []byte, pictureOffset
 						continue
 					}
 					img, _, e := pptAt(pictures, int(pictureOffsets[index-1]))
-					if e != nil || len(img.body) > 8<<20 {
+					if e != nil || len(img.body) > maxImageBytes {
 						continue
 					}
 					header := img.body[:min(65, len(img.body))]
@@ -484,10 +487,13 @@ func readBinaryShapes(ctx context.Context, slide, pictures []byte, pictureOffset
 			return e
 		}
 		textBytes += body.Len()
-		imageBytes += len(shape.Image)
-		if textBytes > MaxText || imageBytes > 32<<20 {
+		if textBytes > MaxText {
 			return ErrInvalid
 		}
+		if imageBytes+len(shape.Image) > maxSlideImageBytes {
+			shape.Image = nil
+		}
+		imageBytes += len(shape.Image)
 		shape.Text = strings.TrimSpace(body.String())
 		if shape.Text != "" || len(shape.Image) > 0 {
 			result.Shapes = append(result.Shapes, shape)

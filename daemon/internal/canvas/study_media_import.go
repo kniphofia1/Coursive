@@ -85,20 +85,17 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 		key = StudyID() + ext
 	}
 	dest := assets + "/" + key
-	var page StudyPDFPage
+	card := StudyObject{ID: StudyID(), DocumentID: key, Layer: "main", Type: kind, Title: Sanitize(name, "素材"), Path: dest + "/" + base, Source: dest + "/" + base, W: 600, H: 400}
 	if kind == "office" {
-		// Validate and render the staged handle before publishing a private original.
-		f, err := OpenStudySource(root, dir, stage+"/"+base)
+		// Read the staged file before anything is published.
+		f, err := root.Open(stage + "/" + base)
 		if err != nil {
 			return out, err
 		}
-		page, err = officePreview(ctx, root, dir, dest+"/"+base, f, 1)
+		err = officeCard(ctx, &card, f)
 		f.Close()
 		if err != nil {
 			return out, err
-		}
-		if created != nil {
-			*created = append(*created, StudyPDFCacheDir(dir, dest+"/"+base))
 		}
 	}
 	if err = vault.At(root).Rename(stage, dest); err != nil {
@@ -128,7 +125,6 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 	if created != nil {
 		*created = append(*created, dest)
 	}
-	card := StudyObject{ID: StudyID(), DocumentID: key, Layer: "main", Type: kind, Title: Sanitize(name, "素材"), Path: dest + "/" + base, Source: dest + "/" + base, W: 600, H: 400}
 	if kind == "video" {
 		f, e := root.Open(card.Path)
 		if e != nil {
@@ -144,9 +140,6 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 	if kind == "file" {
 		card.Type, card.Generation = "text", "file-original"
 		card.W, card.H = 380, 116
-	}
-	if kind == "office" {
-		previewCard(&card, page)
 	}
 	out.Objects = []StudyObject{card}
 	return out, nil
