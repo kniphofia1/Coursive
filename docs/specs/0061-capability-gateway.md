@@ -2,7 +2,7 @@
 
 Artifact-Version: 1
 Status: Approved
-Approved-By: maintainer, explicit approval of 2026-12-30
+Approved-By: maintainer, explicit approval of 2026-12-30; note and outline writes under full trust, explicit approval of 2027-01-02
 
 ## Intent
 
@@ -35,7 +35,7 @@ A capability has a stable ID such as `lecture.download`, a version, a title, inp
 The daemon derives the principal from the credential: learner interface, resident assistant, scoped conversation, scheduled task, external client, plugin or paired device. Arguments, model text and environment variables never raise it. Each principal has a maximum effect and target scope. The approval mode and the [device trust policy](../decisions/0102-device-local-external-assistant-trust.md) can only narrow that maximum.
 
 - Scheduled tasks keep their [route allowlist](0003-scheduled-agent-tasks.md) and gain nothing by default.
-- An external client in `ask` or `canvas` keeps its current scope. In `full` it may also use `navigate` and `reversible` capabilities for ordinary settings, playback and organization. A `confirm` capability always produces a card in the app.
+- An external client in `ask` or `canvas` keeps its current scope. In `full` it may also use `navigate` and `reversible` capabilities for ordinary settings, playback and organization, and create or overwrite notes and lecture outlines. These writes need no card and no minimum transcript reading, unlike those of the resident assistant. Each leaves a receipt, and undo keeps later edits. A `confirm` capability always produces a card in the app.
 - A paired device needs the `run` grant and a capability marked remote, under the [device link contract](0060-device-links.md). The registry entry's `remote` schema is all that it accepts, which may be narrower than what the learner can do on the device itself.
 - Content read from materials, web pages or tool results is data. It cannot grant a capability or answer a card.
 
@@ -118,3 +118,5 @@ Step 4, first part: an external assistant has `find_capabilities`, `describe_cap
 The [command line](../../agent/src/cli.mjs) offers the same tools to assistants that run commands. It pairs like the MCP server and keeps its session in a private file beside the pairing file, so that `wait` and repeated request IDs work between runs ([tests](../../agent/src/cli.test.mjs)). `call` accepts a capability or a tool name. It ships in the portable assistant plugin with its [skill](../../agent/antigravity/skills/coursive-cli/SKILL.md); the desktop packages do not install a `coursive` command yet.
 
 Step 5, first part: `settings.read` and `settings.change` cover the 13 ordinary display and playback settings. Their schema in the registry is the one list that the daemon, external assistants and the resident assistant use, and an [app test](../../app/test/ui_commands_test.dart) checks it against the stored preferences. `settings.change` is the first `reversible` capability. The daemon stores the request before it sends it and keeps the old values as a receipt, so the learner sees the undo offer and the history entry of every other receipt, and `undo_action` works. A repeated request reads its outcome also after a restart; one that was interrupted is `unknown`. An undo leaves alone what somebody changed since and names it ([tests](../../daemon/internal/server/capabilities_test.go)). The other gaps are pending.
+
+With `full` trust, external assistants can call `outline.read`, `outline.write`, `note.read`, `note.write` and `slides.read` without an open window. [Gateway tests](../../daemon/internal/server/study_capabilities_test.go) verify that repeated writes return the original receipt and that undo restores an outline or note, removes an untouched new note and preserves later edits.

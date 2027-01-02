@@ -7,6 +7,7 @@ import test, { after, beforeEach } from "node:test";
 const dir = await mkdtemp(join(tmpdir(), "coursive-model-config-"));
 after(() => rm(dir, { recursive: true, force: true }));
 process.env.AGENT_DATA_DIR = dir;
+process.env.PI_OFFLINE = "1";
 const { ModelPipeline } = await import("./models.mjs");
 const prefsFile = join(dir, "assistant.json");
 beforeEach(async () => {

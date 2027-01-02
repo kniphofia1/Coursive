@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:coursive/features/settings/models_page.dart';
 import 'package:coursive/features/assistant/assistant_controller.dart';
 import 'package:coursive/core/app_state.dart';
+import 'package:coursive/l10n/l10n.dart';
+import 'package:coursive/widgets/toast.dart';
 
 import 'support/study_canvas.dart' as canvas;
 
@@ -11,7 +15,64 @@ import 'package:coursive/features/study_canvas/model/study_document.dart';
 
 import 'support/assistant_models.dart' show FakeApi, FakeApp;
 
+class _CatalogApi extends FakeApi {
+  final catalog = Completer<Map<String, dynamic>>();
+  Map<String, String>? catalogQuery;
+
+  @override
+  Future<dynamic> get(String path, [Map<String, String>? query]) {
+    if (path == '/agent/catalog/providers') {
+      catalogQuery = query;
+      return catalog.future;
+    }
+    return super.get(path, query);
+  }
+}
+
 void main() {
+  testWidgets('manual catalog sync reports the outcome of reloading models', (t) async {
+    final api = _CatalogApi(), owner = FakeApp(api);
+    final assistant = AssistantController(owner, ScreenContext(), PlayerHub());
+    await t.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: assistant,
+        child: const MaterialApp(home: ModelsPage()),
+      ),
+    );
+    api.read!.complete({'providers': <dynamic>[]});
+    await t.pumpAndSettle();
+    Future<void> sync() async {
+      api.read = null;
+      await t.tap(find.byIcon(Icons.more_vert_rounded));
+      await t.pumpAndSettle();
+      await t.tap(find.text(l10n.modelsUpdateCatalog));
+      await t.pumpAndSettle();
+    }
+
+    await sync();
+    expect(api.catalogQuery, {'refresh': '1'});
+    expect(api.read, isNull);
+    api.catalog.complete({'providers': <dynamic>[]});
+    await t.pumpAndSettle();
+    expect(find.text(l10n.modelsCatalogUpdated), findsNothing);
+    api.read!.complete({
+      'selected': {'provider': 'openai', 'model': 'gpt-6.4-test'},
+    });
+    await t.pumpAndSettle();
+    expect(find.text('gpt-6.4-test'), findsOneWidget);
+    expect(find.text(l10n.modelsCatalogUpdated), findsOneWidget);
+
+    await sync();
+    api.read!.completeError(StateError('模型列表加载失败'));
+    await t.pumpAndSettle();
+    expect(find.text(l10n.modelsCatalogUpdated), findsNothing);
+    expect(find.text('模型列表加载失败'), findsOneWidget);
+    expect(Toast.of(t.element(find.byType(ModelsPage))).current?.kind, ToastKind.error);
+    await t.pumpWidget(const SizedBox());
+    assistant.dispose();
+    owner.dispose();
+  });
+
   testWidgets('CLI provider discloses cloud processing on the model page and picker', (t) async {
     final api = FakeApi(), owner = FakeApp(api);
     final assistant = AssistantController(owner, ScreenContext(), PlayerHub());

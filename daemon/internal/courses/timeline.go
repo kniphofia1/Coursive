@@ -139,11 +139,7 @@ func (l *Service) saveTimeline(ctx context.Context, lectureID string, chs, expec
 	if err != nil {
 		return nil, err
 	}
-	dur := lec.DurationS * 1000
-	if segs, _ := l.Store.Segments(ctx, lectureID, 0, 0); len(segs) > 0 && dur == 0 {
-		dur = segs[len(segs)-1].EndMs
-	}
-	chs, err = NormalizeTimeline(chs, dur)
+	chs, err = l.LectureTimeline(ctx, lec, chs)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +149,34 @@ func (l *Service) saveTimeline(ctx context.Context, lectureID string, chs, expec
 	return chs, nil
 }
 
+// LectureTimeline returns the chapters as SaveTimeline will index them.
+func (l *Service) LectureTimeline(ctx context.Context, lec store.Lecture, chs []store.Chapter) ([]store.Chapter, error) {
+	dur := lec.DurationS * 1000
+	if dur == 0 {
+		if segs, _ := l.Store.Segments(ctx, lec.ID, 0, 0); len(segs) > 0 {
+			dur = segs[len(segs)-1].EndMs
+		}
+	}
+	return NormalizeTimeline(chs, dur)
+}
+
 func (l *Service) DeleteTimeline(ctx context.Context, lectureID string) error {
+	return l.restoreTimeline(ctx, lectureID, nil, nil)
+}
+
+// RestoreTimelineIfCurrent restores the exact indexed times, even if the
+// lecture duration changed. An empty previous outline removes timeline.txt.
+func (l *Service) RestoreTimelineIfCurrent(ctx context.Context, lectureID string, previous, written []store.Chapter) error {
+	if len(written) == 0 {
+		return canvas.ErrStudyInvalid
+	}
+	if len(previous) == 0 {
+		previous = nil
+	}
+	return l.restoreTimeline(ctx, lectureID, previous, written)
+}
+
+func (l *Service) restoreTimeline(ctx context.Context, lectureID string, previous, expected []store.Chapter) error {
 	l.Commits.Lock()
 	defer l.Commits.Unlock()
 	if err := l.RecoverMirrors(ctx); err != nil {
@@ -163,7 +186,7 @@ func (l *Service) DeleteTimeline(ctx context.Context, lectureID string) error {
 	if err != nil {
 		return err
 	}
-	return l.writeTimeline(ctx, lec, nil, nil)
+	return l.writeTimeline(ctx, lec, previous, expected)
 }
 
 // writeTimeline publishes the file and its manifest while SQLite is open.
@@ -178,6 +201,9 @@ func (l *Service) writeTimeline(ctx context.Context, lec store.Lecture, chapters
 	}
 	defer root.Close()
 	if err := canvas.CheckedStudyDir(root, lec.Dir, false); err != nil {
+		if expected != nil && errors.Is(err, os.ErrNotExist) {
+			return store.ErrTimelineChanged
+		}
 		if chapters == nil && errors.Is(err, os.ErrNotExist) {
 			return l.Store.ReplaceTimeline(ctx, lec.ID, nil)
 		}

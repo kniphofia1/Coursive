@@ -62,7 +62,8 @@ func (l *Service) saveNoteLocked(ctx context.Context, root *os.Root, n store.Not
 	}
 	if guarded && old.ID != "" {
 		current, ok := ParseNoteText(string(original))
-		if !ok || current.ID != n.ID || (n.CourseID != "" && old.CourseID != n.CourseID) || old.LectureID != n.LectureID {
+		if !ok || current.ID != n.ID || current.CourseID != old.CourseID || current.LectureID != old.LectureID ||
+			(n.CourseID != "" && old.CourseID != n.CourseID) || old.LectureID != n.LectureID {
 			return n, canvas.ErrStudyConflict
 		}
 		if n.BaseBody != nil && current.Body != noteBody(*n.BaseBody) || n.BaseTitle != nil && current.Title != *n.BaseTitle {
@@ -70,7 +71,7 @@ func (l *Service) saveNoteLocked(ctx context.Context, root *os.Root, n store.Not
 		}
 		n.Pinned = old.Pinned
 	}
-	n.Title = noteTitle(n.Title)
+	n = NormalizeNote(n)
 	var dir string
 	switch {
 	case n.LectureID != "":
@@ -117,7 +118,6 @@ func (l *Service) saveNoteLocked(ctx context.Context, root *os.Root, n store.Not
 	}
 	fm := fmt.Sprintf("---\nschema: coursive/note@1\nid: %s\ntitle: %q\ncourse_id: %q\nlecture_id: %q\nsource: %s\npinned: %t\ncreated_at: %s\nupdated_at: %s\n---\n\n",
 		n.ID, n.Title, n.CourseID, n.LectureID, canvas.OrDefault(n.Source, "user"), n.Pinned, time.Unix(n.CreatedAt, 0).Format(time.RFC3339), stamp.Format(time.RFC3339))
-	n.Body = noteBody(n.Body)
 	m := l.BeginMirror()
 	err = l.Store.PutNoteMirrored(ctx, m.Token(), n, func() error {
 		if err := m.ReplaceRooted(root, n.Path, before, []byte(fm+n.Body)); err != nil {
@@ -146,6 +146,16 @@ func (l *Service) saveNoteLocked(ctx context.Context, root *os.Root, n store.Not
 }
 
 func (l *Service) DeleteNote(ctx context.Context, id string) error {
+	return l.deleteNote(ctx, id, nil)
+}
+
+// DeleteNoteIfCurrent checks both the index and the Markdown under the same
+// commit lock as deletion. An external editor may be ahead of the index.
+func (l *Service) DeleteNoteIfCurrent(ctx context.Context, expected store.Note) error {
+	return l.deleteNote(ctx, expected.ID, &expected)
+}
+
+func (l *Service) deleteNote(ctx context.Context, id string, expected *store.Note) error {
 	l.Commits.Lock()
 	defer l.Commits.Unlock()
 	if err := l.RecoverMirrors(ctx); err != nil {
@@ -165,6 +175,14 @@ func (l *Service) DeleteNote(ctx context.Context, id string) error {
 		before, err = indexedNoteBytes(root, n.Path)
 		if err != nil {
 			return err
+		}
+	}
+	if expected != nil {
+		current, ok := ParseNoteText(string(before))
+		if !ok || current.ID != id || current.CourseID != expected.CourseID || current.LectureID != expected.LectureID ||
+			current.Title != expected.Title || current.Body != expected.Body ||
+			n.Title != expected.Title || n.Body != expected.Body || n.CourseID != expected.CourseID || n.LectureID != expected.LectureID {
+			return canvas.ErrStudyConflict
 		}
 	}
 	if before == nil {
@@ -195,6 +213,12 @@ func indexedNoteBytes(root *os.Root, rel string) ([]byte, error) {
 		return nil, err
 	}
 	return MirrorFileBytes(root, rel)
+}
+
+// NormalizeNote returns the title and body as SaveNote will index them.
+func NormalizeNote(n store.Note) store.Note {
+	n.Title, n.Body = noteTitle(n.Title), noteBody(n.Body)
+	return n
 }
 
 func noteTitle(title string) string {

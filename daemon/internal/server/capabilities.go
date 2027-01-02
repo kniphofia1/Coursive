@@ -28,9 +28,10 @@ type capability struct {
 	Where string `json:"where,omitempty"`
 	// Tools are the external tools that already do this.
 	Tools []string `json:"tools,omitempty"`
-	// Op is the operation a window of the app runs with Input.
-	Op    string     `json:"op,omitempty"`
-	Input *argSchema `json:"input,omitempty"`
+	// A callable capability runs either Op in a window or directly in the daemon.
+	Op     string     `json:"op,omitempty"`
+	Daemon bool       `json:"daemon,omitempty"`
+	Input  *argSchema `json:"input,omitempty"`
 	// Remote is what another device of the same owner may ask for.
 	Remote *argSchema `json:"remote,omitempty"`
 }
@@ -53,8 +54,12 @@ type argSchema struct {
 	Description string                `json:"description,omitempty"`
 	Enum        []string              `json:"enum,omitempty"`
 	Pattern     string                `json:"pattern,omitempty"`
+	MaxLength   *int                  `json:"maxLength,omitempty"`
 	Minimum     *float64              `json:"minimum,omitempty"`
 	Maximum     *float64              `json:"maximum,omitempty"`
+	Items       *argSchema            `json:"items,omitempty"`
+	MinItems    *int                  `json:"minItems,omitempty"`
+	MaxItems    *int                  `json:"maxItems,omitempty"`
 	Properties  map[string]*argSchema `json:"properties,omitempty"`
 	Required    []string              `json:"required,omitempty"`
 }
@@ -81,8 +86,22 @@ func (s *argSchema) problem(name string, value any) string {
 			}
 		}
 		return ""
+	case []any:
+		if s.Type != "array" || s.Items == nil || (s.MinItems != nil && len(v) < *s.MinItems) || (s.MaxItems != nil && len(v) > *s.MaxItems) {
+			break
+		}
+		for _, item := range v {
+			if why := s.Items.problem(name, item); why != "" {
+				return why
+			}
+		}
+		return ""
 	case string:
-		if s.Type != "string" || len(v) > 256 {
+		limit := 256
+		if s.MaxLength != nil {
+			limit = *s.MaxLength
+		}
+		if s.Type != "string" || len(v) > limit {
 			break
 		}
 		if len(s.Enum) > 0 && !slices.Contains(s.Enum, v) {
@@ -112,7 +131,7 @@ func (c *capability) externalUse() string {
 	switch {
 	case c.Effect == "human":
 		return "learner_only"
-	case c.Op != "":
+	case c.Op != "" || c.Daemon:
 		return "call_capability"
 	case len(c.Tools) > 0:
 		return "tool"
@@ -206,14 +225,16 @@ type capabilityOutcome struct {
 	Previous map[string]any `json:"previous,omitempty"`
 }
 
-// change is what a reversible capability did, inside its receipt.
+// change holds the settings a window changed, inside its receipt.
 type change struct {
 	Set      map[string]any `json:"set"`
 	Previous map[string]any `json:"previous"`
 }
 
 // reversible says that a call of c leaves a receipt.
-func (c *capability) reversible() bool { return c.Effect == "reversible" && c.Op != "" }
+func (c *capability) reversible() bool {
+	return c.Effect == "reversible" && c.externalUse() == "call_capability"
+}
 
 func reversibleCapability(id string) bool {
 	c, err := findCapability(id)
@@ -229,7 +250,8 @@ func (s *Server) callCapability(w http.ResponseWriter, r *http.Request, g appGra
 		Request string         `json:"request_id"`
 		Epoch   string         `json:"expected_epoch"`
 	}
-	if err := deskBody(w, r, &q); err != nil {
+	// An edit may carry two 256 KiB bodies, each escaped as JSON.
+	if err := deskBodyLimit(w, r, &q, 4<<20); err != nil {
 		return nil, err
 	}
 	c, err := findCapability(q.ID)
@@ -250,11 +272,17 @@ func (s *Server) callCapability(w http.ResponseWriter, r *http.Request, g appGra
 	if q.Args == nil {
 		q.Args = map[string]any{}
 	}
+	if c.Daemon {
+		for _, key := range []string{"course_id", "lecture_id", "note_id"} {
+			value, supplied := q.Args[key]
+			if value == "" || !supplied && slices.Contains(c.Input.Required, key) {
+				out.Reason = "缺少 " + key
+				return out, nil
+			}
+		}
+	}
 	if why := c.Input.problem(c.ID, q.Args); why != "" {
 		return nil, badRequest(why)
-	}
-	if out.Reason, err = s.missingTarget(r.Context(), c, q.Args); err != nil || out.Reason != "" {
-		return out, err
 	}
 	op, err := json.Marshal(c.operation(q.Args))
 	if err != nil {
@@ -263,13 +291,36 @@ func (s *Server) callCapability(w http.ResponseWriter, r *http.Request, g appGra
 	// Another session or the resident assistant cannot read or repeat this one.
 	key := digest([]byte(g.Session + "|" + q.Request))
 	id := externalCommand + key[:32]
-	receipt := "receipt-" + digest([]byte(c.ID + "|" + key))[:48]
+	var rec deskReceipt
 	if c.reversible() {
-		if done, err := s.openReceipt(r.Context(), c, receipt, id, op); done != nil || err != nil {
+		// Window commands already share a request namespace. Daemon writes
+		// share one on disk so a retry cannot switch to another capability.
+		scope := c.ID
+		if c.Daemon {
+			scope = "call_capability"
+		}
+		rec.ID = "receipt-" + digest([]byte(scope + "|" + key))[:48]
+		rec.Name, rec.InputHash = c.ID, digest(op)
+		if done, err := s.replayChange(&rec, id); done != nil || err != nil {
 			if done != nil {
 				done.RequestID = q.Request
 				return *done, nil
 			}
+			return nil, err
+		}
+	}
+	if c.Daemon {
+		err := s.runStudyCapability(r, g, c.ID, op, rec, &out)
+		if err == nil && c.Effect != "read" {
+			s.bridge.audit.record("call_capability", "", out.State, c.ID)
+		}
+		return out, err
+	}
+	if out.Reason, err = s.missingTarget(r.Context(), c, q.Args); err != nil || out.Reason != "" {
+		return out, err
+	}
+	if c.reversible() && rec.Created == 0 {
+		if err := s.openReceipt(r.Context(), &rec); err != nil {
 			return nil, err
 		}
 	}
@@ -283,7 +334,7 @@ func (s *Server) callCapability(w http.ResponseWriter, r *http.Request, g appGra
 	}
 	s.bridge.audit.record("call_capability", "", outcome.State, c.ID)
 	if c.reversible() {
-		if err := s.closeReceipt(receipt, q.Args, &outcome, &out); err != nil {
+		if err := s.closeReceipt(rec.ID, q.Args, &outcome, &out); err != nil {
 			return nil, err
 		}
 	}
@@ -300,8 +351,11 @@ func (s *Server) callCapability(w http.ResponseWriter, r *http.Request, g appGra
 	return out, nil
 }
 
-// operation is what the app receives for a call of c.
+// operation is what the executor receives for a call of c.
 func (c *capability) operation(args map[string]any) map[string]any {
+	if c.Daemon {
+		return args
+	}
 	switch c.ID {
 	case "settings.read":
 		change, _ := findCapability("settings.change")
@@ -314,33 +368,48 @@ func (c *capability) operation(args map[string]any) map[string]any {
 	return op
 }
 
-// openReceipt records a change before it is made. It returns the outcome of a
-// request that was made before, also after a restart.
-func (s *Server) openReceipt(ctx context.Context, c *capability, id, command string, op []byte) (*capabilityOutcome, error) {
-	if err := s.maintainDeskReceipts(ctx, time.Now(), id, "", deskReceiptLimit); err != nil {
-		return nil, err
-	}
-	rec, err := s.readReceipt(id)
+// Replay before looking up the target. It may have changed or disappeared.
+func (s *Server) replayChange(request *deskReceipt, command string) (*capabilityOutcome, error) {
+	rec, err := s.readReceipt(request.ID)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return nil, s.saveReceipt(deskReceipt{ID: id, InputHash: digest(op), Name: c.ID, Created: time.Now().UnixNano()})
+		return nil, nil
 	case err != nil:
 		return nil, err
-	case rec.InputHash != digest(op):
+	case rec.Name != request.Name || rec.InputHash != request.InputHash:
 		return nil, apiError{409, "这个请求编号已用于另一项操作"}
 	case rec.Result != nil:
-		out := &capabilityOutcome{Receipt: id, Previous: rec.change().Previous}
+		out := &capabilityOutcome{Receipt: rec.ID}
+		if values, ok := rec.Result["values"]; ok {
+			out.Values, err = json.Marshal(values)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			out.Previous = rec.change().Previous
+		}
 		out.State = "done"
 		if rec.Undone {
 			out.Reason = "这项更改后来被撤销了"
 		}
 		return out, nil
-	case !s.commands.has(command): // This daemon started after the call.
+	case rec.Note != nil || rec.Outline != nil || !s.commands.has(command):
 		out := &capabilityOutcome{}
-		out.State, out.Reason = "unknown", "应用没有回应，请用 settings.read 查看当前值"
+		out.State, out.Reason = "unknown", "操作中断，请用 "+strings.Split(rec.Name, ".")[0]+".read 查看当前值"
 		return out, nil
 	}
+	*request = rec // The window may still report the outcome of this command.
 	return nil, nil
+}
+
+// openReceipt records a request before the executor can change anything.
+func (s *Server) openReceipt(ctx context.Context, rec *deskReceipt) error {
+	now := time.Now()
+	if err := s.maintainDeskReceipts(ctx, now, rec.ID, "", deskReceiptLimit); err != nil {
+		return err
+	}
+	rec.Created = now.UnixNano()
+	return s.saveReceipt(*rec)
 }
 
 // closeReceipt keeps the receipt of a change that was made.
@@ -350,15 +419,7 @@ func (s *Server) closeReceipt(id string, set map[string]any, made *uiOutcome, ou
 	}
 	previous := map[string]any{}
 	if made.State != "done" || json.Unmarshal(made.Values, &previous) != nil || len(previous) == 0 {
-		root, err := s.receiptRoot()
-		if err != nil {
-			return err
-		}
-		defer func() { _ = root.Close() }()
-		if err = root.Remove(id + ".json"); errors.Is(err, os.ErrNotExist) {
-			err = nil
-		}
-		return err
+		return s.discardReceipt(id)
 	}
 	made.Values = nil
 	out.Receipt, out.Previous = id, previous
@@ -370,8 +431,29 @@ func (s *Server) closeReceipt(id string, set map[string]any, made *uiOutcome, ou
 	for key := range previous {
 		changed[key] = set[key]
 	}
-	rec.Result = map[string]any{"state": "done", "receipt_id": id, "receipt": change{changed, previous}}
-	if err = s.saveReceipt(rec); err != nil {
+	return s.finishChange(rec, &change{changed, previous}, nil)
+}
+
+func (s *Server) discardReceipt(id string) error {
+	root, err := s.receiptRoot()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err = root.Remove(id + ".json"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) finishChange(rec deskReceipt, settings *change, values json.RawMessage) error {
+	rec.Result = map[string]any{"state": "done", "receipt_id": rec.ID}
+	if settings != nil {
+		rec.Result["receipt"] = settings
+	} else {
+		rec.Result["values"] = values
+	}
+	if err := s.saveReceipt(rec); err != nil {
 		return err
 	}
 	s.receiptEvent(rec)
@@ -384,13 +466,16 @@ func (r *deskReceipt) change() (c change) {
 	return c
 }
 
-// undoChange restores the settings that nobody changed since. It returns the
+// undoChange restores the values that nobody changed since. It returns the
 // titles of the others. It is called with bridge.mu held and releases it
 // while the app works.
 func (s *Server) undoChange(ctx context.Context, r deskReceipt) ([]string, error) {
 	c, err := findCapability(r.Name)
 	if err != nil {
 		return nil, err
+	}
+	if c.Daemon {
+		return s.undoStudyChange(ctx, r)
 	}
 	made := r.change()
 	op, err := json.Marshal(map[string]any{"op": c.Op, "set": made.Previous, "expected": made.Set})

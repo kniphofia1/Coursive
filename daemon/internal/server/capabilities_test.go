@@ -15,17 +15,18 @@ func TestTrustLimitsWhatExternalAssistantsCall(t *testing.T) {
 	seen := map[string]bool{}
 	for i := range capabilities {
 		c := &capabilities[i]
-		if seen[c.ID] || c.Title == "" || (c.Op == "") != (c.Input == nil) {
+		executable := c.Op != "" || c.Daemon
+		if seen[c.ID] || c.Title == "" || executable != (c.Input != nil) || c.Op != "" && c.Daemon {
 			t.Errorf("%s: repeated or incomplete", c.ID)
 		}
 		seen[c.ID] = true
 		for trust, effects := range callable {
 			allowed := c.refusal(trust) == ""
-			if want := c.Op != "" && slices.Contains(effects, c.Effect); allowed != want {
+			if want := executable && slices.Contains(effects, c.Effect); allowed != want {
 				t.Errorf("%s (%s) under %s: allowed=%v", c.ID, c.Effect, trust, allowed)
 			}
 		}
-		if c.Effect == "human" && (c.Where == "" || c.Op != "") {
+		if c.Effect == "human" && (c.Where == "" || executable) {
 			t.Errorf("%s belongs to the learner", c.ID)
 		}
 	}
@@ -258,8 +259,8 @@ func TestAnInterruptedChangeIsUnknown(t *testing.T) {
 		session = g.Session
 	}
 	id := "receipt-" + digest([]byte(c.ID + "|" + digest([]byte(session+"|lost"))))[:48]
-	if done, err := f.server.openReceipt(t.Context(), c, id, "command", op); done != nil || err != nil {
-		t.Fatal(done, err)
+	if err := f.server.openReceipt(t.Context(), &deskReceipt{ID: id, Name: c.ID, InputHash: digest(op)}); err != nil {
+		t.Fatal(err)
 	}
 	got := f.tool(key, "call_capability", map[string]any{"id": c.ID, "request_id": "lost", "args": args}, 200).(map[string]any)
 	if got["state"] != "unknown" || got["receipt_id"] != nil {

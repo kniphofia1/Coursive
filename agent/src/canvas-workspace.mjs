@@ -105,7 +105,7 @@ const reads = [
 		offset,
 	}),
 ];
-const inkTool = tool("inspect_canvas_view", "学生明确问手写或圈画时查看可见卡片或视口。", {
+const inkTool = tool("inspect_canvas_view", "学生明确问手写、圈画或附上裁剪选区时，按需查看相关卡片或区域。", {
 	card_id: Type.Optional(str()),
 	region: Type.Optional(Type.Array(Type.Number(), { minItems: 4, maxItems: 4 })),
 });
@@ -126,32 +126,35 @@ const quizTool = tool(
 );
 const textResult = (value) => ({ content: [{ type: "text", text: neutralize(JSON.stringify(value)) }] });
 
+const suppressInk =
+	/(?:不要|不用|别|无需|忽略|不看|without|ignore|do not|don\x27t).{0,18}(?:手写|笔迹|字迹|草稿|我的算式|我写|我画|圈画|圈出|画的|批注|handwrit|my (?:working|diagram|annotation))/iu;
+const mentionsInk = /(?:手写|笔迹|我写|我画|圈画|批注|handwrit|my (?:working|diagram|annotation))/iu;
+const generalInkQuestion =
+	/(?:手写|圈画|笔迹|字迹|草稿|handwriting).{0,4}(?:识别原理|是什么|的定义|recognition works)/iu;
+
 export function workspaceIntent(
 	text,
-	/** @type {{skill?: string, proposal_grant?: boolean, quiz_grant?: boolean}} */ {
-		skill,
-		proposal_grant,
-		quiz_grant,
-	} = {},
+	/** @type {{
+	 * skill?: string, proposal_grant?: boolean, quiz_grant?: boolean,
+	 * chips?: {kind: string, attachment_id?: string}[], shortcut?: {scope: string, promptTemplate?: string}
+	 * }} */
+	{ skill, proposal_grant, quiz_grant, chips, shortcut } = {},
 ) {
 	const answerOnly =
 		skill === "socratic" ||
 		/只(?:需|要)?(?:回答|讲解|解释|问答)|(?:不|别|勿|无需|不用|不要).{0,6}(?:建卡|制卡|创建卡|[改动]画布|生成.{0,2}卡|添加.{0,2}卡)|answer only|(?:do not|don't|no) (?:create |add )?(?:any )?cards?/iu.test(
 			text,
 		);
+	// The learner grants quiz creation by choosing the practice mode, never by wording.
 	const quiz = !answerOnly && quiz_grant === true && !skill;
 	const edit = !answerOnly && (proposal_grant === true || skill === "handout" || quiz);
-	const suppressInk =
-		/(?:不要|不用|别|无需|忽略|不看|without|ignore|do not|don\x27t).{0,18}(?:手写|笔迹|我写|圈画|handwrit|my working)/iu.test(
-			text,
-		);
 	const ink =
-		!suppressInk && /(?:手写|笔迹|我写|我画|圈画|批注|handwrit|my (?:working|diagram|annotation))/iu.test(text);
-	return {
-		quiz,
-		edit,
-		ink: ink && !/(?:手写|圈画|笔迹|handwriting).{0,4}(?:识别原理|是什么|的定义|recognition works)/iu.test(text),
-	};
+		!suppressInk.test(text) &&
+		!suppressInk.test(shortcut?.promptTemplate ?? "") &&
+		(shortcut?.scope === "ink" ||
+			chips?.some((c) => c?.kind === "region" && typeof c.attachment_id === "string" && c.attachment_id.length > 0) ||
+			(mentionsInk.test(text) && !generalInkQuestion.test(text)));
+	return { quiz, edit, ink };
 }
 
 const summaries = {

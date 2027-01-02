@@ -21,6 +21,7 @@ async function startHost(t, cards) {
 			AGENT_DATA_DIR: dir,
 			LIBRARY_ROOT: dir,
 			AGENT_DISABLE_AGY_CLI: "1",
+			PI_OFFLINE: "1",
 			COURSIVE_TOKEN: "cards",
 		},
 		stdio: ["ignore", "pipe", "ignore"],

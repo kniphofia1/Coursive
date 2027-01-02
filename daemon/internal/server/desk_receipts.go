@@ -26,6 +26,8 @@ import (
 // carries host-generated entity IDs and snapshots, never a bearer credential.
 type deskReceipt struct {
 	Memory                             *deskMemorySnapshot `json:",omitempty"`
+	Outline                            *outlineChange      `json:",omitempty"`
+	Note                               *noteChange         `json:",omitempty"`
 	ID, Group, InputHash, Name, Canvas string
 	PendingTask                        string `json:",omitempty"`
 	Created                            int64
