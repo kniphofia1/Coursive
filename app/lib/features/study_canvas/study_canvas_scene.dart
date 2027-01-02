@@ -187,6 +187,25 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
                   )
                 else
                   overlay,
+              if (!widget.fullscreen &&
+                  (overlay == null || (canvasScope.tools.readerPens && reader != canvasScope.edits.textCard)))
+                Positioned.fill(
+                  bottom: overlay == null ? size.maxHeight - canvasScope.viewport.size.height : 0,
+                  child: _isolateUpdates(
+                    ListenableBuilder(
+                      listenable: _chrome,
+                      builder: (context, _) => CanvasDockGroup(
+                        topInset: overlay == null
+                            ? canvasScope.bars.topBarsBottom + Space.sm
+                            : (Platform.isMacOS ? canvasScope.bars.topBarsInset : MediaQuery.paddingOf(context).top) +
+                                  kToolbarHeight +
+                                  Space.sm,
+                        rightInset: canvasScope.bars.drawerInset,
+                        children: [canvasScope.tools.penDock()],
+                      ),
+                    ),
+                  ),
+                ),
               if (!widget.fullscreen)
                 CanvasDrawer(
                   key: canvasScope.drawer.panelKey,
@@ -599,11 +618,6 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
       ListenableBuilder(listenable: _chrome, builder: (_, _) => _chromeControls(d));
 
   Widget _chromeControls(StudyDocument d) {
-    final palette = CanvasDockGroup(
-      topInset: canvasScope.bars.topBarsBottom + Space.sm,
-      rightInset: canvasScope.bars.drawerInset,
-      children: [canvasScope.tools.penDock()],
-    );
     final bars = canvasScope.bars.fixedTopBars();
     (StudyCard?, StudyTool, int?)? selected;
     Widget? actions;
@@ -640,7 +654,6 @@ class SceneRenderer extends SceneBase with CanvasCards, StudyPlugins {
         return Stack(
           fit: StackFit.expand,
           children: [
-            palette,
             if (canvasScope.tools.activeTool != StudyTool.pan &&
                 (direct || (canvasScope.edits.wholeCardSelected && canvasScope.input.drawingPointer == null)))
               canvasScope.edits.transformFrame(actions),

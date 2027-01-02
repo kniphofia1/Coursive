@@ -431,6 +431,9 @@ abstract class DrawingToolsBase extends CanvasComponent {
   set paperStyle(String value);
   int get paperColor;
   set paperColor(int value);
+  StudyDockPlacement canvasPenPlacement = const StudyDockPlacement(StudyDockEdge.bottom);
+  StudyDockPlacement readerPenPlacement = const StudyDockPlacement(StudyDockEdge.top);
+  bool get readerPens => !const {null, 'video', 'lecture'}.contains(canvasScope.reader.focusedMaterial?.type);
   StudyDockPlacement get penPlacement;
   set penPlacement(StudyDockPlacement value);
   StudyDockPlacement get aiPlacement;

@@ -23,8 +23,10 @@ class StudyPaperReader extends StatefulWidget {
     required this.read,
     required this.jump,
     this.useSelection,
+    this.toolbarGap,
   });
   final Widget body;
+  final Widget? toolbarGap;
   final int page, count;
   final Future<Map> Function(String query, int first) navigation;
   final Future<String> Function(int page) read;
@@ -140,8 +142,9 @@ class _StudyPaperReaderState extends State<StudyPaperReader> {
     final contents = _tool == _PaperTool.contents;
     return Column(
       children: [
+        ?widget.toolbarGap,
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+          mainAxisAlignment: widget.toolbarGap == null ? MainAxisAlignment.end : MainAxisAlignment.start,
           children: [
             _button(_PaperTool.contents, Icons.toc, l10n.outlineContents),
             _button(_PaperTool.search, Icons.search, l10n.studySearchPaper),

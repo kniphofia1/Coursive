@@ -42,6 +42,10 @@ class MarkdownFocusReader extends StatefulWidget {
     this.onBookmark,
     this.annotationsMenu,
     this.controller,
+    this.headerActions,
+    this.toolbarGap,
+    this.paperBuilder,
+    this.prefix = 0,
     this.libraryNote = false,
   });
   final Note document;
@@ -52,7 +56,9 @@ class MarkdownFocusReader extends StatefulWidget {
   final void Function(String, int)? onPlay;
   final MarkdownSectionDecorator? decorateSection;
   final Map? bookmark;
-  final Widget? annotationsMenu;
+  final Widget? annotationsMenu, headerActions, toolbarGap;
+  final Widget Function(List<Widget>)? paperBuilder;
+  final int prefix;
   final MdReaderController? controller;
   final ValueChanged<Map<String, dynamic>>? onBookmark;
   final bool libraryNote;
@@ -62,7 +68,7 @@ class MarkdownFocusReader extends StatefulWidget {
 }
 
 class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
-  late MdDoc _doc = MdDoc(widget.document.body);
+  late MdDoc _doc = MdDoc(widget.document.body, prefix: widget.prefix);
   late final _reader = widget.controller ?? MdReaderController();
   bool _search = false;
   CoursiveRef? _ref;
@@ -71,8 +77,8 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
   @override
   void didUpdateWidget(MarkdownFocusReader old) {
     super.didUpdateWidget(old);
-    if (old.document.body != widget.document.body) {
-      _doc = MdDoc(widget.document.body);
+    if (old.document.body != widget.document.body || old.prefix != widget.prefix) {
+      _doc = MdDoc(widget.document.body, prefix: widget.prefix);
     }
   }
 
@@ -142,6 +148,7 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
             leading: widget.onBack == null ? null : BackButton(onPressed: widget.onBack),
             title: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
+              ?widget.headerActions,
               IconButton(
                 tooltip: l10n.commonFind,
                 isSelected: _search,
@@ -235,6 +242,7 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
               Expanded(
                 child: Column(
                   children: [
+                    ?widget.toolbarGap,
                     AnimatedSize(
                       duration: Motion.durationOf(context, Motion.medium2),
                       curve: Motion.emphasized,
@@ -252,6 +260,7 @@ class _MarkdownFocusReaderState extends State<MarkdownFocusReader> {
                         doc: _doc,
                         allowRemoteImages: n.source != 'agent',
                         controller: _reader,
+                        paperBuilder: widget.paperBuilder,
                         decorateSection: widget.decorateSection,
                         fabric: widget.fabric,
                         bookmark: widget.bookmark,

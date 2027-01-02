@@ -139,7 +139,7 @@ class ExportSnapshot {
         final surface = InkSurface.pdf(c, c.pageAspect);
         final f = surface.frame;
         imageBounds = (c.contentRect.topLeft + f.topLeft * c.contentScale) & (f.size * c.contentScale);
-        strokes.addAll(attached.where((s) => s.space == InkSpace.pdf && s.page == c.page).map(surface.project));
+        strokes.addAll(attached.where((s) => s.space == InkSpace.pdf && s.page == pdfInkPage(c)).map(surface.project));
       }
       final lines = [
         if (c.type == 'widget') c.contentText else if (c.text.isNotEmpty) portableFabricMarkdown(c.text),

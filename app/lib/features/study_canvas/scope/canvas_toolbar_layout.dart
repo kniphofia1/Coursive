@@ -156,7 +156,7 @@ class _StudyEdgeDockState extends State<StudyEdgeDock> with TickerProviderStateM
     final dockSize = _settledSizes[vertical] ?? _settledSizes[!vertical]?.flipped ?? const Size(52, 52);
     final length = vertical ? dockSize.height : dockSize.width;
     final screenLength = vertical ? size.height : size.width;
-    final low = vertical ? 64.0 : widget.startInset + 12.0;
+    final low = vertical ? math.max(64.0, _group!.widget.topInset) : widget.startInset + Space.md;
     final high = screenLength - length - (vertical ? 64.0 : 12.0);
     final along = vertical ? center.dy : center.dx;
     setState(() {
@@ -344,8 +344,8 @@ class _DockGroupState extends State<CanvasDockGroup> {
   }
 
   @override
-  Widget build(BuildContext context) => Positioned.fill(
-    right: widget.rightInset,
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(right: widget.rightInset),
     child: _DockScope(
       group: this,
       child: CustomMultiChildLayout(
@@ -382,7 +382,8 @@ class _DockGroupLayout extends MultiChildLayoutDelegate {
         state._settledSizes[state.widget.placement.vertical] = child;
       }
       final placement = state._target ?? state.widget.placement;
-      final docked = studyDockRect(size, child, placement, occupied, inset: state.widget.startInset);
+      final inset = state.widget.startInset;
+      final docked = studyDockRect(size, child, placement, occupied, inset: inset, topInset: group.widget.topInset);
       Rect rect = docked;
       if (state._center != null) {
         final free = Rect.fromCenter(center: state._center!, width: child.width, height: child.height);
@@ -400,12 +401,22 @@ class _DockGroupLayout extends MultiChildLayoutDelegate {
 
 /// Prefer the requested position, then slide along the edge; if the edge is
 /// full, use another inward lane. Includes corner and zoom-control avoidance.
-Rect studyDockRect(Size size, Size child, StudyDockPlacement p, List<Rect> occupied, {double inset = 0}) {
+Rect studyDockRect(
+  Size size,
+  Size child,
+  StudyDockPlacement p,
+  List<Rect> occupied, {
+  double inset = 0,
+  double topInset = 0,
+}) {
   final freeX = math.max(0.0, size.width - child.width);
   final freeY = math.max(0.0, size.height - child.height);
   final left = math.min(freeX, p.vertical ? studyDockMargin : inset + 12);
   final right = math.max(left, freeX - (p.vertical ? studyDockMargin : 12));
-  final top = math.min(freeY, p.vertical ? 64.0 : studyDockMargin);
+  final top = math.min(
+    freeY,
+    math.max(p.vertical ? 64.0 : studyDockMargin, p.edge == StudyDockEdge.bottom ? 0.0 : topInset),
+  );
   final bottom = math.max(top, freeY - (p.vertical ? 64.0 : studyDockMargin));
   final low = p.vertical ? top : left, high = p.vertical ? bottom : right;
   final length = p.vertical ? child.height : child.width;

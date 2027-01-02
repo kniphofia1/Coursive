@@ -49,7 +49,16 @@ class DrawingTools extends DrawingToolsBase with StudyPenPalette {
   @override
   int paperColor = 0xffffffff;
   @override
-  StudyDockPlacement penPlacement = const StudyDockPlacement(StudyDockEdge.bottom);
+  StudyDockPlacement get penPlacement => readerPens ? readerPenPlacement : canvasPenPlacement;
+  @override
+  set penPlacement(StudyDockPlacement value) {
+    if (readerPens) {
+      readerPenPlacement = value;
+    } else {
+      canvasPenPlacement = value;
+    }
+  }
+
   @override
   StudyDockPlacement aiPlacement = const StudyDockPlacement(StudyDockEdge.right, .34);
   @override

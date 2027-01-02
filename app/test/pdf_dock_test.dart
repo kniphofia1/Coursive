@@ -523,17 +523,19 @@ fi
     addTearDown(() => pdf.cache.delete(recursive: true));
     pdf.strokes.add(StudyStroke.pdf(2, [const Offset(.2, .5), const Offset(.8, .5)]));
     pdf.savedCount = 1;
-    await t.pumpWidget(
+    Future<void> show(bool erasing) => t.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: PDFDock(pdf: pdf, horizontal: true)),
+        home: Scaffold(
+          body: PDFDock(pdf: pdf, horizontal: true, erasing: erasing),
+        ),
       ),
     );
+    await show(false);
     expect(find.byIcon(Icons.border_right), findsNothing);
     await t.tap(find.byTooltip('下一页'));
     await t.pumpAndSettle();
     expect(find.text('2 / 4'), findsOneWidget);
-    await t.tap(find.byTooltip('橡皮擦'));
-    await t.pump();
+    await show(true);
     final page = find.byType(PageView);
     final center = t.getCenter(page);
     await t.dragFrom(center - const Offset(0, 15), const Offset(0, 30), kind: ui.PointerDeviceKind.stylus);
@@ -542,8 +544,7 @@ fi
     await t.pump(const Duration(milliseconds: 250));
     expect(pdf.savedCount, 0);
     pdf.strokes.add(StudyStroke.pdf(2, [const Offset(.2, .5), const Offset(.8, .5)]));
-    await t.tap(find.byTooltip('橡皮擦'));
-    await t.pump();
+    await show(false);
     await t.dragFrom(center - const Offset(0, 15), const Offset(0, 30), kind: ui.PointerDeviceKind.invertedStylus);
     await t.pumpAndSettle();
     expect(pdf.strokes, isEmpty);

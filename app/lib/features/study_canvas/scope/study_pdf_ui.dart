@@ -15,6 +15,17 @@ import '../readers/study_paper_reader.dart';
 import 'canvas_config.dart';
 import 'canvas_ports.dart';
 import 'canvas_tool_widgets.dart';
+import 'reader_ink.dart';
+
+Widget pdfPreviewLayer(CanvasScope owner, StudyCard card) => ListenableBuilder(
+  listenable: owner.tools.revision,
+  builder: (_, _) {
+    final text = owner.tools.activeTool == StudyTool.select
+        ? owner.reader.pdfTextLayer(card, math.max(1, card.page))
+        : const SizedBox.expand();
+    return owner.reader.focusedMaterial == card ? ReaderInk(owner, card, space: InkSpace.pdf, child: text) : text;
+  },
+);
 
 class CanvasPDFBody extends StatefulWidget {
   const CanvasPDFBody({super.key, required this.owner, required this.card});
@@ -105,16 +116,10 @@ class _PDFBodyState extends State<CanvasPDFBody> {
                 ),
               if (failedPage case final number?)
                 Center(child: PdfNotice(l10n.canvasPdfPageFailed, () => page(number), label: l10n.canvasPdfReload)),
-              if (!busy &&
-                  failedPage == null &&
-                  widget.owner.tools.activeTool == StudyTool.select &&
-                  card.pageAspect > 0)
+              if (!busy && failedPage == null && card.pageAspect > 0)
                 Positioned.fill(
                   child: Center(
-                    child: AspectRatio(
-                      aspectRatio: card.pageAspect,
-                      child: widget.owner.reader.pdfTextLayer(card, card.page),
-                    ),
+                    child: AspectRatio(aspectRatio: card.pageAspect, child: pdfPreviewLayer(widget.owner, card)),
                   ),
                 ),
               if (busy) const Center(child: CircularProgressIndicator()),
@@ -334,8 +339,6 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
       _doc = s.data!;
       _scheduleFollow();
       final reading = widget.owner.reader.focusedMaterial?.id == widget.card.id;
-      // Tool changes do not rebuild the workspace, and the focused reader has
-      // its own pen and eraser buttons.
       return ListenableBuilder(
         listenable: widget.owner.tools.revision,
         builder: (_, _) => PDFDock(
@@ -361,7 +364,6 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
           marker: widget.owner.tools.brush.family == 'highlighter',
           eraseMode: widget.owner.tools.eraserMode,
           eraseRadius: widget.owner.tools.eraserSize,
-          onTool: (eraser) => widget.owner.tools.chooseTool(eraser ? StudyTool.eraser : StudyTool.pen),
           onPage: (page) {
             if (widget.root != null || widget.card.page == page) return;
             widget.card.page = page;
@@ -375,6 +377,11 @@ class CanvasPdfState extends CanvasPdfBase<CanvasPdf> {
 }
 
 mixin StudyPaperFocus on MaterialReaderBase {
+  Widget get readerDockGap => ListenableBuilder(
+    listenable: canvasScope.bars.revision,
+    builder: (_, _) => SizedBox(height: canvasScope.tools.penPlacement.edge == StudyDockEdge.top ? kToolbarHeight : 0),
+  );
+
   @override
   Widget paperReader(StudyDocument d, StudyCard card, Widget body) {
     final paged = card.type == 'pdfdoc';
@@ -390,6 +397,7 @@ mixin StudyPaperFocus on MaterialReaderBase {
     bool active() => mounted && document == d && d.cards.contains(card) && focusedMaterial?.id == card.id;
 
     return StudyPaperReader(
+      toolbarGap: readerDockGap,
       key: ValueKey('study-paper-reader/${card.id}'),
       body: body,
       page: page,

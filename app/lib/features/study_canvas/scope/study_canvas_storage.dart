@@ -186,12 +186,7 @@ class DocumentRepository extends DocumentRepositoryBase {
       final restoring = rawDraft != null;
       persistence.recoveryBaseRead = restoring ? RecoveryBaseRead.reopenedDraft : null;
       if (restoring) d.edit = 1;
-      canvasScope.reader.focusedMaterial = d.cards
-          .where((c) => c.id == canvasScope.reader.focusedMaterial?.id)
-          .firstOrNull;
-      canvasScope.reader.returnToMaterial = d.cards
-          .where((c) => c.id == canvasScope.reader.returnToMaterial?.id)
-          .firstOrNull;
+      _rebindReader(d);
       canvasScope.drawer.adoptThreads(d);
       d.addListener(changed);
       d.inkChanges.onCommit = _inkCommitted;
@@ -290,6 +285,7 @@ class DocumentRepository extends DocumentRepositoryBase {
   /// started from. Text being typed is kept apart from its card.
   bool get _mergeBlocked =>
       _restoring != null ||
+      document?.erasing == true ||
       persistence.saving != null ||
       persistence.recoveryBaseRead != null ||
       document?.edit == initialMaterialsEdit && document?.edit != persistence.savedEdit ||
@@ -323,12 +319,10 @@ class DocumentRepository extends DocumentRepositoryBase {
       if (restored != null) d.addPatchUndo(restored);
       if (!unsaved) persistence.savedEdit = d.edit + 1;
       d.changed();
-      final edits = canvasScope.edits, reader = canvasScope.reader;
+      final edits = canvasScope.edits;
       edits.selection.removeWhere((id) => d.cardById(id) == null);
       edits.detail.strokeIds.removeWhere((id) => d.strokeById(id) == null);
       if (d.cardById(edits.detail.objectId ?? '') == null) edits.detail.objectId = null;
-      reader.focusedMaterial = d.cardById(reader.focusedMaterial?.id ?? '');
-      reader.returnToMaterial = d.cardById(reader.returnToMaterial?.id ?? '');
       if (batches.isNotEmpty) canvasScope.desk.batchesShown(batches, before: before, inverse: inverse);
       canvasScope.drawer.adoptThreads(d);
       unawaited(canvasScope.drawer.refreshLinkedNotes(d));
@@ -483,6 +477,19 @@ class DocumentRepository extends DocumentRepositoryBase {
     }
   }
 
+  void _rebindReader(StudyDocument d) {
+    final reader = canvasScope.reader;
+    StudyCard? live(StudyCard? old) {
+      final card = old == null ? null : d.cardById(old.id);
+      return card != null && d.visible(card.layer) ? card : null;
+    }
+
+    reader.returnToMaterial = live(reader.returnToMaterial);
+    final focused = live(reader.focusedMaterial);
+    if (focused == null && reader.focusedMaterial != null) return reader.closeMaterialReader();
+    reader.focusedMaterial = focused;
+  }
+
   @override
   void changed() {
     if (disposed) return;
@@ -496,10 +503,7 @@ class DocumentRepository extends DocumentRepositoryBase {
     if (editing != null && !canvasScope.edits.newText) {
       canvasScope.edits.textCard = canvasScope.edits.liveTextCard(document!, editing) ?? editing;
     }
-    final focused = canvasScope.reader.focusedMaterial;
-    if (focused != null && focused.markdownReader) {
-      canvasScope.reader.focusedMaterial = canvasScope.edits.liveTextCard(document!, focused);
-    }
+    _rebindReader(document!);
     if (canvasScope.edits.selectionReady) {
       canvasScope.edits.detail.strokeIds.removeWhere((id) => document!.strokeById(id) == null);
       canvasScope.edits.selection.removeWhere((id) => document!.cardById(id) == null);

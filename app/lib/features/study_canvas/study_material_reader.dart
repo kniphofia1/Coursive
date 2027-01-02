@@ -4,13 +4,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:gpt_markdown/gpt_markdown.dart' show GptMarkdownTheme, TableOverflow, TableStyle;
+import 'package:flutter/services.dart';
+import 'package:gpt_markdown/gpt_markdown.dart' show GptMarkdownTheme;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api.dart' show errorText;
 import '../../core/mobile_platform.dart';
 import '../../core/models.dart' hide Source;
-import '../../core/stylus_contact.dart';
 import '../../l10n/l10n.dart';
 import '../../theme/markdown_theme.dart';
 import '../../theme/tokens.dart';
@@ -30,6 +30,7 @@ import 'scope/canvas_tool_widgets.dart';
 import 'scope/study_canvas_paint.dart';
 import 'scope/study_desk_rich.dart';
 import 'scope/study_document_parse.dart';
+import 'scope/reader_ink.dart';
 import 'scope/study_image_reader.dart';
 import 'scope/study_pdf_ui.dart';
 import 'scope/study_video_reader.dart';
@@ -201,8 +202,53 @@ class MaterialReaderController extends MaterialReaderBase
     });
   }
 
+  Widget _readerActions(StudyDocument d) {
+    final tools = canvasScope.tools;
+    return ListenableBuilder(
+      listenable: Listenable.merge([d, tools.revision, canvasScope.edits.selectionTransform.controls]),
+      builder: (_, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: const ValueKey('study-tool-select'),
+            tooltip: l10n.studyReadTool,
+            icon: const Icon(Icons.near_me_outlined),
+            isSelected: tools.activeTool == StudyTool.select,
+            onPressed: () => tools.chooseTool(StudyTool.select),
+          ),
+          IconButton(tooltip: l10n.commonUndo, icon: const Icon(Icons.undo), onPressed: d.canUndo ? d.undo : null),
+          IconButton(tooltip: l10n.studyRedo, icon: const Icon(Icons.redo), onPressed: d.canRedo ? d.redo : null),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget materialReader(StudyCard card) {
+    final reader = _reader(card);
+    if (card.type == 'lecture' || card.type == 'video' || card == canvasScope.edits.textCard) return reader;
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        final keys = HardwareKeyboard.instance;
+        final focus = FocusManager.instance.primaryFocus?.context;
+        if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyZ) return KeyEventResult.ignored;
+        if (!keys.isControlPressed && !keys.isMetaPressed) return KeyEventResult.ignored;
+        if (focus?.widget is EditableText || focus?.findAncestorWidgetOfExactType<EditableText>() != null) {
+          return KeyEventResult.ignored;
+        }
+        if (keys.isShiftPressed) {
+          document!.redo();
+        } else if (pdfBodies[card.id]?.currentState?.reader.currentState?.cancelShapePreview() != true) {
+          unawaited(document!.undo());
+        }
+        return KeyEventResult.handled;
+      },
+      child: reader,
+    );
+  }
+
+  Widget _reader(StudyCard card) {
     if (card == canvasScope.edits.textCard && card.markdownReader) {
       return Scaffold(
         appBar: AppBar(automaticallyImplyLeading: false, title: Text(canvasScope.scene.cardHeader(card))),
@@ -222,6 +268,15 @@ class MaterialReaderController extends MaterialReaderBase
       final aside = related.where(readerHostsAside).firstOrNull;
       Widget readingPage(Map? mark, ValueChanged<Map<String, dynamic>>? save) => MarkdownFocusReader(
         controller: focusedMarkdown,
+        headerActions: _readerActions(document!),
+        toolbarGap: readerDockGap,
+        prefix: pinnedFabricPrefix(card),
+        paperBuilder: (sections) {
+          final body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: sections);
+          final padded = Padding(padding: const EdgeInsets.all(Space.lg + Space.xxs), child: body);
+          final ink = ReaderInk(canvasScope, card, space: InkSpace.markdown, child: padded);
+          return _annotatedPaper(document!, card, ink);
+        },
         fabric: cardFabric(canvasScope, card, reader: true),
         annotationsMenu: related.isEmpty
             ? null
@@ -242,7 +297,10 @@ class MaterialReaderController extends MaterialReaderBase
               ),
         bookmark: mark,
         onBookmark: save,
-        decorateSection: (text, offset, child) => markdownPassage(card, text, sectionOffset: offset, rendered: child),
+        decorateSection: (text, offset, child) => ListenableBuilder(
+          listenable: canvasScope.tools.selectMode,
+          builder: (_, _) => markdownPassage(card, text, sectionOffset: offset, rendered: child),
+        ),
         document: Note({
           'id': card.documentId,
           'title': card.title,
@@ -271,12 +329,8 @@ class MaterialReaderController extends MaterialReaderBase
       return MarkdownTheme(
         child: Builder(
           builder: (context) {
-            final markdownTheme = GptMarkdownTheme.of(context);
-            final tableStyle = markdownTheme.styleSheet.table ?? const TableStyle();
             return GptMarkdownTheme(
-              gptThemeData: markdownTheme.copyWith(
-                styleSheet: markdownTheme.styleSheet.copyWith(table: tableStyle.copyWith(overflow: TableOverflow.wrap)),
-              ),
+              gptThemeData: GptMarkdownTheme.of(context),
               key: documentReaders.putIfAbsent(card.id, GlobalKey.new),
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -382,22 +436,29 @@ class MaterialReaderController extends MaterialReaderBase
     final player = card.type == 'lecture'
         ? widget.player
         : canvasScope.media.localVideoKeys[card.id]?.currentState?.session;
+    final layout = StudyCardTransform(card).layoutSize;
+    final height = card.collapsed ? (card.expandedH > 0 ? card.expandedLayoutHeight : 440.0) : layout.height;
     final body = switch (card.type) {
       'lecture' || 'video' || 'pdfdoc' || 'pdf' => _materialBody(card),
       'image' => StudyImageReader(
         key: ValueKey('study-image-reader/${card.id}'),
         image: NetworkImage(widget.api.fileUrl(card.path)),
-        document: d,
+        owner: canvasScope,
         card: card,
-        border: canvasScope.edits.selection.contains(card.id) ? 2 : 1,
-        color: canvasScope.tools.penColor,
-        width: canvasScope.tools.penWidth,
-        brush: canvasScope.tools.brush,
-        pressure: (event) => penPressure(event, pencil: canvasScope.tools.brush.family == 'pencil'),
-        onLimit: () => toast(l10n.studyInkLimit, kind: ToastKind.warning),
       ),
       'conversation' => Center(
         child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 540), child: cardBody(d, card)),
+      ),
+      _ when card.generated || card.type == 'text' => Center(
+        child: FittedBox(
+          child: SizedBox.fromSize(
+            size: Size(layout.width, math.max(1, height - cardHeaderHeight)),
+            child: ListenableBuilder(
+              listenable: canvasScope.tools.selectMode,
+              builder: (_, _) => ReaderInk(canvasScope, card, child: cardBody(d, card)),
+            ),
+          ),
+        ),
       ),
       _ => cardBody(d, card),
     };
@@ -408,6 +469,7 @@ class MaterialReaderController extends MaterialReaderBase
       appBar: AppBar(
         leading: BackButton(onPressed: closeMaterialReader),
         actions: [
+          if (card.type != 'lecture' && card.type != 'video') _readerActions(d),
           if (recording)
             IconButton(
               tooltip: l10n.studySaveRecordingFrame,
@@ -686,9 +748,9 @@ class MaterialReaderController extends MaterialReaderBase
     children: [
       const ColoredBox(color: Colors.white),
       CanvasPageImage(key: ValueKey('pdf-page/${card.id}/${card.path}'), owner: canvasScope, card: card),
-      if (card.pageAspect > 0 && canvasScope.tools.activeTool == StudyTool.select)
+      if (card.pageAspect > 0)
         Center(
-          child: AspectRatio(aspectRatio: card.pageAspect, child: pdfTextLayer(card, math.max(1, card.page))),
+          child: AspectRatio(aspectRatio: card.pageAspect, child: pdfPreviewLayer(canvasScope, card)),
         ),
     ],
   );

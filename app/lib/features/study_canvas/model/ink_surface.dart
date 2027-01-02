@@ -6,6 +6,11 @@ import 'study_card.dart';
 import 'study_geometry.dart';
 import 'study_ink.dart';
 
+int pdfInkPage(StudyCard card) => math.max(1, card.page);
+
+StudyStroke pdfPixels(StudyStroke s, Size paper) =>
+    s.withPoints(s.mappedPoints((p) => Offset(p.dx * paper.width, p.dy * paper.height)), width: s.width * paper.width);
+
 /// Coordinates are stored on the source, including points in the extended
 /// right margin. Only the viewport controls which part of the paper is visible.
 class InkSurface {
@@ -43,7 +48,7 @@ class InkSurface {
     s.mappedPoints(local),
     width: s.width / scale,
     anchor: documentId,
-    page: space == InkSpace.pdf ? (s.page > 0 ? s.page : card.page) : 0,
+    page: space == InkSpace.pdf ? (s.page > 0 ? s.page : pdfInkPage(card)) : 0,
     space: space,
   );
   StudyStroke project(StudyStroke s) =>
@@ -56,7 +61,7 @@ mixin DocumentInkProjection {
   final paperScroll = <String, double>{};
   InkSurface? surfaceFor(StudyCard c) {
     if (c.markdownReader) return InkSurface.markdown(c, paperScroll[c.id] ?? 0);
-    if ((c.type == 'pdf' || c.type == 'pdfdoc') && c.pageAspect > 0 && c.page > 0) {
+    if ((c.type == 'pdf' && c.page >= 0 || c.type == 'pdfdoc' && c.page > 0) && c.pageAspect > 0) {
       return InkSurface.pdf(c, c.pageAspect);
     }
     return null;

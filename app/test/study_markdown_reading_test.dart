@@ -149,6 +149,44 @@ class _LinkedHandoutApi extends fixture.FixtureApi {
 
 Finder annotationInput() => find.descendant(of: find.byType(TextFormField), matching: find.byType(TextField));
 void main() {
+  testWidgets('focused ink follows the paper beyond the card viewport and read mode still selects', (t) async {
+    final source = imported()..text += '\n\n${'Long paragraph.\n\n' * 120}';
+    final key = await fixture.open(t, _ReadingApi((sheet()..cards.add(source)).json()));
+    final d = key.currentState!.document!;
+    Finder control(String id) => find.byKey(ValueKey(id));
+    Future<void> tap(Finder f) => t.tap(f).then((_) => t.pumpAndSettle());
+    await tap(find.byTooltip('展开阅读或播放').first);
+    final at = t.getCenter(find.byType(MarkdownReader));
+    await t.dragFrom(at, const Offset(0, -2800));
+    await t.pumpAndSettle();
+    await tap(control('study-tool-pen'));
+    await t.dragFrom(at, const Offset(50, 0), kind: ui.PointerDeviceKind.mouse);
+    await t.pump();
+    final stroke = d.strokes.single;
+    expect((stroke.anchor, stroke.space), ('md', InkSpace.markdown));
+    expect(stroke.points.first.p.dy, greaterThan(2500));
+    await tap(control('study-tool-eraser'));
+    await t.dragFrom(at, const Offset(50, 0), kind: ui.PointerDeviceKind.stylus);
+    await t.pumpAndSettle();
+    expect(d.strokes, isEmpty);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(d.strokes.single.id, stroke.id);
+    await tap(control('study-tool-select'));
+    await t.dragFrom(at, const Offset(0, 3600));
+    await t.pumpAndSettle();
+    await selectWord(t, 0, 7);
+    expect(find.text('加注释'), findsOneWidget);
+    await tap(find.byType(BackButton));
+    final card = d.cardById('md')!, before = d.worldStroke(stroke);
+    d.transformCards({'md'}, card.rect, const Rect.fromLTWH(100, 200, 1060, 800));
+    expect(d.worldStroke(d.strokes.single).width, closeTo(2 * before.width, .001));
+    expect(d.worldStroke(stroke).points.first.p.dx, closeTo(100 + 2 * (before.points.first.p.dx - 240), .001));
+    await fixture.close(t);
+  });
+
   test('pinned text preserves legacy resized frames and round-trips automatic height', () {
     final saved = imported().json()..['generation'] = 'canvas-turn:q:a';
     saved['quarter_turns'] = 1;
@@ -654,7 +692,7 @@ void main() {
     await fixture.close(t);
   });
 
-  testWidgets('focused table fits a narrow reader and old note names remain recoverable', (t) async {
+  testWidgets('narrow reader keeps the canvas table layout and old note names', (t) async {
     final source = imported();
     const token = 'processControlBlockWithoutAnySpacesBetweenItsWords';
     const quote = '保存和恢复寄存器';
@@ -674,6 +712,7 @@ void main() {
     );
     final cards = [source, note('custom', '历史标题', quote, header: '我的考试重点'), note('legacy', '未记录原句的批注', '')];
     await fixture.open(t, _AsideApi((sheet()..cards.addAll(cards)).json()));
+    final size = t.getSize(find.byType(Table));
     await t.tap(find.descendant(of: find.byKey(const ValueKey('study-card/md')), matching: find.byTooltip('展开阅读或播放')));
     await t.pumpAndSettle();
     t.view.physicalSize = const Size(400, 850);
@@ -681,7 +720,7 @@ void main() {
     final reader = find.byType(MarkdownReader);
     final table = find.descendant(of: reader, matching: find.byType(Table));
     final bounds = t.getRect(reader);
-    expect(t.getRect(table).right, lessThanOrEqualTo(bounds.right));
+    expect(t.getSize(table), size);
     expect(
       find.ancestor(
         of: table,
@@ -689,12 +728,14 @@ void main() {
           (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.horizontal,
         ),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     final last = find.descendant(
       of: table,
       matching: find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText().trim() == '课堂讲解'),
     );
+    await t.ensureVisible(last);
+    await t.pumpAndSettle();
     expect(t.getRect(last).right, lessThanOrEqualTo(bounds.right));
     await t.tap(find.byTooltip(l10n.studyCardMore));
     await t.pumpAndSettle();

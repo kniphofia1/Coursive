@@ -44,7 +44,6 @@ class PDFDock extends StatefulWidget {
     this.horizontal = false,
     this.firstPage = 1,
     this.onPage,
-    this.onTool,
     this.singlePage,
   });
   final DockPDF pdf;
@@ -62,7 +61,6 @@ class PDFDock extends StatefulWidget {
   final int firstPage;
   final int? singlePage;
   final ValueChanged<int>? onPage;
-  final ValueChanged<bool>? onTool;
   final Widget Function(int page)? textLayer;
   @override
   State<PDFDock> createState() => PDFDockState();
@@ -74,7 +72,6 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
   Timer? _saveTimer;
   bool _disposing = false;
   String? _error;
-  bool _mousePen = true, _localErase = false;
   late final PageController _pages = PageController(initialPage: (widget.firstPage - 1).clamp(0, pdf.sizes.length - 1));
   late int _page = _pages.initialPage;
   final _vertical = ScrollController();
@@ -91,7 +88,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     }
   }
 
-  bool get _mouseInk => widget.erasing || _localErase || (widget.allowMouseInk && _mousePen);
+  bool get _mouseInk => widget.erasing || widget.allowMouseInk;
 
   // A pen can roll back a touch scroll between frames. jumpTo has updated
   // the scroll position, but the sheet may still carry the old paint offset.
@@ -289,7 +286,7 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
     pressureThreshold: widget.pressureThreshold,
     brush: widget.brush,
     penButtons: widget.penButtons,
-    erasing: widget.erasing || _localErase,
+    erasing: widget.erasing,
     eraseMode: widget.eraseMode,
     eraseRadius: widget.eraseRadius,
     textLayer: widget.freezeScroll || _mouseInk ? null : widget.textLayer?.call(i + 1),
@@ -364,17 +361,14 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
         : l10n.pdfDockSaved;
     final figures = fabricFigures(theme.textTheme.labelMedium!);
     final pageCount = Text('${_page + 1} / ${pdf.sizes.length}', style: figures);
-    final erasing = widget.erasing || _localErase;
-    ButtonStyle tool({bool selected = false}) =>
-        canvasToolFeedback(context, color: selected ? cs.onSecondaryContainer : cs.onSurface).merge(
-          IconButton.styleFrom(
-            backgroundColor: selected ? cs.secondaryContainer : Colors.transparent,
-            minimumSize: const Size.square(44),
-            visualDensity: VisualDensity.standard,
-            iconSize: 18,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-        );
+    ButtonStyle tool() => canvasToolFeedback(context, color: cs.onSurface).merge(
+      IconButton.styleFrom(
+        minimumSize: const Size.square(44),
+        visualDensity: VisualDensity.standard,
+        iconSize: 18,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+    );
     return Material(
       color: cs.surfaceContainerLow,
       child: Column(
@@ -413,37 +407,6 @@ class PDFDockState extends State<PDFDock> with WidgetsBindingObserver {
                   ),
                 ),
                 if (!widget.horizontal) ...[pageCount, const SizedBox(width: Space.sm)],
-                IconButton(
-                  tooltip: l10n.pdfDockPen,
-                  isSelected: _mousePen && !erasing,
-                  style: tool(selected: _mousePen && !erasing),
-                  onPressed: () {
-                    if (widget.erasing || _localErase) {
-                      setState(() {
-                        _localErase = false;
-                        _mousePen = true;
-                      });
-                      widget.onTool?.call(false);
-                    } else {
-                      setState(() => _mousePen = !_mousePen);
-                    }
-                  },
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-                IconButton(
-                  tooltip: l10n.pdfCardEraser,
-                  icon: const Icon(Icons.auto_fix_normal),
-                  isSelected: erasing,
-                  style: tool(selected: erasing),
-                  onPressed: () {
-                    final next = !(widget.erasing || _localErase);
-                    if (widget.onTool != null) {
-                      widget.onTool!(next);
-                    } else {
-                      setState(() => _localErase = next);
-                    }
-                  },
-                ),
                 if (!widget.horizontal)
                   PopupMenuButton<int>(
                     style: tool(),

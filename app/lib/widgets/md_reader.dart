@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph, ScrollDirection;
@@ -24,12 +25,12 @@ class MdHeading {
 /// Markdown split at headings (outside code fences), so long documents build
 /// lazily and the reader can jump to and track sections.
 class MdDoc {
-  MdDoc(String md) {
+  MdDoc(String md, {int prefix = 0}) {
     final heading = RegExp(r'^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*\r?$');
     final ids = MarkdownHeadingIds();
     var buf = StringBuffer();
     String? marker;
-    var offset = coursiveMarkdownBodyStart(md);
+    var offset = math.max(prefix, coursiveMarkdownBodyStart(md));
     var sectionStart = offset;
     final disclosures = markdownDisclosures(md);
     var hiddenUntil = 0;
@@ -164,6 +165,7 @@ class MarkdownReader extends StatefulWidget {
     required this.doc,
     required this.controller,
     this.header,
+    this.paperBuilder,
     this.lectureId = '',
     this.baseDir = '',
     this.allowRemoteImages = true,
@@ -181,6 +183,7 @@ class MarkdownReader extends StatefulWidget {
   final UiFabricContext? fabric;
   final MdReaderController controller;
   final Widget? header;
+  final Widget Function(List<Widget>)? paperBuilder;
   final String lectureId, baseDir;
   final bool allowRemoteImages;
   final ValueChanged<CoursiveRef>? onRef;
@@ -220,6 +223,8 @@ class _MarkdownReaderState extends State<MarkdownReader> {
     }
   }
 
+  double _height(RenderBox box, RenderObject viewport) => box.size.height * box.getTransformTo(viewport).entry(1, 1);
+
   Future<void> _restoreBookmark(Map mark) async {
     if (!mounted || !_scroll.hasClients || _restoredBookmark) return;
     _restoredBookmark = true;
@@ -242,7 +247,7 @@ class _MarkdownReaderState extends State<MarkdownReader> {
       for (final paragraph in _paragraphs(scope)) {
         if (!paragraph.text.toPlainText().startsWith(quote) || remaining-- > 0) continue;
         final y = paragraph.localToGlobal(Offset.zero, ancestor: viewport).dy;
-        final target = _scroll.offset + y + paragraph.size.height * (mark['fraction'] as num? ?? 0);
+        final target = _scroll.offset + y + _height(paragraph, viewport) * (mark['fraction'] as num? ?? 0);
         _scroll.jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
         break;
       }
@@ -277,7 +282,7 @@ class _MarkdownReaderState extends State<MarkdownReader> {
       final box = entry.value.currentContext?.findRenderObject() as RenderBox?;
       if (box == null || !box.attached) continue;
       final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-      if (top >= firstY || top + box.size.height <= 0) continue;
+      if (top >= firstY || top + _height(box, viewport) <= 0) continue;
       final seen = <String, int>{};
       for (final p in _paragraphs(box)) {
         final text = p.text.toPlainText();
@@ -286,12 +291,13 @@ class _MarkdownReaderState extends State<MarkdownReader> {
         final ordinal = seen[prefix] ?? 0;
         seen[prefix] = ordinal + 1;
         final y = p.localToGlobal(Offset.zero, ancestor: viewport).dy;
-        if (y + p.size.height <= 0 || p.size.height <= 0 || y >= firstY) continue;
+        final height = _height(p, viewport);
+        if (y + height <= 0 || height <= 0 || y >= firstY) continue;
         firstY = y;
         section = entry.key;
         occurrence = ordinal;
         quote = prefix;
-        fraction = (-y / p.size.height).clamp(0.0, 1.0);
+        fraction = (-y / height).clamp(0.0, 1.0);
         break;
       }
     }
@@ -454,7 +460,8 @@ class _MarkdownReaderState extends State<MarkdownReader> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final n = doc.sections.length + (widget.header == null ? 0 : 1);
+    final paper = widget.paperBuilder;
+    final n = (paper == null ? doc.sections.length : 1) + (widget.header == null ? 0 : 1);
     if (widget.bookmark case final Map mark when !_restoredBookmark) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _restoreBookmark(mark));
     }
@@ -469,13 +476,12 @@ class _MarkdownReaderState extends State<MarkdownReader> {
         if (widget.header != null && k == 0) {
           child = widget.header!;
         } else {
-          final i = k - (widget.header == null ? 0 : 1);
-          child = KeyedSubtree(
+          Widget section(int i) => KeyedSubtree(
             key: _keys.putIfAbsent(i, GlobalKey.new),
             child: AnimatedContainer(
               duration: Motion.durationOf(context, Motion.long2),
               curve: Motion.standard,
-              padding: const EdgeInsets.symmetric(horizontal: Space.sm),
+              padding: paper == null ? const EdgeInsets.symmetric(horizontal: Space.sm) : EdgeInsets.zero,
               decoration: BoxDecoration(
                 color: _flash == i ? cs.tertiaryContainer.withValues(alpha: 0.45) : Colors.transparent,
                 borderRadius: BorderRadius.circular(Corners.md),
@@ -488,7 +494,9 @@ class _MarkdownReaderState extends State<MarkdownReader> {
                   fabricPrefix: doc.fabricPrefix[i],
                   fabricRepeats: doc.fabricRepeats[i],
                   allowRemoteImages: widget.allowRemoteImages,
-                  style: tt.bodyLarge?.copyWith(height: 1.75),
+                  style: paper == null
+                      ? tt.bodyLarge?.copyWith(height: 1.75)
+                      : const TextStyle(fontSize: 16, height: 1.55),
                   lectureId: widget.lectureId,
                   baseDir: widget.baseDir,
                   onRef: widget.onRef,
@@ -497,6 +505,9 @@ class _MarkdownReaderState extends State<MarkdownReader> {
               ),
             ),
           );
+          child = paper == null
+              ? section(k - (widget.header == null ? 0 : 1))
+              : paper(List.generate(doc.sections.length, section));
         }
         return Center(
           child: ConstrainedBox(

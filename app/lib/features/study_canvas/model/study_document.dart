@@ -35,7 +35,8 @@ class _ActionHistory {
 
 class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReviewHost implements StudyHistoryTarget {
   @override
-  bool get reviewErasing => _erase != null;
+  bool get reviewErasing => erasing;
+  bool get erasing => _erase != null;
 
   static const currentFormatVersion = currentCanvasFormat;
   static const _maxObjects = 2000;
@@ -291,7 +292,8 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     if (s.anchor.isEmpty) return true;
     final card = inkCard(strokeById(s.id) ?? s);
     if (s.space != InkSpace.world && (card == null || !visible(card.layer))) return false;
-    return card == null || (!card.hiddenBySection && !card.collapsed && (s.page == 0 || card.page == s.page));
+    final page = s.space == InkSpace.pdf && card != null ? pdfInkPage(card) : card?.page;
+    return card == null || (!card.hiddenBySection && !card.collapsed && (s.page == 0 || page == s.page));
   }
 
   bool editable(String id) => layers.any((a) => a.id == id && a.visible && !a.locked);
@@ -899,18 +901,42 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     inkChanges.flushErase();
   }
 
+  // A focused reader can scroll far beyond its card's canvas bounds.
+  void eraseOnCard(StudyCard card, InkSpace space, List<Offset> trail, Size paper, double radius, String mode) {
+    if (!editable(card.layer) || trail.isEmpty) return;
+    final pdf = space == InkSpace.pdf;
+    final anchor = pdf && card.pdfColumn.isNotEmpty ? card.pdfColumn : card.id;
+    bool accepts(StudyStroke s) =>
+        s.anchor == anchor && s.space == space && (!pdf || s.page == pdfInkPage(card)) && editable(s.layer);
+    final rows = inkOnCard(anchor).where(accepts);
+    final eraser = InkEraser(trail, pdf ? paper : const Size(1, 1), radius, mode);
+    if (mode == 'partial') {
+      _cut(rows, eraser);
+    } else {
+      final hits = mode == 'lasso'
+          ? InkLasso(eraser.line).gestures((_) => pdf ? rows.map((s) => pdfPixels(s, paper)) : rows, (_) => true)
+          : rows.where((s) => _fragments(eraser, s).isEmpty).map((s) => s.gesture).toSet();
+      _removeGestures(hits, accepts: accepts);
+    }
+    inkChanges.flushErase();
+  }
+
   bool erase(Offset a, Offset b, double radius) {
-    final hit = Rect.fromPoints(a, b).inflate(radius);
+    final eraser = InkEraser([a, b], const Size(1, 1), radius, 'partial');
+    return _cut(inkIn(eraser.region).where((s) => editable(s.layer) && strokeVisible(s)), eraser);
+  }
+
+  List<List<InkPoint>> _fragments(InkEraser eraser, StudyStroke s) => eraser
+      .forStroke(s.width)
+      .clipSamples(s.points, position: (p) => p.p, interpolate: InkPoint.lerp, bounds: s.bounds);
+
+  bool _cut(Iterable<StudyStroke> candidates, InkEraser eraser) {
     final replacements = <(int, List<StudyStroke>)>[];
     var count = strokes.length, samples = inkPointCount;
-    final eraser = InkEraser([a, b], const Size(1, 1), radius, 'partial');
-    for (final s in inkIn(hit)) {
+    for (final s in candidates) {
       final i = strokeSlot(s.id);
       if (i < 0) continue;
-      if (!editable(s.layer) || !strokeVisible(s)) continue;
-      final fragments = eraser
-          .forStroke(s.width)
-          .clipSamples(s.points, position: (sample) => sample.p, interpolate: InkPoint.lerp, bounds: s.bounds);
+      final fragments = _fragments(eraser, s);
       if (fragments.length == 1 && identical(fragments.first, s.points)) {
         continue;
       }
@@ -923,7 +949,7 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
         i,
         [
           for (final fragment in fragments)
-            strokes[i].space == InkSpace.world
+            strokes[i].space == s.space
                 ? s.withPoints(fragment, id: studyId())
                 : surfaceFor(inkCard(strokes[i])!)!.encode(s.withPoints(fragment, id: studyId())),
         ],
@@ -944,10 +970,10 @@ class DocumentModel extends ChangeNotifier with DocumentInkProjection, InkReview
     return true;
   }
 
-  void _removeGestures(Set<String> ids) {
+  void _removeGestures(Set<String> ids, {bool Function(StudyStroke)? accepts}) {
     _applyCuts([
       for (final s in _ink.gestures(ids))
-        if (editable(s.layer)) (strokeSlot(s.id), const <StudyStroke>[]),
+        if (accepts?.call(s) ?? editable(s.layer)) (strokeSlot(s.id), const <StudyStroke>[]),
     ]);
   }
 

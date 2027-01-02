@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:coursive/features/player/pdf_dock.dart';
 import 'package:coursive/features/study_canvas/model/study_document.dart';
 import 'package:coursive/features/study_canvas/scope/canvas_ports.dart';
+import 'package:coursive/features/study_canvas/scope/reader_ink.dart';
 import 'package:coursive/features/study_canvas/selection/study_widget_card.dart';
 import 'package:coursive/features/study_canvas/study_canvas.dart';
 import 'package:coursive/l10n/l10n.dart';
@@ -79,6 +81,55 @@ StudyCard _card(String id, String type, double x, {String text = '', String sour
 );
 
 void main() {
+  for (final type in ['knowledge', 'pdf']) {
+    testWidgets('opened $type uses the reader dock and keeps ink on its card', (t) async {
+      final card = _card('page', type, 200)..pageAspect = 2;
+      if (type == 'knowledge') card.blocks.add(StudyBlock(type: 'paragraph', text: 'A passage'));
+      await fixture.open(t, fixture.FixtureApi((sheet()..cards.add(card)).json()));
+      final s = _scope(t), d = s.document!, live = d.cardById(card.id)!;
+      Finder control(String id) => find.byKey(ValueKey(id));
+      Future<void> tap(Finder f) => t.tap(f).then((_) => t.pumpAndSettle());
+      if (card.generated) s.scene.setCardCollapsed(live, true);
+      s.reader.openMaterialReader(live);
+      d.checkpoint();
+      await d.undo();
+      await t.pumpAndSettle();
+      final handle = control('study-dock-handle-pens');
+      expect(t.getCenter(handle).dy, lessThan(115));
+      await t.dragFrom(t.getCenter(handle), const Offset(-790, 450));
+      await t.pumpAndSettle();
+      expect(t.getCenter(handle).dx, lessThan(100));
+      await tap(control('study-pen-4'));
+      await tap(control('study-pen-color-${0xff6254d7}'));
+      await tap(find.byTooltip('笔宽 32'));
+      await t.tapAt(const Offset(1200, 600));
+      await t.pumpAndSettle();
+      final at = t.getCenter(find.byType(ReaderInk));
+      await t.tapAt(at, kind: PointerDeviceKind.stylus);
+      await t.pump();
+      final ink = d.strokes.single;
+      expect((ink.anchor, ink.tool, ink.color), (card.id, 'highlighter', 0xff6254d7));
+      expect((ink.space, ink.page), type == 'pdf' ? (InkSpace.pdf, 1) : (InkSpace.world, 0));
+      expect(d.worldStroke(ink).points.first.p.dy, closeTo(card.rect.center.dy + 18, .01));
+      s.tools.eraserMode = type == 'pdf' ? 'lasso' : 'stroke';
+      await tap(control('study-tool-eraser'));
+      final erase = await t.startGesture(at + const Offset(-30, 12), kind: PointerDeviceKind.mouse);
+      await erase.moveBy(const Offset(60, 0));
+      await erase.moveBy(const Offset(0, 60));
+      await erase.up();
+      expect(d.strokes, isEmpty);
+      await t.pumpAndSettle();
+      await tap(control('study-tool-select'));
+      if (type == 'knowledge') expect(find.byType(SelectionArea), findsOneWidget);
+      d.cards.clear();
+      d.changed();
+      expect(s.reader.focusedMaterial, isNull);
+      await t.pumpAndSettle();
+      expect(t.getCenter(handle).dy, greaterThan(1000));
+      await fixture.close(t);
+    });
+  }
+
   testWidgets('the lecture card follows its player into loading, playing and fullscreen', (t) async {
     final api = fixture.FixtureApi((sheet()..cards.add(_card('lecture', 'lecture', 200))).json());
     final player = _Player()..loading = true;
@@ -196,11 +247,12 @@ void main() {
     await _frames(t);
     bool erasing() => docks().singleWhere((dock) => !dock.embedded).erasing;
     expect(erasing(), isFalse);
-    // Press through the callback: the assistant capsule overlaps this corner.
-    final reader = find.byWidgetPredicate((w) => w is PDFDock && !w.embedded);
-    final eraser = find.descendant(of: reader, matching: find.widgetWithIcon(IconButton, Icons.auto_fix_normal));
+    expect(find.byKey(const ValueKey('dock-pens')), findsOneWidget);
+    for (final label in [l10n.pdfDockPen, l10n.pdfCardEraser]) {
+      expect(find.descendant(of: find.byType(PDFDock), matching: find.byTooltip(label)), findsNothing);
+    }
     for (final next in [true, false]) {
-      t.widget<IconButton>(eraser).onPressed!();
+      await t.tap(find.byKey(ValueKey(next ? 'study-tool-eraser' : 'study-tool-pen')));
       await _frames(t);
       expect(erasing(), next);
     }

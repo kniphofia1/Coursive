@@ -179,7 +179,9 @@ mixin StudyModules on DrawerBase {
             ? data['paper_color'] as int
             : 0xffffffff;
         canvasScope.bars.dockSmall = data['pens_small'] == true;
-        canvasScope.tools.penPlacement = StudyDockPlacement.parse(data['pens'], canvasScope.tools.penPlacement);
+        final tools = canvasScope.tools;
+        tools.canvasPenPlacement = StudyDockPlacement.parse(data['pens'], tools.canvasPenPlacement);
+        tools.readerPenPlacement = StudyDockPlacement.parse(data['reader_pens'], tools.readerPenPlacement);
         canvasScope.tools.aiPlacement = StudyDockPlacement.parse(data['ai'], canvasScope.tools.aiPlacement);
       });
     } catch (_) {
@@ -195,7 +197,8 @@ mixin StudyModules on DrawerBase {
       jsonEncode({
         'paper': canvasScope.tools.paperStyle,
         'paper_color': canvasScope.tools.paperColor,
-        'pens': canvasScope.tools.penPlacement.json(),
+        'pens': canvasScope.tools.canvasPenPlacement.json(),
+        'reader_pens': canvasScope.tools.readerPenPlacement.json(),
         'ai': canvasScope.tools.aiPlacement.json(),
         'pens_small': canvasScope.bars.dockSmall,
       }),
