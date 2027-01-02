@@ -271,9 +271,20 @@ void main() {
       expect(drawer['skill'], mode == 'handout' || mode == 'socratic' ? mode : null);
       expect(drawer['quiz_grant'], mode == 'quiz' ? true : null);
       expect(drawer['proposal_grant'], mode == 'propose' ? true : null);
-      expect(drawer['auto_apply'], mode == 'propose');
+      // The drawer shows another mode, so nothing may be applied unattended.
+      expect(drawer['auto_apply'], isFalse);
       expect(api.conversations[session]!['turns'].last['result']['drawer_mode'], mode ?? 'chat');
       expect(api.request!['turn_id'], failed ? equals(id) : isNot(id));
+      if (mode == 'propose') {
+        state.selectStudyMode('propose');
+        await t.pumpAndSettle();
+        final again = byKey('drawer-regenerate-${api.request!['turn_id']}');
+        await t.ensureVisible(again);
+        await t.pumpAndSettle();
+        await t.tap(again);
+        await t.pumpAndSettle();
+        expect(api.request!['drawer']['auto_apply'], isTrue);
+      }
       await fixture.close(t);
     });
   }

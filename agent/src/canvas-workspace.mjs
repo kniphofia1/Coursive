@@ -121,56 +121,32 @@ const editTool = tool(
 );
 const quizTool = tool(
 	"create_canvas_quiz",
-	"仅当学生明确要求创建练习或测验时使用，每题引用本轮读取的原件。要求放到画布时用返回的 quiz_id 提交 add_quiz_card。",
+	"按学生要求创建原生单选测验，每题引用本轮读取的原件。使用返回的 quiz_id 添加练习卡。",
 	{ title: str(80), questions: Type.Array(question, { minItems: 1, maxItems: 30 }) },
 );
 const textResult = (value) => ({ content: [{ type: "text", text: neutralize(JSON.stringify(value)) }] });
 
 const suppressInk =
 	/(?:不要|不用|别|无需|忽略|不看|without|ignore|do not|don\x27t).{0,18}(?:手写|笔迹|字迹|草稿|我的算式|我写|我画|圈画|圈出|画的|批注|handwrit|my (?:working|diagram|annotation))/iu;
-const mentionsInk =
-	/(?:手写|笔迹|我写|我画|我圈出|我的(?:字迹|草稿|算式)|圈画|批注|handwrit|my (?:working|diagram|annotation))/iu;
+const mentionsInk = /(?:手写|笔迹|我写|我画|圈画|批注|handwrit|my (?:working|diagram|annotation))/iu;
 const generalInkQuestion =
 	/(?:手写|圈画|笔迹|字迹|草稿|handwriting).{0,4}(?:识别原理|是什么|的定义|recognition works)/iu;
-
-function explicitQuizRequest(text) {
-	const english =
-		/\b(?:create|make|generate|add)\s+(?:a\s+)?(?:(?:practice\s+)?quiz|(?:\d+\s+)?practice\s+questions?)\b/iu.exec(
-			text,
-		);
-	if (english)
-		return /(?:^|[.,!?:])\s*(?:(?:can|could|would|will) you\s+)?(?:please\s+)?$/iu.test(text.slice(0, english.index));
-	if (/不(?:要|用|必|需要|想)|无需|别|勿|怎么|如何/u.test(text)) return false;
-	const request =
-		/(?:出|做|生成|创建|来|添加|设计)\s*(?:[一二三四五六七八九十两几\d]+\s*[道个套份组场些][^，。！？,!?\n]{0,8}|[个些])?\s*(?:练习题|测验|小测|选择题|quiz\b|practice questions?\b)(?!的?(?:答案|解法|解析))/iu.exec(
-			text,
-		);
-	if (!request) return false;
-	// A verb inside a word like 指出 or 接下来 isn't a request to create anything.
-	return /(?:^|[，。！？,!?\s]|请|麻烦|帮忙|给我|帮我|为我|(?:根据|基于|按|针对|结合|围绕|用).{1,20})$/u.test(
-		text.slice(0, request.index),
-	);
-}
 
 export function workspaceIntent(
 	text,
 	/** @type {{
-	 * skill?: string, intent?: string, proposal_grant?: boolean, quiz_grant?: boolean,
+	 * skill?: string, proposal_grant?: boolean, quiz_grant?: boolean,
 	 * chips?: {kind: string, attachment_id?: string}[], shortcut?: {scope: string, promptTemplate?: string}
 	 * }} */
-	{ skill, intent, proposal_grant, quiz_grant, chips, shortcut } = {},
+	{ skill, proposal_grant, quiz_grant, chips, shortcut } = {},
 ) {
 	const answerOnly =
 		skill === "socratic" ||
 		/只(?:需|要)?(?:回答|讲解|解释|问答)|(?:不|别|勿|无需|不用|不要).{0,6}(?:建卡|制卡|创建卡|[改动]画布|生成.{0,2}卡|添加.{0,2}卡)|answer only|(?:do not|don't|no) (?:create |add )?(?:any )?cards?/iu.test(
 			text,
 		);
-	const quiz =
-		!answerOnly &&
-		!skill &&
-		intent !== "widget" &&
-		!shortcut &&
-		(quiz_grant === true || (proposal_grant === true && explicitQuizRequest(text)));
+	// The learner grants quiz creation by choosing the practice mode, never by wording.
+	const quiz = !answerOnly && quiz_grant === true && !skill;
 	const edit = !answerOnly && (proposal_grant === true || skill === "handout" || quiz);
 	const ink =
 		!suppressInk.test(text) &&

@@ -637,7 +637,8 @@ class CanvasDrawerState extends CanvasDrawerBase<CanvasDrawer>
       null when sameQuestion && savedMode is String && modes.contains(savedMode) => savedMode,
       _ => 'chat',
     };
-    final apply = autoApply && mode == 'propose';
+    // A retry restores the turn's own mode. Unattended edits also need the mode on screen.
+    final apply = autoApply && mode == 'propose' && studyMode == 'propose';
     final inheriting = retryTurn == null && !digest ? List.of(copied) : <ChatTurn>[];
     final receiptTurn = retryTurn ?? turns.lastOrNull;
     final receipts = {

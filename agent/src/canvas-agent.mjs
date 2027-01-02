@@ -84,17 +84,15 @@ function asksAboutCrop(question) {
 	);
 }
 
+const asksAboutPage = /(?:题|作业|这页|本页|这张|图|看|解释|讲解|worksheet|this page|diagram|exercise)/iu;
+
 function focusedScan(drawer, sources, question) {
 	if (/(?:[上下]一?页|(?:next|previous)\s+page)/iu.test(question)) return;
 	const focus = drawer.chips.filter((c) => c.kind === "card" || c.kind === "passage");
 	if (!focus.length) return;
 	// The daemon can return the ambient page before the learner's selection.
 	const attached = focus.filter((c) => c.id !== drawer.ambient_focus?.id);
-	if (
-		!attached.length &&
-		!/(?:题|作业|这页|本页|这张|图|看|解释|讲解|worksheet|this page|diagram|exercise)/iu.test(question)
-	)
-		return;
+	if (!attached.length && !asksAboutPage.test(question)) return;
 	const candidates = attached.length ? attached : focus;
 	const targetPage = question.match(/第\s*(\d+)\s*页|page\s+(\d+)/iu);
 	return sources.find(
@@ -1258,10 +1256,14 @@ export class CanvasRunner {
 			const scan = workspace && focusedScan(request.drawer, context.sources, question);
 			if (scan) {
 				const args = { card_id: scan.anchor.objectId, page: scan.anchor.page || undefined };
+				const recovery = view.recovery_action;
 				const result = await activity("read_canvas_card", args, () =>
 					workspace.execute("read_canvas_card", args, scope, signal),
 				);
 				messages.at(-1).content.push(...result.content);
+				// An attached page can go unseen without its picture being the question.
+				// Recovery replaces the answer, so leave it to a model that asks to look.
+				if (!recovery && !asksAboutPage.test(question)) delete view.recovery_action;
 			}
 			let locationRequested = false;
 			let calls = 0,
