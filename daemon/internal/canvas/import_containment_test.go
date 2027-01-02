@@ -4,10 +4,56 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestPrivateOfficeImportTracksCacheAndRejectsLinks(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	fixtures, err := os.OpenRoot("../library/testdata/study-office")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixtures.Close()
+	f, err := fixtures.Open("sample.doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	const board = "spaces/test/canvases/board"
+	var service Service
+	var created []string
+	out, err := service.importStudyAssetAt(t.Context(), root, board, "notes.doc", f, true, &created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := out.Objects[0]
+	cache := StudyPDFCacheDir(board, card.Source)
+	if card.Type != "pdfdoc" || !slices.Contains(created, cache) || !slices.Contains(created, path.Dir(card.Source)) {
+		t.Fatalf("incomplete rollback inventory: %v", created)
+	}
+	source, err := OpenStudySource(root, board, card.Source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	if err := root.Rename(cache, cache+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Symlink(path.Base(cache)+"-saved", cache); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := officePreview(t.Context(), root, board, card.Source, source, 1); !errors.Is(err, ErrStudyInvalid) {
+		t.Fatalf("followed a redirected cache: %v", err)
+	}
+}
 
 type unsafePageRenderer struct{}
 

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -224,6 +225,8 @@ func materialPaths(d StudyDocument) map[string]bool {
 	return paths
 }
 
+var cachedPageName = regexp.MustCompile(`^page-[1-9][0-9]{0,3}(-[0-9a-f]{12})?\.png$`)
+
 // validateStudy lets a file in known be missing. A card outlives its material,
 // which may be deleted elsewhere or not have arrived on this device.
 func validateStudy(d StudyDocument, root *os.Root, dir string, standalone bool, allowed, known map[string]bool) error {
@@ -341,7 +344,9 @@ func validateStudy(d StudyDocument, root *os.Root, dir string, standalone bool, 
 		if a.Origin != nil && !a.Origin.valid() {
 			return invalid("卡片来源")
 		}
-		if !ValidStudyID(a.ID) || ids[a.ID] || !layers[a.Layer] || !finite(a.X) || !finite(a.Y) || !finite(a.W) || !finite(a.H) || a.W < 24 || a.H < 24 || a.W > 100000 || a.H > 100000 || len(a.Title) > 960 || len(a.HeaderTitle) > 960 || len(a.Text) > 800000 || !utf8.ValidString(a.Text) || !asset(a.Path, a.Type == "pdfdoc") || !asset(a.Source, false) {
+		cachePage := (a.Type == "pdfdoc" || a.Type == "pdf") && PagedDocument(a.Source) &&
+			cachedPageName.MatchString(path.Base(a.Path)) && path.Dir(a.Path) == StudyPDFCacheDir(dir, a.Source)
+		if !ValidStudyID(a.ID) || ids[a.ID] || !layers[a.Layer] || !finite(a.X) || !finite(a.Y) || !finite(a.W) || !finite(a.H) || a.W < 24 || a.H < 24 || a.W > 100000 || a.H > 100000 || len(a.Title) > 960 || len(a.HeaderTitle) > 960 || len(a.Text) > 800000 || !utf8.ValidString(a.Text) || !asset(a.Path, cachePage) || !asset(a.Source, false) {
 			return invalid("卡片或素材引用")
 		}
 		if a.Type == "conversation" && !ValidStudyID(a.ConversationID) {
@@ -546,7 +551,15 @@ func (l *Service) StudyCanvas(ctx context.Context, id string) (StudyDocument, er
 		return l.NotebookCanvas(ctx, id, nil)
 	}
 	defer l.Entities.Acquire(l.boardKey(id))()
-	r, dir, e := l.StudyRoot(ctx, id)
+	// StudyRoot can provision a new lecture. Leave that to the first write.
+	board, ok := l.Native.Snapshot().Lecture(id)
+	if !ok {
+		if _, err := l.Store.Lecture(ctx, id); err != nil {
+			return StudyDocument{}, err
+		}
+		return EmptyStudy(), nil
+	}
+	r, dir, e := l.boardRoot(board)
 	if e != nil {
 		return StudyDocument{}, e
 	}

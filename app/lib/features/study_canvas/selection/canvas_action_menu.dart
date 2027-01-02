@@ -128,6 +128,8 @@ Future<void> openCanvasMenu(CanvasScope scope, {BuildContext? anchor, Offset? at
   }
   final registry = canvasActions(scope);
   final groups = CanvasActionRegistry.menu(registry.actions);
+  final original =
+      card ?? (registry.selection.single ? registry.document.cardById(registry.selection.ids.single) : null);
   final labels = [l10n.canvasEdit, l10n.canvasOrganize, l10n.canvasLearn, l10n.canvasExtra];
   final overlay = Overlay.of(scope.context).context.findRenderObject()! as RenderBox;
   final box = anchor?.findRenderObject() as RenderBox?;
@@ -141,6 +143,19 @@ Future<void> openCanvasMenu(CanvasScope scope, {BuildContext? anchor, Offset? at
     constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
     position: RelativeRect.fromRect(position & Size.zero, Offset.zero & overlay.size),
     items: [
+      // Opening another application requires a direct choice in the local menu.
+      if (original != null && original.officeSource)
+        PopupMenuItem<String>(
+          height: CanvasToolbarLayout.hitSize,
+          onTap: () => scope.transfer.openOffice(original),
+          child: Row(
+            children: [
+              const Icon(Icons.open_in_new, size: 16),
+              const SizedBox(width: Space.md),
+              Expanded(child: Text(l10n.coursewareOpenOriginal)),
+            ],
+          ),
+        ),
       for (final group in groups.entries) ...[
         PopupMenuItem<String>(
           enabled: false,

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -15,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/walkerkiller/coursive/daemon/internal/office"
 	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	_ "golang.org/x/image/webp"
 )
@@ -80,18 +78,6 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 	if size > limit {
 		return out, ErrStudyLimit
 	}
-	var text string
-	if kind == "text" {
-		source, err := root.Open(stage + "/" + base)
-		if err != nil {
-			return out, err
-		}
-		text, err = office.Read(ctx, source, ext)
-		source.Close()
-		if err != nil {
-			return out, fmt.Errorf("%w：%w", ErrStudyInvalid, err)
-		}
-	}
 	digest := hex.EncodeToString(hash.Sum(nil))
 	// The extension selects the viewer and is part of the material identity.
 	key := digest + ext
@@ -99,6 +85,22 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 		key = StudyID() + ext
 	}
 	dest := assets + "/" + key
+	var page StudyPDFPage
+	if kind == "office" {
+		// Validate and render the staged handle before publishing a private original.
+		f, err := OpenStudySource(root, dir, stage+"/"+base)
+		if err != nil {
+			return out, err
+		}
+		page, err = officePreview(ctx, root, dir, dest+"/"+base, f, 1)
+		f.Close()
+		if err != nil {
+			return out, err
+		}
+		if created != nil {
+			*created = append(*created, StudyPDFCacheDir(dir, dest+"/"+base))
+		}
+	}
 	if err = vault.At(root).Rename(stage, dest); err != nil {
 		if created != nil {
 			return out, err
@@ -143,19 +145,8 @@ func (l *Service) importOriginal(ctx context.Context, root *os.Root, dir, name, 
 		card.Type, card.Generation = "text", "file-original"
 		card.W, card.H = 380, 116
 	}
-	if kind == "text" {
-		f, e := root.Open(card.Path)
-		if e != nil {
-			return out, e
-		}
-		paged := l.slideCard(ctx, &card, card.Source, f)
-		f.Close()
-		if !paged {
-			card.Generation = "office-original"
-			card.Text = text
-			card.W = 380
-			card.H = 116
-		}
+	if kind == "office" {
+		previewCard(&card, page)
 	}
 	out.Objects = []StudyObject{card}
 	return out, nil

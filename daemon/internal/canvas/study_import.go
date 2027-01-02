@@ -78,10 +78,7 @@ func (l *Service) importStudyAssetAt(ctx context.Context, r *os.Root, dir, name 
 			ext = ".bin"
 		}
 	}
-	if kind == "office" {
-		return l.importOriginal(ctx, r, dir, name, ext, "text", reader, created)
-	}
-	if kind == "video" || kind == "file" {
+	if kind == "office" || kind == "video" || kind == "file" {
 		return l.importOriginal(ctx, r, dir, name, ext, kind, reader, created)
 	}
 	temp, e := os.MkdirTemp("", "coursive-study-import-")

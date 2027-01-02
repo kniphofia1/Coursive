@@ -1109,6 +1109,12 @@ abstract class AppLocalizations {
   /// **'无法连接后台服务，请确认 Coursive 正在运行后重试。'**
   String get commonConnectionFailed;
 
+  /// No description provided for @studyOfficePreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在转换为 PDF 预览…'**
+  String get studyOfficePreview;
+
   /// No description provided for @studyCheckFile.
   ///
   /// In zh, this message translates to:

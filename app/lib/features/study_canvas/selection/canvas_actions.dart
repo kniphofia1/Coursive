@@ -534,7 +534,7 @@ CanvasActionRegistry canvasActions(CanvasScope scope, {bool? clipboard}) {
   }
   final reviewing = d.review.busy;
   final paper = card != null && (card.markdownReader || card.type == 'pdf' || card.type == 'pdfdoc');
-  if (paper && !card.markdownReader && !card.slides && scope.reader.inlinePDF && card.source.isNotEmpty) {
+  if (paper && !card.markdownReader && !card.officeSource && scope.reader.inlinePDF && card.source.isNotEmpty) {
     add(
       'ink-export-pdf',
       l10n.inkBeautyPdf,
@@ -886,7 +886,7 @@ Future<void> tidySelection(EditingBase owner, String mode) async {
   final parents = {for (final c in cards) c.sectionId};
   final frames = [for (final c in cards) c.visualBounds];
   final origin = frames.reduce((a, b) => a.expandToInclude(b)).topLeft;
-  Map<String, dynamic> box(Rect r) => {'x': r.left, 'y': r.top, 'w': r.width, 'h': r.height};
+  Map<String, double> box(Rect r) => {'x': r.left, 'y': r.top, 'w': r.width, 'h': r.height};
   final result = await owner.widget.api.layoutCanvas(canvas, {
     'mode': mode,
     'origin': {'x': origin.dx, 'y': origin.dy},

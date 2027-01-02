@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/walkerkiller/coursive/daemon/internal/office"
 	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
@@ -233,6 +235,35 @@ func StudyPDFCacheDir(canvasDir, source string) string {
 	return canvasDir + "/.study-cache/" + StudyHash(source)
 }
 
+// The source digest belongs only to the private Office cache. The client
+// receives the same page representation for PDFs and Office documents.
+type cachedPDFPage struct {
+	StudyPDFPage
+	SourceHash string `json:"source_sha256,omitempty"`
+}
+
+func pagePNG(base, hash string) string {
+	if hash != "" {
+		base += "-" + hash[:12]
+	}
+	return base + ".png"
+}
+
+func cachedPage(ctx context.Context, root *os.Root, dir string, page int, hash string) (StudyPDFPage, bool) {
+	base := dir + "/page-" + strconv.Itoa(page)
+	var p cachedPDFPage
+	if _, err := vault.ReadLibraryJSON(ctx, root, base+".json", 8<<20, &p); err != nil ||
+		p.SourceHash != hash || p.File != pagePNG(base, hash) || p.Count < page || p.Count > 5000 ||
+		p.Width <= 0 || p.Height <= 0 || len(p.Text) > office.MaxText || len(p.Boxes) > 20000 {
+		return StudyPDFPage{}, false
+	}
+	if st, err := root.Lstat(p.File); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return StudyPDFPage{}, false
+	}
+	p.NormalizeBoxes()
+	return p.StudyPDFPage, true
+}
+
 func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int, notebook bool) (StudyPDFPage, error) {
 	var out StudyPDFPage
 	if page < 1 || page > 5000 || !PagedDocument(source) {
@@ -260,29 +291,40 @@ func (l *Service) canvasPDFPage(ctx context.Context, id, source string, page int
 		return out, e
 	}
 	defer f.Close()
+	if office.Supported(path.Ext(source)) {
+		return officePreview(ctx, root, canvasDir, source, f, page)
+	}
 	dir := StudyPDFCacheDir(canvasDir, source)
 	if e := CheckedStudyDir(root, dir, true); e != nil {
 		return out, e
 	}
 	cached := dir + "/page-" + strconv.Itoa(page) + ".json"
-	if b, e := root.ReadFile(cached); e == nil && len(b) < 2<<20 {
-		if json.Unmarshal(b, &out) == nil && out.File == dir+"/page-"+strconv.Itoa(page)+".png" {
-			if _, e = root.Stat(out.File); e == nil {
-				out.NormalizeBoxes()
-				return out, nil
-			}
-		}
+	if p, ok := cachedPage(ctx, root, dir, page, ""); ok {
+		return p, nil
 	}
 	temp, e := os.MkdirTemp("", "coursive-pdf-page-")
 	if e != nil {
 		return out, e
 	}
 	defer os.RemoveAll(temp)
-	out, e = l.renderDocumentPage(ctx, source, temp, page, f)
+	out, e = l.renderPage(ctx, "", temp, page, f)
 	if e != nil {
 		return out, e
 	}
-	image, e := os.ReadFile(filepath.Join(temp, out.File))
+	if !vault.ValidSegment(out.File) {
+		return out, ErrStudyInvalid
+	}
+	scratch, e := vault.OpenExternalRoot(temp)
+	if e != nil {
+		return out, e
+	}
+	defer scratch.Close()
+	pngFile, e := vault.OpenFile(scratch, out.File)
+	if e != nil {
+		return out, e
+	}
+	defer pngFile.Close()
+	image, e := io.ReadAll(io.LimitReader(pngFile, 8<<20+1))
 	if e != nil {
 		return out, e
 	}

@@ -86,8 +86,11 @@ func TestNotebookOfficeAndTranscriptKeepOriginal(t *testing.T) {
 		o := out.Objects[0]
 		if isOffice {
 			data, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + o.Source))
-			if err != nil || !bytes.Equal(data, input) || o.Generation != "office-original" {
+			if err != nil || !bytes.Equal(data, input) {
 				t.Fatal(name, "original was not preserved", err)
+			}
+			if o.Type != "pdfdoc" || o.Generation != "" || o.Page != 1 || o.PageCount < 1 || o.PageAspect <= 0 || len(o.TextBoxes) == 0 {
+				t.Fatalf("%s: expected a selectable Word page, got %+v", name, o)
 			}
 		}
 		if !strings.Contains(o.Text, want) {
@@ -136,15 +139,31 @@ func TestNotebookSlidesBecomePages(t *testing.T) {
 			t.Fatal(name, err)
 		}
 		o := out.Objects[0]
-		if o.Type != "pdfdoc" || o.Page != 1 || o.PageCount < 2 || o.PageAspect <= 1 || !strings.Contains(o.Text, "进程调度：PCB") {
+		if o.Type != "pdfdoc" || o.Page != 1 || o.PageCount < 2 || o.PageAspect <= 1 || len(o.TextBoxes) == 0 || !strings.Contains(o.Text, "进程调度：PCB") {
 			t.Fatalf("%s: %+v", name, o)
 		}
 		if kept, err := os.ReadFile(l.Abs(l.Native.Snapshot().Personal().Dir() + "/" + o.Source)); err != nil || !bytes.Equal(kept, input) {
 			t.Fatal(name, "original was not preserved", err)
 		}
+		cache := canvas.StudyPDFCacheDir(boardDir(t, l, n.ID), o.Source)
+		before := make(map[string]os.FileInfo)
+		suffix := "-" + canvas.StudyHash(string(input))[:12] + ".png"
+		for _, file := range []string{"preview.pdf", "page-1" + suffix, "page-2.json", "page-2" + suffix} {
+			st, err := os.Stat(l.Abs(cache + "/" + file))
+			if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+				t.Fatalf("%s missing before page turn: %v", file, err)
+			}
+			before[file] = st
+		}
 		page, err := l.NotebookPDFPage(t.Context(), n.ID, o.Source, 2)
-		if err != nil || !strings.Contains(page.Text, "内存管理：TLB") || page.Width < 1 {
+		if err != nil || !strings.Contains(page.Text, "内存管理：TLB") || page.Width < 1 || len(page.Boxes) == 0 || page.File != cache+"/page-2"+suffix {
 			t.Fatal(name, page, err)
+		}
+		for file, old := range before {
+			st, err := os.Stat(l.Abs(cache + "/" + file))
+			if err != nil || !os.SameFile(old, st) || !old.ModTime().Equal(st.ModTime()) {
+				t.Fatalf("page turn replaced %s: %v", file, err)
+			}
 		}
 		d, err := l.NotebookCanvas(t.Context(), n.ID, nil)
 		if err != nil {
