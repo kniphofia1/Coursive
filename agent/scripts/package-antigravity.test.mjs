@@ -36,6 +36,8 @@ test(
 			assert.ok(rules.includes(name), name);
 		}
 		assert.match(rules, /Never bypass .*MCP.*CLI.*source code.*library files.*private state files/i);
+		// Spec 0061 gives a fully trusted assistant the folder so that it can open originals.
+		assert.match(rules, /may open originals.*`list_local_materials` returned/);
 		for (const name of ["coursive-canvas", "coursive-cli", "coursive-4layer-review"]) {
 			const instructions = await read("skills/" + name + "/SKILL.md");
 			assert.ok(instructions.startsWith("---\nname: " + name + "\n"));
