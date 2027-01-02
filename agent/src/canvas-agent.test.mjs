@@ -194,6 +194,82 @@ test("a general explanation can finish without citations even with course tools 
 	assert.deepEqual(calls, ["/api/canvases/lec%3AL/context"]);
 });
 
+test("lecture locations stream fresh prose on both sides of the lookup reminder", async () => {
+	const previews = [];
+	const runner = new CanvasRunner(
+		{
+			currentModel: async () => ({ id: "fixture" }),
+			runtime: {
+				streamSimple: (_model, input) => {
+					const text = input.messages.length === 1 ? "我先核对出处。" : "没有找到这段录音。";
+					return {
+						async *[Symbol.asyncIterator]() {
+							previews.push(runner.status(job.id).partial_answer);
+							yield { type: "text_delta", delta: text + "[[e:e99]]" };
+							previews.push(runner.status(job.id).partial_answer);
+						},
+						result: () => message([{ type: "text", text }], "stop"),
+					};
+				},
+			},
+		},
+		{ call: async () => context() },
+	);
+	const job = await runner.start({
+		canvas_id: "lec:L",
+		lecture_id: "L",
+		question: "老师在哪节课讲过？",
+		selection: {},
+		context_scope: "course",
+	});
+	await runner.jobs.get(job.id).done;
+	const result = runner.status(job.id);
+	assert.equal(result.state, "done", result.error);
+	assert.deepEqual(previews, ["", "我先核对出处。", "", "没有找到这段录音。"]);
+	assert.equal(result.answer, "没有找到这段录音。");
+	assert.ok(result.first_text_ms >= 0);
+});
+
+test("an adjacent verified recording is available for a selected passage without location keywords", async () => {
+	const excerpt = "计算 cache miss 的代价。";
+	const link = "coursive://lecture/L?v=1&start_ms=3000&end_ms=4500&q=cache";
+	const selected = context();
+	selected.sources[0].text = excerpt + "\n\n[回听](" + link + ")";
+	const runner = new CanvasRunner(
+		{
+			currentModel: async () => ({ id: "fixture" }),
+			runtime: {
+				completeSimple: async (_model, input) => {
+					assert.match(input.messages.at(-1).content.at(-1).text, /"evidence_id":"e1"/);
+					return message([{ type: "text", text: "可以从这里听。[[e:e1]]" }], "stop");
+				},
+			},
+		},
+		{
+			call: async (_method, path) => {
+				if (path.endsWith("/context")) return selected;
+				if (path === "/api/lectures/L") return { course: { id: "C" }, lecture: { course_id: "C" } };
+				if (path === "/api/courses/C/lectures") return { lectures: [{ id: "L" }] };
+				if (path.startsWith("/api/library/")) return [];
+				assert.equal(path, "/api/lectures/L/transcript?from_ms=3000&to_ms=4500");
+				return [{ start_ms: 3000, end_ms: 4500, text: "cache" }];
+			},
+		},
+	);
+	const job = await runner.start({
+		canvas_id: "lec:L",
+		lecture_id: "L",
+		question: "这段对应的时间戳？",
+		selection: { objects: ["pdf"] },
+		selected_excerpt: { object_id: "pdf", text: excerpt },
+		context_scope: "course",
+	});
+	await runner.jobs.get(job.id).done;
+	const result = runner.status(job.id);
+	assert.equal(result.state, "done", result.error);
+	assert.equal(result.evidence[0].teaching_ref, link);
+});
+
 test("tool loop keeps answers in chat and rejects hallucinated write calls", async () => {
 	let turn = 0;
 	const requests = [];

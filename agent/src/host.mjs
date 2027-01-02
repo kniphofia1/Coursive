@@ -556,7 +556,12 @@ route("POST", "/discover", async (req) => {
 });
 route("GET", "/catalog/providers", async (req) => {
 	const refresh = new URL(req.url ?? "/", "http://x").searchParams.get("refresh") === "1";
-	return { providers: await pipeline.catalog.providers({ refresh }), updated: pipeline.catalog.fetchedAt };
+	const [directory] = await Promise.allSettled([
+		pipeline.catalog.providers({ refresh }),
+		refresh && pipeline.refreshBuiltinCatalog({ force: true }),
+	]);
+	if (directory.status === "rejected") throw directory.reason;
+	return { providers: directory.value, updated: pipeline.catalog.fetchedAt };
 });
 route("GET", "/catalog/providers/([^/]+)/models", async (_req, [id]) => ({
 	models: await pipeline.catalog.providerModels(decodeURIComponent(id)),
@@ -1117,6 +1122,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
 	process.on(sig, async () => {
 		if (stopping) return;
 		stopping = true;
+		pipeline.close();
 		for (const c of live.values()) c.session.dispose();
 		consolidator.stop();
 		server.close();

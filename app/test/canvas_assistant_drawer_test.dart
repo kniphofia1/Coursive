@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:coursive/features/study_canvas/model/study_document.dart';
+import 'package:coursive/features/study_canvas/study_drawer.dart';
 import 'package:coursive/l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -52,6 +53,8 @@ void main() {
     await t.tap(fairCopy);
     await t.pumpAndSettle();
     expect(api.request!['drawer']['intent'], 'transcribe');
+    expect(api.request!['drawer']['proposal_grant'], isNull);
+    expect(api.request!['drawer']['quiz_grant'], isNull);
     expect(doc.cards.last.text, api.answer);
     expect(doc.cards.last.format, 'markdown');
     expect(doc.strokeById(stroke.id), isNotNull);
@@ -159,7 +162,9 @@ void main() {
       };
     await fixture.open(t, api);
     await show(t);
-    await query(t, '请出一道练习题');
+    await query(t, '根据这页出一道练习题放到画布上');
+    expect(api.request!['drawer']['proposal_grant'], isTrue);
+    expect(api.request!['drawer']['quiz_grant'], isNull);
     await t.pumpAndSettle();
     final session = api.request!['conversation_id'];
     Map savedQuiz() => api.conversations[session]!['turns'].single['result']['quiz'] as Map;
@@ -218,16 +223,72 @@ void main() {
     await t.pumpAndSettle();
     final id = api.request!['turn_id'];
     expect(api.request!['drawer']['allow_visuals'], isFalse);
+    t.state<CanvasDrawerState>(find.byType(CanvasDrawer)).selectStudyMode('chat');
+    await t.pumpAndSettle();
     api.finished = {
       'recovery_action': {'type': 'configure_vision'},
     };
     await t.tap(find.text(l10n.workspaceEnableRetry));
     await t.pumpAndSettle();
     expect(api.request!['drawer']['allow_visuals'], isTrue);
+    expect(api.request!['drawer']['proposal_grant'], isTrue);
+    expect(api.request!['drawer']['quiz_grant'], isNull);
     expect(api.request!['turn_id'], id);
     expect(find.text(l10n.workspaceConfigureVision), findsOneWidget);
     await fixture.close(t);
   });
+  for (final mode in ['propose', 'quiz', 'handout', 'socratic', 'chat', null]) {
+    final description = mode == null ? 'defaults a legacy turn to chat' : 'uses the original $mode mode';
+    testWidgets('retry after reopening $description', (t) async {
+      final failed = mode == 'quiz' || mode == 'handout';
+      final api = DrawerApi(board().json());
+      if (failed) api.finished = {'state': 'error', 'error': 'offline', 'answer': ''};
+      await fixture.open(t, api);
+      await show(t);
+      t.state<CanvasDrawerState>(find.byType(CanvasDrawer)).selectStudyMode(mode ?? 'chat');
+      await t.pumpAndSettle();
+      await query(t, '继续');
+      await t.pumpAndSettle();
+      final id = api.request!['turn_id'];
+      final session = api.request!['conversation_id'];
+      await fixture.close(t);
+      if (mode == null) api.conversations[session]!['turns'].single['result'].remove('drawer_mode');
+
+      api.finished = {};
+      api.request = null;
+      await fixture.open(t, api, resetPreferences: false);
+      await show(t);
+      final state = t.state<CanvasDrawerState>(find.byType(CanvasDrawer));
+      state.selectStudyMode(mode == 'propose' ? 'chat' : 'propose');
+      state.toggleDelivery();
+      await t.pumpAndSettle();
+      final retry = byKey('drawer-regenerate-$id');
+      await t.ensureVisible(retry);
+      await t.pumpAndSettle();
+      await t.tap(retry);
+      await t.pumpAndSettle();
+      final drawer = api.request!['drawer'] as Map;
+      expect(drawer['skill'], mode == 'handout' || mode == 'socratic' ? mode : null);
+      expect(drawer['quiz_grant'], mode == 'quiz' ? true : null);
+      expect(drawer['proposal_grant'], mode == 'propose' ? true : null);
+      // The drawer shows another mode, so nothing may be applied unattended.
+      expect(drawer['auto_apply'], isFalse);
+      expect(api.conversations[session]!['turns'].last['result']['drawer_mode'], mode ?? 'chat');
+      expect(api.request!['turn_id'], failed ? equals(id) : isNot(id));
+      if (mode == 'propose') {
+        state.selectStudyMode('propose');
+        await t.pumpAndSettle();
+        final again = byKey('drawer-regenerate-${api.request!['turn_id']}');
+        await t.ensureVisible(again);
+        await t.pumpAndSettle();
+        await t.tap(again);
+        await t.pumpAndSettle();
+        expect(api.request!['drawer']['auto_apply'], isTrue);
+      }
+      await fixture.close(t);
+    });
+  }
+
   testWidgets('streaming across 400 characters and drawer reflow preserve reading position', (t) async {
     final api = DrawerApi(board().json())..answer = 'Previous answer with text wrapping across the drawer. ' * 100;
     await fixture.open(t, api);
