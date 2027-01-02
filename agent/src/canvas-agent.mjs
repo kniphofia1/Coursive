@@ -72,6 +72,41 @@ function isWholeSourceImage(source) {
 	return ["image", "pdf", "pdfdoc"].includes(source.kind) && !source.anchor?.region?.length;
 }
 
+function asksAboutCrop(question) {
+	if (
+		/(?:不要|不用|无需|别|忽略|不看|without|ignore|do not|don['’]t).{0,18}(?:图|框选|选区|圈出|crop|image|region|selection|screenshot)/iu.test(
+			question,
+		)
+	)
+		return false;
+	return /截图|框选|选区|圈出|这块区域|这张图|看图|图中|图里|\b(?:this|the|my|attached|selected) (?:crop|image|region|selection|screenshot)\b/iu.test(
+		question,
+	);
+}
+
+function focusedScan(drawer, sources, question) {
+	if (/(?:[上下]一?页|(?:next|previous)\s+page)/iu.test(question)) return;
+	const focus = drawer.chips.filter((c) => c.kind === "card" || c.kind === "passage");
+	if (!focus.length) return;
+	// The daemon can return the ambient page before the learner's selection.
+	const attached = focus.filter((c) => c.id !== drawer.ambient_focus?.id);
+	if (
+		!attached.length &&
+		!/(?:题|作业|这页|本页|这张|图|看|解释|讲解|worksheet|this page|diagram|exercise)/iu.test(question)
+	)
+		return;
+	const candidates = attached.length ? attached : focus;
+	const targetPage = question.match(/第\s*(\d+)\s*页|page\s+(\d+)/iu);
+	return sources.find(
+		(s) =>
+			s.image_path &&
+			isWholeSourceImage(s) &&
+			candidates.some((c) => c.object_id === s.anchor.objectId) &&
+			(!targetPage || s.anchor.page === Number(targetPage[1] ?? targetPage[2])) &&
+			(s.kind === "image" || (s.text ?? "").replace(/[^\p{L}]/gu, "").length < 12),
+	);
+}
+
 export function canvasContextKey(
 	context,
 	/** @type {any} */ {
@@ -601,8 +636,7 @@ function cancellable(work, signal) {
 // Only explanatory prose is visible during generation. The final response
 // resolves classroom quotations, links and evidence against verified sources.
 async function canvasCompletion(runtime, model, context, options, preview, onThinking) {
-	if ((!preview && !onThinking) || typeof runtime.streamSimple !== "function")
-		return runtime.completeSimple(model, context, options);
+	if (typeof runtime.streamSimple !== "function") return runtime.completeSimple(model, context, options);
 	const stream = runtime.streamSimple(model, context, options);
 	let text = "",
 		thinking = "",
@@ -614,7 +648,7 @@ async function canvasCompletion(runtime, model, context, options, preview, onThi
 		options.signal.throwIfAborted();
 		if (event.type === "toolcall_start") {
 			hasTool = true;
-			preview?.("");
+			preview("");
 		}
 		if (hasTool) continue;
 		if (event.type === "thinking_delta" && onThinking && event.delta) {
@@ -627,7 +661,7 @@ async function canvasCompletion(runtime, model, context, options, preview, onThi
 			}
 			continue;
 		}
-		if (event.type !== "text_delta" || !preview) continue;
+		if (event.type !== "text_delta") continue;
 		if (thinkStart && !text && onThinking) {
 			onThinking(thinking, Math.max(1, Date.now() - thinkStart));
 		}
@@ -1183,7 +1217,7 @@ export class CanvasRunner {
 					question,
 				);
 			let boundRefs = [];
-			if (locateTeacher && allowedExcerpt) {
+			if (course && allowedExcerpt) {
 				const selected = context.sources.find((s) => s.anchor?.objectId === allowedExcerpt.object_id);
 				if (selected?.text) {
 					try {
@@ -1192,7 +1226,7 @@ export class CanvasRunner {
 							messages.at(-1).content.push({
 								type: "text",
 								text:
-									"选中段落已关联的课堂出处（宿主按本课节次核对）。给出可回听的引用。投影只表示讲义链接到此图，未识图时不可描述图像细节。转写可能有漏字。资料：" +
+									"选中段落已关联的课堂出处（宿主按本课节次核对）。问及出处或回听时给出可回听的引用。投影只表示讲义链接到此图，未识图时不可描述图像细节。转写可能有漏字。资料：" +
 									JSON.stringify(boundRefs),
 							});
 					} catch (e) {
@@ -1214,31 +1248,16 @@ export class CanvasRunner {
 					throw e;
 				}
 			};
-			// A focused scan already resolves the referent before the first model step.
-			const focusedQuestion =
-				request.drawer?.chips.some((c) => c.kind === "card" || c.kind === "passage") &&
-				/(?:题|作业|这页|本页|这张|图|看|解释|讲解|worksheet|this page|diagram|exercise)/iu.test(question) &&
-				!/(?:下一页|上一页|next page|previous page)/iu.test(question);
-			const targetPage = question.match(/第\s*(\d+)\s*页|page\s+(\d+)/iu);
 			if (
 				workspace &&
 				!workspace.visuals &&
 				request.drawer.chips.some((c) => c.kind === "region") &&
-				/图|截图|框选|选区|圈|画|image|region|selection/iu.test(question)
+				(workspace.policy.ink || asksAboutCrop(question))
 			)
 				workspace.blocked("enable_visuals");
-			const focusScan =
-				workspace &&
-				focusedQuestion &&
-				context.sources.find(
-					(s) =>
-						s.image_path &&
-						isWholeSourceImage(s) &&
-						(!targetPage || s.anchor.page === Number(targetPage[1] ?? targetPage[2])) &&
-						(s.kind === "image" || (s.text ?? "").replace(/[^\p{L}]/gu, "").length < 12),
-				);
-			if (focusScan) {
-				const args = { card_id: focusScan.anchor.objectId, page: focusScan.anchor.page || undefined };
+			const scan = workspace && focusedScan(request.drawer, context.sources, question);
+			if (scan) {
+				const args = { card_id: scan.anchor.objectId, page: scan.anchor.page || undefined };
 				const result = await activity("read_canvas_card", args, () =>
 					workspace.execute("read_canvas_card", args, scope, signal),
 				);
@@ -1251,13 +1270,11 @@ export class CanvasRunner {
 				signal.throwIfAborted();
 				let res;
 				view.partial_answer = "";
-				const preview = locateTeacher
-					? null
-					: (text) => {
-							if (signal.aborted) return;
-							view.partial_answer = text;
-							if (text && view.first_text_ms == null) view.first_text_ms = Date.now() - job.started;
-						};
+				const preview = (text) => {
+					if (signal.aborted) return;
+					view.partial_answer = text;
+					if (text && view.first_text_ms == null) view.first_text_ms = Date.now() - job.started;
+				};
 				const onThinking = (thinkingText, ms) => {
 					if (signal.aborted || !thinkingText) return;
 					view.thinking = thinkingText;
@@ -1344,7 +1361,8 @@ export class CanvasRunner {
 						continue;
 					}
 					const delivery = drawer ? drawerDelivery(raw) : { text: raw };
-					const assembled = assembleAnswer(playbackLinks(boundRefs, scope.evidence) + delivery.text, scope.evidence);
+					const playback = locateTeacher ? playbackLinks(boundRefs, scope.evidence) : "";
+					const assembled = assembleAnswer(playback + delivery.text, scope.evidence);
 					if (drawer && workspace) {
 						for (const s of context.sources) if (scope.seen.has(s.id)) workspace.remember(s);
 						for (const e of scope.evidence.values())

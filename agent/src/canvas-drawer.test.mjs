@@ -481,6 +481,7 @@ test("drawer intents are bounded and do not grant tools", () => {
 	const use = (intent) => drawerRequest({ ...request, drawer: { ...request.drawer, intent } });
 	assert.throws(() => use("__proto__"));
 	assert.equal(use("quiz").drawer.quiz_grant, undefined);
+	assert.equal(use("widget").drawer.quiz_grant, false);
 });
 
 test("custom shortcut templates remain bounded user input and never grant unattended writes", () => {
@@ -503,7 +504,9 @@ test("custom shortcut templates remain bounded user input and never grant unatte
 	assert.equal(reply.drawer.proposal_grant, false);
 	assert.equal(reply.drawer.quiz_grant, false);
 	assert.equal(reply.drawer.auto_apply, false);
-	assert.equal(send({ ...shortcut, outputMode: "widget" }).drawer.proposal_grant, true);
+	const widget = send({ ...shortcut, outputMode: "widget" });
+	assert.equal(widget.drawer.proposal_grant, true);
+	assert.equal(widget.drawer.quiz_grant, false);
 	assert.equal(send({ ...shortcut, outputMode: "collect", target: "note" }).drawer.proposal_grant, false);
 	for (const bad of [
 		{ promptTemplate: shortcut.promptTemplate + "!" },

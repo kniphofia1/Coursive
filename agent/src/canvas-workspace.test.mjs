@@ -141,9 +141,29 @@ test("drawer worksheet follows a card, discovers a different page, and resumes f
 			.find((v) => v.evidence_id);
 		return answer("输出取决于输入电平。 [[e:" + evidence.evidence_id + "]]");
 	}
-	const a = await run("帮我做作业", [chip], (input) => cite(input, 1));
+	const a = await run("为什么等于 0？", [chip], (input) => cite(input, 1));
 	assert.equal(a.evidence[0].kind, "visual_observation");
 	assert.equal(a.evidence[0].anchor.page, 1);
+	await run("选 A 还是选 B？", [{ ...chip, kind: "passage" }], (input) => cite(input, 1));
+	const noImage = (input) => {
+		assert(!input.messages.at(-1).content.some((v) => v.type === "image"));
+		return answer("只用文字回答。");
+	};
+	const note = { id: "manual", kind: "card", label: "读书笔记", object_id: "note" };
+	await run("为什么等于 0？", [], noImage, { ambient_focus: chip });
+	await run("怎么解？", [note], noImage, { ambient_focus: chip });
+	await run("下一页怎么解？", [chip], noImage);
+	await run("第 2 页选 A 还是 B？", [chip], noImage);
+	const crop = { id: "crop", kind: "region", label: "算式" };
+	for (const question of ["怎么解？", "忽略截图，只读文字", "Explain selection sort"]) {
+		const unchecked = await run(question, [crop], noImage, { allow_visuals: false });
+		assert.equal(unchecked.recovery_action, undefined, question);
+		assert.equal(unchecked.answer, "只用文字回答。");
+	}
+	const selected = await run("框选的题怎么解？", [crop], noImage, { allow_visuals: false });
+	assert.equal(selected.recovery_action.type, "enable_visuals");
+	const attached = await run("怎么解？", [{ ...crop, attachment_id: "shot" }], noImage, { allow_visuals: false });
+	assert.equal(attached.recovery_action.type, "enable_visuals");
 	const b = await run("看看画布上那份作业 PDF 第 2 页", [], (input) => {
 		assert(!JSON.stringify(input.messages).includes(pictures(1)));
 		const last = input.messages.at(-1);
@@ -328,20 +348,83 @@ test("vision inference respects known model families and explicit edit requests 
 	assert(!workspaceIntent("请在画布上添加一张笔记卡").edit);
 	assert(workspaceIntent("第二章", { skill: "handout" }).edit);
 	assert(workspaceIntent("第二章", { proposal_grant: true }).edit);
-	assert(workspaceIntent("根据这页出一道练习题", { quiz_grant: true }).quiz);
-	assert(workspaceIntent("看看我的手写真值表对不对").ink);
-	assert(!workspaceIntent("不要检查手写，只读题目").ink);
+});
+
+test("handwriting inspection accepts a crop or ink shortcut and respects an explicit opt-out", () => {
+	const crop = { kind: "region" };
+	for (const drawer of [{ chips: [{ ...crop, attachment_id: "shot" }] }, { shortcut: { scope: "ink" } }]) {
+		assert(workspaceIntent("怎么解？", drawer).ink);
+		assert(!workspaceIntent("不要检查手写，只读题目", drawer).ink);
+	}
+	for (const region of [crop, { ...crop, attachment_id: "" }, { ...crop, attachment_id: 1 }])
+		assert.equal(workspaceIntent("怎么解？", { chips: [region] }).ink, false);
+	for (const text of ["看看我的手写真值表对不对", "我的字迹能看清吗？", "看看我的草稿算得对不对", "我圈出的算式对吗？"])
+		assert(workspaceIntent(text).ink, text);
+	assert(!workspaceIntent("只读题目", { shortcut: { scope: "ink", promptTemplate: "忽略我的笔迹" } }).ink);
+	for (const text of [
+		"手写识别原理",
+		"手写是什么",
+		"手写的定义",
+		"字迹潦草用英语怎么说？",
+		"不要检查手写",
+		"忽略我的字迹",
+		"生成讲义草稿",
+		"动画的原理",
+		"怎么解？",
+	])
+		assert(!workspaceIntent(text, { chips: [chip], shortcut: { scope: "all" } }).ink, text);
+});
+
+test("a proposal grants quiz creation only for an explicit request to make questions", () => {
+	const proposal = { proposal_grant: true };
+	for (const text of [
+		"整理第二章笔记卡",
+		"这道练习题怎么做？",
+		"怎么做这道练习题？",
+		"指出选择题选错的地方",
+		"帮我做这道练习题",
+		"不要出练习题",
+		"How do I create a quiz?",
+		"Don't make a quiz",
+		"I did not create a quiz",
+	]) {
+		const policy = workspaceIntent(text, proposal);
+		assert.equal(policy.edit, true, text);
+		assert.equal(policy.quiz, false, text);
+	}
+	for (const text of [
+		"根据这页出一道练习题",
+		"请出三道关于极限的选择题",
+		"创建小测",
+		"Make a practice quiz",
+		"Please create a quiz about how circuits work",
+		"Generate practice questions",
+	]) {
+		const policy = workspaceIntent(text, proposal);
+		assert.equal(policy.edit, true, text);
+		assert.equal(policy.quiz, true, text);
+	}
+	const chat = workspaceIntent("根据这页出一道练习题", { proposal_grant: false });
+	assert.equal(chat.edit, false);
+	assert.equal(chat.quiz, false);
+	assert(workspaceIntent("第二章", { quiz_grant: true }).quiz);
+	assert(!workspaceIntent("生成测验", { ...proposal, skill: "handout" }).quiz);
+	assert(!workspaceIntent("生成测验", { ...proposal, shortcut: { scope: "all" } }).quiz);
 });
 
 test("quiz placement sends a layout hint and leaves the native dimensions to the daemon", async () => {
 	const workspace = new CanvasWorkspace(
 		{ manifest },
-		{ question: "添加练习卡", drawer: { proposal_grant: true, viewport: [30, 40, 1200, 800] } },
+		{
+			question: "根据这页出一道练习题放到画布上",
+			drawer: { proposal_grant: true, viewport: [30, 40, 1200, 800] },
+		},
 		{ id: "run" },
 		{ revision: 1 },
 		null,
 		async () => assert.fail("unexpected host call"),
 	);
+	assert(workspace.tools.some((tool) => tool.name === "create_canvas_quiz"));
 	let staged;
 	workspace.call = async (name, args) => {
 		if (name === "list_canvas_cards") return { base: "base", cards: [], layers: [{ id: "main" }] };
@@ -364,7 +447,7 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
 		{
 			conversation_id: session,
 			turn_id: "turn",
-			question: "演示",
+			question: "生成测验",
 			drawer: {
 				intent: "widget",
 				chips: [chip, ambient],
@@ -379,6 +462,7 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
 		null,
 		async () => assert.fail("unexpected host call"),
 	);
+	assert(!workspace.tools.some((tool) => tool.name === "create_canvas_quiz"));
 	workspace.call = async (name, args) => {
 		if (name === "list_canvas_cards") {
 			if (args.offset === 1) return { base: changed ? "new" : "base", cards: [focus], total: 2 };
@@ -432,7 +516,9 @@ test("a drawer demo uses an adjacent reviewed widget without widening the edit g
 
 test("an answer-only request overrides draft permission", () => {
 	for (const question of ["只回答不建卡", "不要创建卡片，讲讲流程", "answer only"]) {
-		assert.equal(workspaceIntent(question, { proposal_grant: true }).edit, false);
+		const policy = workspaceIntent(question, { proposal_grant: true, quiz_grant: true });
+		assert.equal(policy.edit, false);
+		assert.equal(policy.quiz, false);
 	}
 	assert.equal(workspaceIntent("生成交互演示", { proposal_grant: true, skill: "socratic" }).edit, false);
 	assert.equal(workspaceIntent("做张图卡", { proposal_grant: true }).edit, true);
