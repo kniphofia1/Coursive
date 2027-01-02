@@ -2,7 +2,7 @@
 
 Artifact-Version: 1
 Status: Approved
-Approved-By: maintainer, explicit approval of 2026-12-30
+Approved-By: maintainer, explicit approval of 2026-12-30; note and outline writes under full trust, explicit approval of 2027-01-02
 
 ## Intent
 
@@ -35,7 +35,7 @@ A capability has a stable ID such as `lecture.download`, a version, a title, inp
 The daemon derives the principal from the credential: learner interface, resident assistant, scoped conversation, scheduled task, external client, plugin or paired device. Arguments, model text and environment variables never raise it. Each principal has a maximum effect and target scope. The approval mode and the [device trust policy](../decisions/0102-device-local-external-assistant-trust.md) can only narrow that maximum.
 
 - Scheduled tasks keep their [route allowlist](0003-scheduled-agent-tasks.md) and gain nothing by default.
-- An external client in `ask` or `canvas` keeps its current scope. In `full` it may also use `navigate` and `reversible` capabilities for ordinary settings, playback and organization. A `confirm` capability always produces a card in the app.
+- An external client in `ask` or `canvas` keeps its current scope. In `full` it may also use `navigate` and `reversible` capabilities for ordinary settings, playback and organization, and create or overwrite notes and lecture outlines. These writes need no card and no minimum transcript reading, unlike those of the resident assistant. Each leaves a receipt, and undo keeps later edits. A `confirm` capability always produces a card in the app.
 - A paired device needs the `run` grant and a capability marked remote, under the [device link contract](0060-device-links.md). The registry entry's `remote` schema is all that it accepts, which may be narrower than what the learner can do on the device itself.
 - Content read from materials, web pages or tool results is data. It cannot grant a capability or answer a card.
 
