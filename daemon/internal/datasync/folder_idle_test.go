@@ -80,7 +80,7 @@ func TestFolderIdlePollAndDiscovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := writeFile(file, fi.ModTime(), func(f *os.File) error { _, e := f.WriteString("six"); return e }); err != nil {
+			if err := writeFile(s.Roots.Library, file, fi.ModTime(), func(f *os.File) error { _, e := f.WriteString("six"); return e }); err != nil {
 				t.Fatal(err)
 			}
 		}, 1, 0)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/walkerkiller/coursive/daemon/internal/cloudsync"
 	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -29,6 +30,20 @@ func TestPinnedJoinAndOfflineArchive(t *testing.T) {
 		t.Fatal("identity changed")
 	}
 	token := strings.Repeat("a", 40)
+	host := &replicaHost{pin: pin, token: token, codes: map[string]time.Time{}, handOut: func() {}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /pair", host.redeem)
+	pair := httptest.NewUnstartedServer(mux)
+	pair.TLS = tls.Clone()
+	pair.StartTLS()
+	defer pair.Close()
+	in := Settings{Pair: host.offer(pair.URL + "/")}
+	if err := redeem(t.Context(), &in); err != nil || in.Pass == nil || *in.Pass != token || in.TLSPin != pin {
+		t.Fatalf("pairing failed: %v", err)
+	}
+	if redeem(t.Context(), &in) == nil {
+		t.Fatal("ticket reused")
+	}
 	h := httptest.NewUnstartedServer(&cloudsync.Handler{Root: root, Token: token})
 	h.TLS = tls
 	h.StartTLS()

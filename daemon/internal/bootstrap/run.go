@@ -143,9 +143,11 @@ func (h *DaemonHost) open(g *RuntimeGeneration, rebuild bool) error {
 	if err != nil {
 		return fmt.Errorf("verify library index: %w", err)
 	}
-	if err := os.MkdirAll(cfg.LibraryRoot, 0o755); err != nil {
+	root, err := vault.CreateRoot(cfg.LibraryRoot, 0o755)
+	if err != nil {
 		return err
 	}
+	root.Close()
 	st, err := store.Open(filepath.Join(cfg.LibraryRoot, "library.db"))
 	if err != nil {
 		return err

@@ -72,11 +72,7 @@ func TestPortableLibraryChangeTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func() int64 {
-		st, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		at, err := changeTime(path, st)
+		at, err := changeTime(filepath.Dir(path), path)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -83,7 +83,8 @@ func redeem(ctx context.Context, in *Settings) error {
 		return invalid
 	}
 	u, e := url.Parse(ticket.URL)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+	endpoint, err := registerEndpoint(u)
+	if e != nil || err != nil || u.Scheme != "https" || u.EscapedPath() != "/" || strings.Contains(ticket.URL, "#") {
 		return invalid
 	}
 	transport, e := cloudsync.Pinned(ticket.Pin)
@@ -91,7 +92,9 @@ func redeem(ctx context.Context, in *Settings) error {
 		return e
 	}
 	defer transport.CloseIdleConnections()
-	req, e := http.NewRequestWithContext(ctx, "POST", ticket.URL+"pair", nil)
+	base := endpoint.Value()
+	target := url.URL{Scheme: "https", Host: base.Host, Path: "/pair"}
+	req, e := http.NewRequestWithContext(ctx, "POST", target.String(), nil)
 	if e != nil {
 		return invalid
 	}
@@ -106,7 +109,7 @@ func redeem(ctx context.Context, in *Settings) error {
 		return invalid
 	}
 	in.Pass = new(string(b))
-	in.URL = ticket.URL
+	in.URL = base.String()
 	in.User = "owner"
 	in.Folder = "Coursive"
 	in.TLSPin = ticket.Pin

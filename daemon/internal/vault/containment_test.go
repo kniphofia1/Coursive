@@ -15,6 +15,13 @@ func TestExternalSelections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
+	for _, existing := range []string{base, dir} {
+		again, err := CreateRoot(existing, 0700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again.Close()
+	}
 	if err := At(root).WriteFile("slides.pdf", []byte("pdf"), 0600); err != nil {
 		t.Fatal(err)
 	}

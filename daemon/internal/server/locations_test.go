@@ -55,7 +55,11 @@ func TestRecordingFolderChoiceIsCheckedServedAndPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, refused := range []string{s.Lib.Root, filepath.Join(s.Lib.Root, "spaces"), "relative", filepath.Join(parent, "absent")} {
+	file := filepath.Join(parent, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, refused := range []string{file, parent + "/child/..", s.Lib.Root, filepath.Join(s.Lib.Root, "spaces"), "relative", filepath.Join(parent, "absent")} {
 		if _, code := put(refused); code != http.StatusBadRequest {
 			t.Fatalf("folder %q = %d", refused, code)
 		}

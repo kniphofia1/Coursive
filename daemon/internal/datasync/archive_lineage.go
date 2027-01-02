@@ -100,7 +100,7 @@ func (r Roots) checkArchive(files []*zip.File, m BackupManifest, mode string) er
 		if f != nil {
 			if mode != "" {
 				abs, _ := r.Abs(f.Name)
-				v := compare(abs, int64(f.UncompressedSize64), f.Modified)
+				v := compare(r.Library, abs, int64(f.UncompressedSize64), f.Modified)
 				if v == vSame || mode == "merge" && v == vOlder {
 					return spaces.Read(root, name, value)
 				}

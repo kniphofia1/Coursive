@@ -2,7 +2,6 @@ package datasync
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -40,8 +39,8 @@ func (s *Service) scanWorking(ctx context.Context, cache *folderCache) ([]File, 
 		if err := safeWorkingPath(dir, s.Roots.Library); err != nil {
 			return nil, err
 		}
-		if info, err := os.Lstat(dir); err == nil && info.IsDir() {
-			fresh, err := s.Roots.scanLibrary(dir, true)
+		if info, err := workingStat(s.Roots.Library, dir); err == nil && info.IsDir() {
+			fresh, err := s.Roots.scanLibrary(hint, true)
 			if err != nil {
 				return nil, err
 			}

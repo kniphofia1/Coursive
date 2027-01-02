@@ -281,7 +281,7 @@ func TestPortableLibraryNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(p, 0600) })
-	if err := writeFile(p, time.Time{}, func(f *os.File) error { _, err := f.WriteString("new"); return err }); err != nil {
+	if err := writeFile(a.Roots.Library, p, time.Time{}, func(f *os.File) error { _, err := f.WriteString("new"); return err }); err != nil {
 		t.Fatal(err)
 	}
 	if a.read("library/"+testContent+"notes/item.md") != "new" {

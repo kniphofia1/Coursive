@@ -11,13 +11,14 @@ async function invoke(handler, input, extra, timeoutMs) {
 	return Promise.race([
 		actionScope.run(ac.signal, async () => handler(input, { ...extra, signal: ac.signal })),
 		new Promise((_, rej) => {
-			const delayMs = Number.isFinite(timeoutMs)
-				? Math.min(Math.max(Math.trunc(timeoutMs), MIN_TIMEOUT_MS), MAX_TIMEOUT_MS)
-				: 5_000;
-			timer = setTimeout(() => {
+			const delayMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) ? Math.trunc(timeoutMs) : 5_000;
+			const expire = () => {
 				ac.abort(bad("插件动作超时", 504));
 				rej(ac.signal.reason);
-			}, delayMs);
+			};
+			if (delayMs > MAX_TIMEOUT_MS) timer = setTimeout(expire, MAX_TIMEOUT_MS);
+			else if (delayMs < MIN_TIMEOUT_MS) timer = setTimeout(expire, MIN_TIMEOUT_MS);
+			else timer = setTimeout(expire, delayMs);
 		}),
 	]).finally(() => clearTimeout(timer));
 }

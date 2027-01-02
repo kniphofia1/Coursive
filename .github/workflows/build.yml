@@ -49,7 +49,6 @@ jobs:
     name: Version
     runs-on: ubuntu-latest
     outputs:
-      ref: ${{ steps.tag.outputs.ref }}
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
       build_name: ${{ steps.tag.outputs.build_name }}
@@ -61,8 +60,8 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if ! [[ $REF =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Expected a full commit SHA"
+          if ! [[ $REF =~ ^[0-9a-f]{40}$ ]] || [ "$REF" != "$GITHUB_SHA" ]; then
+            echo "::error::Expected the calling workflow commit SHA"
             exit 1
           fi
           if ! [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || [ "$TAG" != "v$VERSION" ]; then
@@ -70,7 +69,6 @@ jobs:
             exit 1
           fi
           {
-            echo "ref=$REF"
             echo "tag=$TAG"
             echo "version=$VERSION"
             echo "build_name=${VERSION%%-*}"   # platforms want plain x.y.z
@@ -102,7 +100,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.prepare.outputs.ref }}
       - name: Build dependencies
         timeout-minutes: 15
         run: |
@@ -151,6 +148,11 @@ jobs:
 
       # The app looks for coursive-daemon and agent/src/host.mjs next to its executable.
       - name: Stage
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          ACTIONS_CACHE_URL: ""
+          ACTIONS_RESULTS_URL: ""
+          ACTIONS_RUNTIME_TOKEN: ""
         run: |
           bundle=$(ls -d app/build/linux/*/release/bundle)
           cp daemon/bin/coursive-daemon "$bundle/"
@@ -185,7 +187,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: daemon/go.mod
@@ -224,6 +225,11 @@ jobs:
           }
 
       - name: Stage
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          ACTIONS_CACHE_URL: ""
+          ACTIONS_RESULTS_URL: ""
+          ACTIONS_RUNTIME_TOKEN: ""
         run: |
           stage=app/build/windows/x64/runner/Release
           cp daemon/bin/coursive-daemon.exe "$stage/"
@@ -272,7 +278,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: daemon/go.mod
@@ -311,6 +316,11 @@ jobs:
       # Not notarized: the app is signed ad hoc after the daemon and the agent
       # are added, so it runs once the user allows it (see the README).
       - name: Stage and sign
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-cache
+          ACTIONS_CACHE_URL: ""
+          ACTIONS_RESULTS_URL: ""
+          ACTIONS_RUNTIME_TOKEN: ""
         run: |
           app="app/build/macos/Build/Products/Release/Coursive.app"
           res="$app/Contents/Resources"
@@ -362,7 +372,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

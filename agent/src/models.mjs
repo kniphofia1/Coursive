@@ -73,11 +73,12 @@ function endpointOrigin(raw) {
 const invalidEndpoint = () => httpError(400, "请填写 http(s) 服务地址，去掉登录信息、查询参数和片段。");
 const changedEndpoint = () => httpError(400, "模型服务地址已改变，请重新填写对应的密钥和请求头。");
 
-function buildDiscoverEndpoint(rawBase, api, apiKey) {
+function buildDiscoverEndpoint(rawBase, api) {
 	// URL parsing silently removes dot segments and translates backslashes.
 	if (
 		typeof rawBase !== "string" ||
 		!/^https?:\/\/[^/@\s]+(?:\/|$)/.test(rawBase) ||
+		/^https?:\/\/[^/]*:(?:\/|$)/.test(rawBase) ||
 		/[\\?#\x00-\x1f\x7f]|%2e|\/\.\.?(?:\/|$)/i.test(rawBase)
 	)
 		throw invalidEndpoint();
@@ -113,9 +114,7 @@ function buildDiscoverEndpoint(rawBase, api, apiKey) {
 	const target = new URL(scheme + "//" + hostname);
 	target.port = port;
 	if (api === "anthropic-messages" && segments.at(-1) !== "v1") segments.push("v1");
-	segments.push("models");
-	target.pathname = "/" + segments.join("/");
-	if (api === "google-generative-ai" && apiKey) target.searchParams.set("key", apiKey);
+	target.pathname = "/" + segments.join("/") + (segments.length ? "/" : "");
 	return target;
 }
 
@@ -229,6 +228,7 @@ export class ModelPipeline {
 	/** @type {{provider: string, model: string, thinking: string, persona: string, plainReplies: boolean, autoTitle: boolean, vision: string, approval: string}} */
 	prefs = { ...DEFAULT_PREFS };
 	#queueProviders = createSerialQueue();
+	#discovery = new Map();
 	#piDir;
 	#customModels = new Map();
 	#catalogController = new AbortController();
@@ -739,7 +739,7 @@ export class ModelPipeline {
 				}
 			}
 		}
-		const url = buildDiscoverEndpoint(baseUrl, api, apiKey);
+		const target = buildDiscoverEndpoint(baseUrl, api);
 		const headers = { Accept: "application/json" };
 		if (api === "anthropic-messages") {
 			if (apiKey) headers["x-api-key"] = apiKey;
@@ -747,7 +747,10 @@ export class ModelPipeline {
 		} else if (api !== "google-generative-ai" && apiKey && apiKey !== "none") {
 			headers.Authorization = `Bearer ${apiKey}`;
 		}
-		const res = await fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(20_000) }).catch(() => {
+		// Bind this probe to its validated collection, including for an unsaved provider.
+		const grant = Symbol();
+		this.#discovery.set(grant, target);
+		const res = await this.#fetchModels(grant, headers, api === "google-generative-ai" ? apiKey : null).catch(() => {
 			throw httpError(502, "无法获取模型列表，请检查服务地址和网络连接。");
 		});
 		if (!res.ok) {
@@ -773,6 +776,16 @@ export class ModelPipeline {
 				.sort()
 				.map(async (id) => ({ id, ...((await this.catalog.lookup(id, hint)) ?? { name: id, known: false }) })),
 		);
+	}
+
+	async #fetchModels(grant, headers, key) {
+		const stored = this.#discovery.get(grant);
+		this.#discovery.delete(grant);
+		if (!stored) throw invalidEndpoint();
+		const url = new URL("models", stored);
+		if (url.origin !== stored.origin) throw invalidEndpoint();
+		if (key) url.searchParams.set("key", key);
+		return fetch(url, { headers, redirect: "error", signal: AbortSignal.timeout(20_000) });
 	}
 
 	/** Round-trip a tiny request to verify credentials and endpoint. */

@@ -486,7 +486,7 @@ func TestWebDAVForbiddenFolders(t *testing.T) {
 	}))
 	defer srv.Close()
 	base, _ := url.Parse(srv.URL + "/")
-	c := &Client{Base: base}
+	c := davClient(base)
 	if err := c.MkdirAll(ctx, "a/b"); err != nil {
 		t.Fatalf("existing folders: %v", err)
 	}
@@ -512,7 +512,7 @@ func TestWebDAVForbiddenWrites(t *testing.T) {
 	}))
 	defer srv.Close()
 	base, _ := url.Parse(srv.URL + "/")
-	if _, err := (&Client{Base: base}).Put(ctx, "state/library.json", func() (io.ReadCloser, int64, error) {
+	if _, err := davClient(base).Put(ctx, "state/library.json", func() (io.ReadCloser, int64, error) {
 		return io.NopCloser(strings.NewReader("{}")), 2, nil
 	}, ""); err != nil {
 		t.Fatalf("put into a missing folder: %v", err)
@@ -532,7 +532,7 @@ func TestWebDAVCloudflareBlock(t *testing.T) {
 	}))
 	defer srv.Close()
 	base, _ := url.Parse(srv.URL + "/")
-	_, _, err := (&Client{Base: base}).Get(context.Background(), "manifest.json")
+	_, _, err := davClient(base).Get(context.Background(), "manifest.json")
 	if err == nil || !strings.Contains(err.Error(), "Cloudflare") || !strings.Contains(err.Error(), "下载 manifest.json") {
 		t.Fatalf("err %v", err)
 	}

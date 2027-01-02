@@ -11,8 +11,8 @@ const changeTimeTicks = 1_000_000_000
 
 // The inode change timestamp cannot be restored with Chtimes. The commit
 // CAS needs a fresh observation, even when given the original scan's info.
-func changeTime(name string, _ os.FileInfo) (int64, error) {
-	info, err := os.Lstat(name)
+func changeTime(base, name string) (int64, error) {
+	info, err := workingStat(base, name)
 	if err != nil {
 		return 0, err
 	}

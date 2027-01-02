@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -44,8 +45,8 @@ type libraryPlace struct {
 }
 
 func isFolder(name string) bool {
-	info, err := os.Stat(name)
-	return err == nil && info.IsDir()
+	_, err := vault.StatDirectory(name)
+	return err == nil
 }
 
 // recoverMove finishes or undoes a move that a crash interrupted before the
@@ -158,16 +159,20 @@ func (h *DaemonHost) planMove(ctx context.Context, chosen string) (movePlan, err
 	if err = locations.Separate(plan.Folder, others...); err != nil {
 		return plan, err
 	}
-	if entries, err := os.ReadDir(plan.Folder); err == nil && len(entries) > 0 {
-		return plan, errors.New("所选位置已有名为 Coursive 的非空文件夹，请另选一个")
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return plan, locations.ErrNotFolder
-	}
-	parent, err := os.OpenRoot(filepath.Dir(plan.Folder))
+	parent, name, err := vault.ExternalParent(plan.Folder)
 	if err != nil {
 		return plan, locations.ErrNotFolder
 	}
 	defer parent.Close()
+	if dir, err := vault.Directory(parent, name, false); err == nil {
+		entries, err := fs.ReadDir(dir.FS(), ".")
+		dir.Close()
+		if err != nil || len(entries) > 0 {
+			return plan, errors.New("所选位置已有名为 Coursive 的非空文件夹，请另选一个")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return plan, locations.ErrNotFolder
+	}
 	if err = probeLibraryVolume(ctx, parent); err != nil {
 		slog.Warn("library folder check", "err", err)
 		return plan, errors.New("这个磁盘不能可靠保存资料库，请另选一个")
@@ -234,7 +239,7 @@ func probeLibraryVolume(ctx context.Context, parent *os.Root) error {
 // sameVolume moves an empty folder between the two parents, exactly as the
 // library would move.
 func sameVolume(from string, target *os.Root) bool {
-	source, err := os.OpenRoot(filepath.Dir(from))
+	source, _, err := vault.ExternalParent(from)
 	if err != nil {
 		return false
 	}
@@ -382,25 +387,25 @@ func (h *DaemonHost) renameLibrary(from, to string) error {
 }
 
 func renameFolder(from, to string) error {
-	source, err := os.OpenRoot(filepath.Dir(from))
+	source, src, err := vault.ExternalParent(from)
 	if err != nil {
 		return err
 	}
 	defer source.Close()
-	target, err := os.OpenRoot(filepath.Dir(to))
+	target, dst, err := vault.ExternalParent(to)
 	if err != nil {
 		return err
 	}
 	defer target.Close()
 	// Only an empty folder can be removed here.
-	if err = target.Remove(filepath.Base(to)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if !vault.PruneEmpty(target, dst) {
+		return locations.ErrNotFolder
 	}
-	if err = filecommit.MoveNewBetween(source, filepath.Base(from), target, filepath.Base(to)); err != nil {
+	if err = filecommit.MoveNewBetween(source, src, target, dst); err != nil {
 		return err
 	}
 	if err = errors.Join(vault.Sync(target), vault.Sync(source)); err != nil {
-		return errors.Join(err, filecommit.MoveNewBetween(target, filepath.Base(to), source, filepath.Base(from)))
+		return errors.Join(err, filecommit.MoveNewBetween(target, dst, source, src))
 	}
 	return nil
 }

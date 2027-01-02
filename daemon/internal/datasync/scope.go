@@ -4,6 +4,7 @@
 package datasync
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
@@ -124,6 +125,13 @@ type Roots struct {
 	Data    string
 }
 
+func (r Roots) base(p string) string {
+	if strings.HasPrefix(p, "data/") {
+		return r.Data
+	}
+	return r.Library
+}
+
 // Abs maps an archive path to this device; false for paths outside the set.
 func (r Roots) Abs(p string) (string, bool) {
 	if !portablePath(norm.NFC.String(p)) || p != path.Clean(p) || strings.Contains(p, "\\") || strings.HasPrefix(p, "/") {
@@ -176,18 +184,6 @@ func dataAllowed(rel string) bool {
 	return false
 }
 
-// Optional children may be absent; the configured root itself must exist.
-func checkScanRoot(root string) error {
-	st, err := os.Stat(root)
-	if err != nil {
-		return fmt.Errorf("工作目录不可用 %s：%w", root, err)
-	}
-	if !st.IsDir() {
-		return fmt.Errorf("工作目录不是目录：%s", root)
-	}
-	return nil
-}
-
 // An empty mount point cannot establish a deletion of the last library files.
 func (r Roots) checkLibraryBaseline(base map[string]folderEntry, local map[string]File) error {
 	for p := range local {
@@ -205,23 +201,21 @@ func (r Roots) checkLibraryBaseline(base map[string]folderEntry, local map[strin
 
 // ScanLibrary lists the library's files, sorted by path.
 func (r Roots) ScanLibrary(withMedia bool) ([]File, error) {
-	return r.scanLibrary(r.Library, withMedia)
+	return r.scanLibrary(".", withMedia)
 }
 
 func (r Roots) scanLibrary(start string, withMedia bool) ([]File, error) {
-	if err := checkScanRoot(r.Library); err != nil {
+	root, err := vault.OpenExternalRoot(r.Library)
+	if err != nil {
 		return nil, err
 	}
+	defer root.Close()
 	var out []File
-	err := filepath.WalkDir(start, func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), start, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(r.Library, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
+		rel := p
 		if d.IsDir() {
 			if rel == "." || rel == "spaces" {
 				return nil
@@ -254,7 +248,7 @@ func (r Roots) scanLibrary(start string, withMedia bool) ([]File, error) {
 		if strings.Contains(rel, "/study-assets/chat-attachments/") && fi.Size() > 20<<20 {
 			return nil
 		}
-		out = append(out, File{revision: fi, Path: "library/" + rel, Abs: p, Size: fi.Size(), ModTime: fi.ModTime()})
+		out = append(out, File{revision: fi, Path: "library/" + rel, Abs: filepath.Join(r.Library, filepath.FromSlash(rel)), Size: fi.Size(), ModTime: fi.ModTime()})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
@@ -271,14 +265,16 @@ func (r Roots) ScanData() ([]File, error) {
 // With an idle baseline, a matching profile document selects the same
 // avatar as the last validated scan. Never parse user data on the idle path.
 func (r Roots) scanData(idle *folderBaseline, document *[]byte) ([]File, error) {
-	if err := checkScanRoot(r.Data); err != nil {
+	data, err := vault.OpenExternalRoot(r.Data)
+	if err != nil {
 		return nil, err
 	}
+	defer data.Close()
 	var out []File
 	var profileErr error
 	add := func(rel string) error {
 		p := filepath.Join(r.Data, filepath.FromSlash(rel))
-		fi, err := os.Lstat(p)
+		fi, err := data.Lstat(filepath.FromSlash(rel))
 		if err != nil {
 			return err
 		}
@@ -303,11 +299,11 @@ func (r Roots) scanData(idle *folderBaseline, document *[]byte) ([]File, error) 
 		if d == "profile" {
 			doc := filepath.Join(root, dp.Document)
 			if idle != nil {
-				info, err := os.Lstat(doc)
+				info, err := data.Lstat(filepath.Join(d, dp.Document))
 				if os.IsNotExist(err) {
 					continue
 				}
-				if err != nil || !info.Mode().IsRegular() || versionOf(nil, doc, info) != idle.files[profilePath].Version {
+				if err != nil || !info.Mode().IsRegular() || versionOf(data, filepath.Join(d, dp.Document), info) != idle.files[profilePath].Version {
 					return nil, errProfileUnavailable
 				}
 				if err := add("profile/" + dp.Document); err != nil {
@@ -344,29 +340,25 @@ func (r Roots) scanData(idle *folderBaseline, document *[]byte) ([]File, error) 
 			}
 			continue
 		}
-		err := filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+		err := fs.WalkDir(data.FS(), d, func(rel string, e fs.DirEntry, err error) error {
 			if err != nil {
-				if p == root && os.IsNotExist(err) {
+				if rel == d && os.IsNotExist(err) {
 					return nil
 				}
-				return err
-			}
-			rel, err := filepath.Rel(r.Data, p)
-			if err != nil {
 				return err
 			}
 			if e.IsDir() && d == "agent/attachments" {
-				key := filepath.ToSlash(rel) + "/"
-				if p == root || key == blobs || strings.HasPrefix(key, blobs) && shardName.MatchString(strings.TrimSuffix(strings.TrimPrefix(key, blobs), "/")) {
+				key := rel + "/"
+				if rel == d || key == blobs || strings.HasPrefix(key, blobs) && shardName.MatchString(strings.TrimSuffix(strings.TrimPrefix(key, blobs), "/")) {
 					return nil
 				}
 				return filepath.SkipDir
 			}
-			if e.IsDir() && p != root && (strings.HasPrefix(e.Name(), ".") || d == "agent/bot" && !strings.HasPrefix(filepath.ToSlash(rel), "agent/bot/memory")) {
+			if e.IsDir() && rel != d && (strings.HasPrefix(e.Name(), ".") || d == "agent/bot" && !strings.HasPrefix(rel, "agent/bot/memory")) {
 				return filepath.SkipDir
 			}
-			if e.Type().IsRegular() && dataAllowed(filepath.ToSlash(rel)) {
-				return add(filepath.ToSlash(rel))
+			if e.Type().IsRegular() && dataAllowed(rel) {
+				return add(rel)
 			}
 			return nil
 		})
@@ -379,46 +371,88 @@ func (r Roots) scanData(idle *folderBaseline, document *[]byte) ([]File, error) 
 }
 
 // writeFile replaces dst atomically with the bytes from fill.
-func writeFile(dst string, mod time.Time, fill func(f *os.File) error) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".sync-*")
+func writeFile(base, dst string, mod time.Time, fill func(f *os.File) error) error {
+	stage, err := stageFile(base, dst, mod, fill)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	info, err := f.Stat()
+	defer stage.discard()
+	return stage.publish()
+}
+
+// A group may stage many files before the commit gate. Retain file
+// identity instead of holding an open descriptor for each destination.
+type stagedFile struct {
+	base, dst, tmp string
+	info           os.FileInfo
+}
+
+func stageFile(base, dst string, mod time.Time, fill func(*os.File) error) (*stagedFile, error) {
+	dir, err := workingParent(base, dst, true)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	s := &stagedFile{base: base, dst: dst, tmp: ".sync-" + rand.Text()}
+	f, err := dir.OpenFile(s.tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	s.info, err = f.Stat()
 	if err == nil {
 		err = fill(f)
 	}
-	checkStage := func() error {
-		current, e := os.Lstat(tmp)
-		if e != nil {
-			return e
-		}
-		if !current.Mode().IsRegular() || !os.SameFile(info, current) {
-			return errors.New("同步暂存文件已变化，已中止写入")
-		}
-		return nil
-	}
 	if err == nil && !mod.IsZero() {
-		if err = checkStage(); err == nil {
-			err = os.Chtimes(tmp, mod, mod)
+		if err = s.check(dir); err == nil {
+			err = dir.Chtimes(s.tmp, mod, mod)
 		}
 	}
 	if err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
+		dir.Remove(s.tmp)
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *stagedFile) check(dir *os.Root) error {
+	current, err := dir.Lstat(s.tmp)
+	if err != nil {
 		return err
 	}
-	return writableOperation(dst, func() error {
-		if err := checkStage(); err != nil {
+	if !current.Mode().IsRegular() || !os.SameFile(s.info, current) {
+		return errors.New("同步暂存文件已变化，已中止写入")
+	}
+	return nil
+}
+
+func (s *stagedFile) discard() {
+	if s.tmp != "" {
+		if dir, err := workingParent(s.base, s.dst, false); err == nil {
+			defer dir.Close()
+			dir.Remove(s.tmp)
+		}
+	}
+}
+
+func (s *stagedFile) publish() error {
+	dir, err := workingParent(s.base, s.dst, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	name := filepath.Base(s.dst)
+	return writableOperation(dir, name, func() error {
+		if err := s.check(dir); err != nil {
 			return err
 		}
-		return os.Rename(tmp, dst)
+		if err := dir.Rename(s.tmp, name); err != nil {
+			return err
+		}
+		s.tmp = ""
+		return nil
 	})
 }
 
@@ -428,25 +462,15 @@ func (r Roots) retainIdentity() (func() error, error) {
 	roots := []string{r.Library, r.Data}
 	infos := make([]os.FileInfo, len(roots))
 	for i, root := range roots {
-		// Capture the identity through an open handle so Windows cannot
-		// resolve the original identity lazily after the path is replaced.
-		dir, err := os.Open(root)
+		info, err := vault.StatDirectory(root)
 		if err != nil {
 			return nil, err
-		}
-		info, err := dir.Stat()
-		dir.Close()
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("同步根目录不是目录：%s", root)
 		}
 		infos[i] = info
 	}
 	return func() error {
 		for i, root := range roots {
-			current, err := os.Stat(root)
+			current, err := vault.StatDirectory(root)
 			if err != nil {
 				return err
 			}
@@ -460,20 +484,20 @@ func (r Roots) retainIdentity() (func() error, error) {
 
 // Windows requires the destination's read-only attribute to be clear during
 // replacement or removal. Restore the old mode if publication fails.
-func writableOperation(dst string, commit func() error) error {
+func writableOperation(dir *os.Root, dst string, commit func() error) error {
 	err := commit()
 	if err == nil || runtime.GOOS != "windows" {
 		return err
 	}
-	info, statErr := os.Lstat(dst)
+	info, statErr := dir.Lstat(dst)
 	if statErr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0200 != 0 {
 		return err
 	}
-	if os.Chmod(dst, info.Mode().Perm()|0200) != nil {
+	if dir.Chmod(dst, info.Mode().Perm()|0200) != nil {
 		return err
 	}
 	if err = commit(); err != nil {
-		err = errors.Join(err, os.Chmod(dst, info.Mode().Perm()))
+		err = errors.Join(err, dir.Chmod(dst, info.Mode().Perm()))
 	}
 	return err
 }
@@ -482,19 +506,17 @@ func removeWorkingFile(dst, base string) error {
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return fs.ErrInvalid
 	}
-	if err = safeWorkingPath(dst, base); err != nil {
+	root, err := vault.OpenExternalRoot(base)
+	if err != nil {
 		return err
 	}
-	if err = writableOperation(dst, func() error { return os.Remove(dst) }); err != nil && !os.IsNotExist(err) {
+	defer root.Close()
+	if err = writableOperation(root, rel, func() error { return vault.At(root).Remove(filepath.ToSlash(rel)) }); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	root, openErr := os.OpenRoot(base)
-	if openErr == nil {
-		defer root.Close()
-		for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "spaces"; dir = path.Dir(dir) {
-			if !vault.PruneEmpty(root, dir) {
-				break
-			}
+	for dir := path.Dir(filepath.ToSlash(rel)); dir != "." && dir != "spaces"; dir = path.Dir(dir) {
+		if !vault.PruneEmpty(root, dir) {
+			break
 		}
 	}
 	return err

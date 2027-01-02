@@ -47,13 +47,24 @@ func OpenExternalRoot(raw string) (*os.Root, error) {
 	return os.OpenRoot(abs)
 }
 
+// StatDirectory follows links up to the selected folder, including a
+// volume root. Capture identity while the directory is open.
+func StatDirectory(name string) (fs.FileInfo, error) {
+	root, err := OpenExternalRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Stat(".")
+}
+
 // RootPath returns the real location of an open root, for overlap checks.
 func RootPath(root *os.Root) (string, error) {
 	name, err := filepath.EvalSymlinks(root.Name())
 	if err != nil {
 		return "", err
 	}
-	here, err := os.Stat(name)
+	here, err := StatDirectory(name)
 	if err != nil {
 		return "", err
 	}
@@ -80,6 +91,15 @@ func ExternalParent(raw string) (*os.Root, string, error) {
 	}
 	root, err := os.OpenRoot(dir)
 	return root, name, err
+}
+
+func LstatExternal(raw string) (fs.FileInfo, error) {
+	parent, name, err := ExternalParent(raw)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	return parent.Lstat(name)
 }
 
 // OpenSelected opens a regular file below a folder the learner chose. Its names

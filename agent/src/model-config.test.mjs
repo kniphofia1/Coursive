@@ -474,6 +474,7 @@ test("model discovery rejects unsafe bases before contacting any server", async 
 		"http://local/?q=1",
 		"https://local/#private",
 		"https://local:0",
+		"http://local:/v1",
 		"http://local:65536",
 		"http://local/a/../b",
 		"http://local/a/%2E./b",
@@ -498,6 +499,7 @@ test("model discovery builds the requested local, LAN and remote models routes",
 	);
 	await p.discover({ provider: "local", baseUrl: "http://127.0.0.1:11434/v1///" });
 	await p.discover({ provider: "local" });
+	await p.discover({ baseUrl: "http://[::1]:11434/v1" });
 	await p.discover({ baseUrl: "http://10.1.2.3:10808/model/", api: "anthropic-messages" });
 	await p.discover({ baseUrl: "https://model.invalid/v1/", api: "anthropic-messages" });
 	await p.discover({ baseUrl: "https://model.invalid/v1beta", api: "google-generative-ai", apiKey: "a+b&c" });
@@ -506,6 +508,7 @@ test("model discovery builds the requested local, LAN and remote models routes",
 		[
 			"http://127.0.0.1:11434/v1/models",
 			"http://127.0.0.1:11434/v1/models",
+			"http://[::1]:11434/v1/models",
 			"http://10.1.2.3:10808/model/v1/models",
 			"https://model.invalid/v1/models",
 			"https://model.invalid/v1beta/models?key=a%2Bb%26c",

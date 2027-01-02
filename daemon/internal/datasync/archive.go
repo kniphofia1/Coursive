@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	dp "github.com/walkerkiller/coursive/daemon/internal/displayprofile"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"io"
 	"log/slog"
 	"os"
@@ -172,7 +173,7 @@ func (s *Service) writeBackup(ctx context.Context, w io.Writer, withMedia bool) 
 			}
 			continue
 		}
-		src, err := os.Open(f.Abs)
+		src, err := vault.OpenExternalFile(f.Abs)
 		if err != nil {
 			continue // deleted since the scan
 		}
@@ -227,8 +228,8 @@ const (
 	vSame
 )
 
-func compare(abs string, size int64, mod time.Time) verdict {
-	fi, err := os.Stat(abs)
+func compare(base, abs string, size int64, mod time.Time) verdict {
+	fi, err := workingStat(base, abs)
 	if err != nil {
 		return vNew
 	}
@@ -288,7 +289,7 @@ func (s *Service) Receive(ctx context.Context, r io.Reader) (Preview, error) {
 	s.cleanImports(24 * time.Hour)
 	id := fmt.Sprintf("%d", time.Now().UnixNano())
 	p, _ := s.importPath(id)
-	err := writeFile(p, time.Time{}, func(f *os.File) error {
+	err := writeFile(s.Roots.Data, p, time.Time{}, func(f *os.File) error {
 		_, err := io.Copy(f, &ctxReader{ctx, r})
 		return err
 	})
@@ -347,7 +348,7 @@ func (s *Service) Inspect(id string) (Preview, error) {
 		}
 		pv.Files++
 		pv.Bytes += int64(f.UncompressedSize64)
-		switch compare(abs, int64(f.UncompressedSize64), f.Modified) {
+		switch compare(s.Roots.base(f.Name), abs, int64(f.UncompressedSize64), f.Modified) {
 		case vNew:
 			pv.New++
 		case vNewer:
@@ -451,8 +452,11 @@ func (s *Service) Restore(ctx context.Context, id, mode string) (RestoreResult, 
 		if !ok || f.Name == manifestName {
 			continue
 		}
+		if err := safeWorkingPath(abs, s.Roots.base(f.Name)); err != nil {
+			return res, err
+		}
 		size := int64(f.UncompressedSize64)
-		v := compare(abs, size, f.Modified)
+		v := compare(s.Roots.base(f.Name), abs, size, f.Modified)
 		if v == vSame || (v == vOlder && mode == "merge") {
 			res.Kept++
 			continue
@@ -463,12 +467,12 @@ func (s *Service) Restore(ctx context.Context, id, mode string) (RestoreResult, 
 			}
 		}
 		if v == vOlder {
-			if err := copyAside(abs, keptPath(conflicts, f.Name)); err != nil {
+			if err := copyAside(s.Roots.Library, abs, keptPath(conflicts, f.Name)); err != nil {
 				return res, err
 			}
 			res.Conflict = conflicts
 		}
-		err := writeFile(abs, f.Modified, func(dst *os.File) error {
+		err := writeFile(s.Roots.base(f.Name), abs, f.Modified, func(dst *os.File) error {
 			rc, err := f.Open()
 			if err != nil {
 				return err
@@ -531,8 +535,8 @@ func recoveryStamp() string {
 	return time.Now().Format("2006-01-02_150405") + "-" + rand.Text()
 }
 
-func copyAside(src, dst string) error {
-	in, err := os.Open(src)
+func copyAside(base, src, dst string) error {
+	in, err := vault.OpenExternalFile(src)
 	if err != nil {
 		return err
 	}
@@ -541,7 +545,7 @@ func copyAside(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(dst, fi.ModTime(), func(f *os.File) error {
+	return writeFile(base, dst, fi.ModTime(), func(f *os.File) error {
 		_, err := io.Copy(f, in)
 		return err
 	})
@@ -622,7 +626,7 @@ func (s *Service) restoreProfile(a *archiveProfile, mode, conflicts string, res 
 		return nil
 	}
 	if old.UpdatedAt > a.profile.UpdatedAt {
-		if err := copyAside(path, keptPath(conflicts, "data/profile/"+dp.Document)); err != nil {
+		if err := copyAside(s.Roots.Library, path, keptPath(conflicts, "data/profile/"+dp.Document)); err != nil {
 			return err
 		}
 		if old.Kind == "file" {
@@ -630,7 +634,7 @@ func (s *Service) restoreProfile(a *archiveProfile, mode, conflicts string, res 
 			if err := safeWorkingPath(src, s.Roots.Data); err != nil {
 				return err
 			}
-			if err := copyAside(src, keptPath(conflicts, "data/profile/"+old.Value)); err != nil {
+			if err := copyAside(s.Roots.Library, src, keptPath(conflicts, "data/profile/"+old.Value)); err != nil {
 				return err
 			}
 		}
@@ -641,7 +645,7 @@ func (s *Service) restoreProfile(a *archiveProfile, mode, conflicts string, res 
 		if err := safeWorkingPath(path, s.Roots.Data); err != nil {
 			return err
 		}
-		if err := writeFile(path, a.modified, func(f *os.File) error { _, err := f.Write(b); return err }); err != nil {
+		if err := writeFile(s.Roots.Data, path, a.modified, func(f *os.File) error { _, err := f.Write(b); return err }); err != nil {
 			return err
 		}
 		res.Written++

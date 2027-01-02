@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
@@ -48,11 +49,16 @@ func blankStage(parent, id string) (string, error) {
 	if _, e := hex.DecodeString(id); e != nil {
 		return "", ErrNotBackup
 	}
-	dir, e := os.MkdirTemp(filepath.Dir(parent), ".coursive-join-")
+	base, _, e := vault.ExternalParent(parent)
 	if e != nil {
 		return "", e
 	}
-	root, e := os.OpenRoot(dir)
+	defer base.Close()
+	name := ".coursive-join-" + rand.Text()
+	if e = base.Mkdir(name, 0700); e != nil {
+		return "", e
+	}
+	root, e := vault.Directory(base, name, false)
 	if e == nil {
 		defer root.Close()
 		if e = root.Mkdir("spaces", 0700); e == nil {
@@ -60,10 +66,10 @@ func blankStage(parent, id string) (string, error) {
 		}
 	}
 	if e != nil {
-		os.RemoveAll(dir)
+		base.RemoveAll(name)
 		return "", e
 	}
-	return dir, nil
+	return filepath.Join(base.Name(), name), nil
 }
 
 func (s *Service) stageJoin(ctx context.Context, f *folderStorage, c config, in Settings, epoch uint64) error {

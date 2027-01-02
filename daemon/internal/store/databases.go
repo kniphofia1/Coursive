@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"modernc.org/sqlite"
 )
 
@@ -40,11 +41,16 @@ func (c libraryConnector) Connect(ctx context.Context) (driver.Conn, error) {
 }
 
 func openIndex(filename string) (*sql.DB, error) {
-	abs, err := filepath.Abs(filename)
+	abs, err := vault.ExternalPath(filename)
 	if err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(abs)
+	root, err := vault.OpenExternalRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	file := func(base string) string {
 		if filepath.Base(abs) != "library.db" {
 			base = filepath.Base(abs) + "." + base
@@ -53,10 +59,7 @@ func openIndex(filename string) (*sql.DB, error) {
 	}
 	device, learning := file("device.db"), file("learning.db")
 	for _, name := range []string{device, learning} {
-		if info, e := os.Lstat(name); e == nil && !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("invalid database %q", name)
-		}
-		f, e := os.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
+		f, e := vault.At(root).OpenFile(filepath.Base(name), os.O_CREATE|os.O_RDWR, 0600)
 		if e != nil {
 			return nil, e
 		}

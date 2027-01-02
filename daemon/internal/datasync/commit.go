@@ -19,15 +19,16 @@ type installedFiles struct {
 }
 
 type installation struct {
-	name, dest, root, tmp string
-	old                   os.FileInfo
-	oldHash               string
-	checkedAt             int64
-	incoming              folderEntry
+	name, dest, root string
+	stage            *stagedFile
+	old              os.FileInfo
+	oldHash          string
+	checkedAt        int64
+	incoming         folderEntry
 }
 
 func (i installation) current(ctx context.Context) (bool, error) {
-	now, e := os.Lstat(i.dest)
+	now, e := workingStat(i.root, i.dest)
 	if errors.Is(e, os.ErrNotExist) {
 		return i.old == nil, nil
 	}
@@ -52,7 +53,7 @@ func (i installation) current(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	after, err := os.Lstat(i.dest)
+	after, err := workingStat(i.root, i.dest)
 	if err != nil {
 		return false, err
 	}
@@ -91,39 +92,23 @@ func (s *Service) prepareIncoming(ctx context.Context, i *installation, source s
 		if err != nil {
 			return err
 		}
-		if err := copyAside(original, trash); err != nil {
+		if err := copyAside(s.Roots.Library, original, trash); err != nil {
 			return err
 		}
 	}
 	if v.Deleted != 0 {
 		return nil
 	}
-	r, err := os.Open(source)
+	r, err := vault.OpenExternalFile(source)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	dir := filepath.Dir(i.dest)
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	i.stage, err = stageFile(i.root, i.dest, time.UnixMilli(v.MTime), func(file *os.File) error {
+		_, err := io.Copy(file, &ctxReader{ctx, r})
 		return err
-	}
-	file, err := os.CreateTemp(dir, ".receive-")
-	if err != nil {
-		return err
-	}
-	i.tmp = file.Name()
-	_, err = io.Copy(file, &ctxReader{ctx, r})
-	if err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	stamp := time.UnixMilli(v.MTime)
-	return os.Chtimes(i.tmp, stamp, stamp)
+	})
+	return err
 }
 
 func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys []string, combined map[string]folderEntry, staged map[string]string, next, base map[string]folderEntry, result *Result, arrived *installedFiles, ready func() error) error {
@@ -170,10 +155,7 @@ func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys 
 					return err
 				}
 			}
-			root := s.Roots.Library
-			if strings.HasPrefix(p, "data/") {
-				root = s.Roots.Data
-			}
+			root := s.Roots.base(p)
 			abs, err := portableDestination(root, strings.SplitN(p, "/", 2)[1])
 			if err != nil {
 				return err
@@ -183,13 +165,10 @@ func (s *Service) commitEntities(ctx context.Context, snap *roundSnapshot, keys 
 			}
 			i := installation{name: p, dest: abs, root: root, old: snap.files[p].revision, oldHash: snap.hashes[p], incoming: v}
 			if err = s.prepareIncoming(ctx, &i, staged[v.Hash], snap); err != nil {
-				if i.tmp != "" {
-					os.Remove(i.tmp)
-				}
 				return err
 			}
-			if i.tmp != "" {
-				defer os.Remove(i.tmp)
+			if i.stage != nil {
+				defer i.stage.discard()
 			}
 			changes = append(changes, i)
 		}
@@ -236,7 +215,7 @@ func (s *Service) installGroup(ctx context.Context, changes []installation, read
 	for j := range changes {
 		i := &changes[j]
 		if i.old != nil {
-			at, err := changeTime(i.dest, i.old)
+			at, err := changeTime(i.root, i.dest)
 			if errors.Is(err, os.ErrNotExist) {
 				return true, nil
 			}
@@ -263,7 +242,7 @@ func (s *Service) installGroup(ctx context.Context, changes []installation, read
 			if e := safeWorkingPath(i.dest, i.root); e != nil {
 				return e
 			}
-			fi, e := os.Lstat(i.dest)
+			fi, e := workingStat(i.root, i.dest)
 			if i.old == nil && errors.Is(e, os.ErrNotExist) {
 				continue
 			}
@@ -274,7 +253,7 @@ func (s *Service) installGroup(ctx context.Context, changes []installation, read
 				dirty = true
 				return nil
 			}
-			at, e := changeTime(i.dest, fi)
+			at, e := changeTime(i.root, i.dest)
 			if e != nil {
 				return e
 			}
@@ -300,7 +279,7 @@ func (s *Service) installGroup(ctx context.Context, changes []installation, read
 				}
 				result.Deleted++
 			} else {
-				if e := writableOperation(i.dest, func() error { return os.Rename(i.tmp, i.dest) }); e != nil {
+				if e := i.stage.publish(); e != nil {
 					return e
 				}
 				result.Downloaded++

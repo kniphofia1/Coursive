@@ -23,12 +23,12 @@ type Inventory struct {
 
 // Inspect never opens the index, follows links or mutates an unmarked root.
 func Inspect(name string) (Inventory, error) {
-	if st, err := os.Lstat(name); err != nil {
+	parent, leaf, err := vault.ExternalParent(name)
+	if err != nil {
 		return Inventory{}, err
-	} else if !st.IsDir() {
-		return Inventory{}, fs.ErrInvalid
 	}
-	root, err := vault.OpenExternalRoot(name)
+	defer parent.Close()
+	root, err := vault.Directory(parent, leaf, false)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -139,7 +139,7 @@ func Preflight(ctx context.Context, source, active string) (Inventory, error) {
 }
 
 func HasBackup(active string) bool {
-	info, e := os.Lstat(active + ".v4.bak")
+	info, e := vault.LstatExternal(active + ".v4.bak")
 	return e == nil && info.IsDir()
 }
 

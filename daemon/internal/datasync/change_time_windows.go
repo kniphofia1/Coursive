@@ -23,8 +23,13 @@ type fileBasicInfo struct {
 	_              uint32
 }
 
-func changeTime(name string, _ os.FileInfo) (int64, error) {
-	f, err := os.Open(name)
+func changeTime(base, name string) (int64, error) {
+	dir, err := workingParent(base, name, false)
+	if err != nil {
+		return 0, err
+	}
+	defer dir.Close()
+	f, err := dir.Open(filepath.Base(name))
 	if err != nil {
 		return 0, err
 	}

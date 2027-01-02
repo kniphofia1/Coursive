@@ -768,7 +768,7 @@ func (s *Service) syncFolder(ctx context.Context) (Result, error) {
 	if e != nil {
 		return result, e
 	}
-	if e = writeFile(basePath, time.Time{}, func(w *os.File) error { _, e := w.Write(b); return e }); e != nil {
+	if e = writeFile(s.Roots.Data, basePath, time.Time{}, func(w *os.File) error { _, e := w.Write(b); return e }); e != nil {
 		return result, e
 	}
 	s.mu.Lock()

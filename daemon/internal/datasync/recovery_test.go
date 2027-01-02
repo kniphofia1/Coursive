@@ -44,7 +44,7 @@ func TestSuccessiveRestoresKeepEachLocalRevision(t *testing.T) {
 
 func TestCopyAsideReportsMissingSource(t *testing.T) {
 	dir := t.TempDir()
-	if err := copyAside(filepath.Join(dir, "missing"), filepath.Join(dir, "kept")); !errors.Is(err, os.ErrNotExist) {
+	if err := copyAside(dir, filepath.Join(dir, "missing"), filepath.Join(dir, "kept")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("copy of missing source returned %v", err)
 	}
 }

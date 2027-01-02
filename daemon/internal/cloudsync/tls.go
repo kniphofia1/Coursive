@@ -61,13 +61,15 @@ func Identity(root *os.Root) (*tls.Config, string, error) {
 // trusted replacement must fail too. Never send credentials on redirects.
 func Pinned(pin string) (*http.Transport, error) {
 	want, e := hex.DecodeString(pin)
-	if e != nil || len(want) != 32 {
+	pinned := e == nil && len(want) == sha256.Size
+	if !pinned {
 		return nil, errors.New("无效的 TLS 指纹")
 	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
-	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) > 0 {
+	// Only the validated out-of-band pin replaces PKIX verification.
+	t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: pinned, VerifyConnection: func(cs tls.ConnectionState) error {
+		if pinned && len(cs.PeerCertificates) > 0 && cs.PeerCertificates[0] != nil {
 			leaf := cs.PeerCertificates[0]
 			hash := sha256.Sum256(leaf.Raw)
 			now := time.Now()

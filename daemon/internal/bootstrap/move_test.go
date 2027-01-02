@@ -426,7 +426,7 @@ func TestLibraryLocationRoutesCheckTheTarget(t *testing.T) {
 	full, file, disk := f.disk(t, "full"), filepath.Join(f.base, "file"), f.disk(t, "disk")
 	writeFile(t, filepath.Join(full, "Coursive", "other.txt"), "other")
 	writeFile(t, file, "")
-	for _, folder := range []string{"", "relative", f.h.location(), filepath.Dir(f.h.location()), filepath.Join(f.h.location(), "spaces"), f.data, full, file, filepath.Join(f.base, "absent")} {
+	for _, folder := range []string{"", "relative", disk + "/child/..", f.h.location(), filepath.Dir(f.h.location()), filepath.Join(f.h.location(), "spaces"), f.data, full, file, filepath.Join(f.base, "absent")} {
 		for _, path := range []string{"/check", ""} {
 			if code, out := call("POST", path, "local-token", map[string]string{"folder": folder}); code != http.StatusConflict {
 				t.Fatalf("folder %q%s = %d %v", folder, path, code, out)

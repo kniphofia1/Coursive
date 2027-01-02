@@ -280,7 +280,7 @@ func (s *Service) AdoptJoinedBase() (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if e = writeFile(name, time.Time{}, func(file *os.File) error { _, e := io.Copy(file, bytes.NewReader(b)); return e }); e != nil {
+	if e = writeFile(s.Roots.Data, name, time.Time{}, func(file *os.File) error { _, e := io.Copy(file, bytes.NewReader(b)); return e }); e != nil {
 		return false, e
 	}
 	return true, s.MarkPending()

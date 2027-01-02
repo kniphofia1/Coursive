@@ -1,10 +1,12 @@
 package datasync
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +21,7 @@ func TestSyncRejectsUnsafeEndpoints(t *testing.T) {
 		if err != nil {
 			t.Fatal("invalid test URL", err)
 		}
-		if _, err := (&Client{Base: u}).targetURL(""); err == nil {
+		if _, err := registerEndpoint(u); err == nil {
 			t.Errorf("DAV accepted %s", raw)
 		}
 		if _, err := s.cloudStorage(config{URL: raw, User: "user"}, "token"); err == nil {
@@ -27,7 +29,7 @@ func TestSyncRejectsUnsafeEndpoints(t *testing.T) {
 		}
 	}
 	for _, host := range []string{"", "bad host", "bad\nhost", "user@host", "host/path", "host:bad"} {
-		if _, err := (&Client{Base: &url.URL{Scheme: "https", Host: host}}).targetURL(""); err == nil {
+		if _, err := registerEndpoint(&url.URL{Scheme: "https", Host: host}); err == nil {
 			t.Errorf("accepted host %q", host)
 		}
 	}
@@ -39,10 +41,31 @@ func TestSyncRejectsUnsafeEndpoints(t *testing.T) {
 	}
 }
 
+func TestPairingRejectsInvalidAuthorityBeforeDial(t *testing.T) {
+	for _, raw := range []string{"https://host:0/", "https://host:65536/", "https://host/?", "https://host/%2f", "http://host/"} {
+		b, _ := json.Marshal(invite{raw, strings.Repeat("a", 64), "code"})
+		if err := redeem(t.Context(), &Settings{Pair: string(b)}); err == nil || err.Error() != "配对码无效或已过期，请重新生成" {
+			t.Errorf("ticket %s: %v", raw, err)
+		}
+	}
+}
+
+func davClient(u *url.URL) *Client {
+	base, _ := registerEndpoint(u)
+	return &Client{base: base}
+}
+
 func TestWebDAVTargetEscapesSegmentsAndPreservesCollections(t *testing.T) {
 	const base = "http://192.168.1.10/dav/"
 	u, _ := url.Parse(base)
-	dav := Client{Base: u}
+	dav := davClient(u)
+	u.Host = "changed.invalid"
+	for _, origin := range []string{"http://[::1]:8080/dav/", "https://nas.local:9443/files/"} {
+		client, err := (&Service{}).client(origin, "", "", "")
+		if err != nil || client.url("a") != origin+"a" {
+			t.Errorf("collection %s: %v", origin, err)
+		}
+	}
 	for _, p := range []string{"../x", "a/../b", ".", "a/./b", "/absolute", "//other.test", "a\\b", "bad\x00name"} {
 		if _, err := dav.targetURL(p); err == nil {
 			t.Errorf("accepted relative path %q", p)
@@ -55,7 +78,8 @@ func TestWebDAVTargetEscapesSegmentsAndPreservesCollections(t *testing.T) {
 			t.Errorf("%q: got %q, %v", p, got, err)
 		}
 	}
-	dav.Base, _ = url.Parse("https://host/library%2Farchive/")
+	u, _ = url.Parse("https://host/library%2Farchive/")
+	dav = davClient(u)
 	if got, err := dav.targetURL("a/"); err != nil || got != "https://host/library%2Farchive/a/" {
 		t.Errorf("lost encoded slash: %s, %v", got, err)
 	}
@@ -70,7 +94,8 @@ func TestWebDAVTargetEscapesSegmentsAndPreservesCollections(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	dav.Base, _ = url.Parse(srv.URL + "/dav/")
+	u, _ = url.Parse(srv.URL + "/dav/")
+	dav = davClient(u)
 	if err := dav.MkdirAll(t.Context(), "new collection"); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +178,8 @@ func TestWebDAVRedirects(t *testing.T) {
 	}))
 	defer srv.Close()
 	base, _ := url.Parse(srv.URL)
-	dav := Client{Base: base, User: "user", Pass: "secret", HC: srv.Client()}
+	dav := davClient(base)
+	dav.User, dav.Pass, dav.HC = "user", "secret", srv.Client()
 	for p, want := range map[string]string{"dav": "ok", "elsewhere": "stored"} {
 		body, _, err := dav.Get(t.Context(), p)
 		if err != nil {
@@ -185,7 +211,9 @@ func TestWebDAVRefusesRedirectDownToHTTP(t *testing.T) {
 	srv := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
 	defer srv.Close()
 	base, _ := url.Parse(srv.URL)
-	if _, _, err := (&Client{Base: base, HC: srv.Client()}).Get(t.Context(), "file"); err == nil {
+	dav := davClient(base)
+	dav.HC = srv.Client()
+	if _, _, err := dav.Get(t.Context(), "file"); err == nil {
 		t.Fatal("accepted a downgrade")
 	}
 }

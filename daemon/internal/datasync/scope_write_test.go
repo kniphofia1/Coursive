@@ -17,7 +17,7 @@ func TestSyncPublicationFailureLeavesOnlyPriorBytes(t *testing.T) {
 			if err := os.WriteFile(dst, []byte("prior"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			err := writeFile(dst, time.Now(), func(f *os.File) error {
+			err := writeFile(dir, dst, time.Now(), func(f *os.File) error {
 				if _, err := f.WriteString("part"); err != nil {
 					return err
 				}

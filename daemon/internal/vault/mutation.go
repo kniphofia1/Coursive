@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -115,10 +116,27 @@ func CreateRoot(name string, mode fs.FileMode) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(abs, mode); err != nil {
-		return nil, err
+	// Start at the selection itself. A sandbox may grant access to it but
+	// deny access to its ancestors.
+	for dir := abs; ; dir = filepath.Dir(dir) {
+		root, err := os.OpenRoot(dir)
+		if errors.Is(err, fs.ErrNotExist) && filepath.Dir(dir) != dir {
+			continue
+		}
+		if err != nil || dir == abs {
+			return root, err
+		}
+		defer root.Close()
+		rel, err := filepath.Rel(dir, abs)
+		prefix := strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator)
+		if err != nil || !filepath.IsLocal(rel) || parentStep(rel) || !strings.HasPrefix(abs, prefix) {
+			return nil, fs.ErrInvalid
+		}
+		if err = root.MkdirAll(rel, mode); err != nil {
+			return nil, err
+		}
+		return root.OpenRoot(rel)
 	}
-	return os.OpenRoot(abs)
 }
 
 // CreateInput pins a private renderer's working directory and never replaces

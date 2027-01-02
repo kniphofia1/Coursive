@@ -576,6 +576,8 @@ test("the action bridge bounds oversized, fractional and nonnumeric deadlines", 
 	t.mock.timers.enable({ apis: ["setTimeout"] });
 	for (const [actionTimeoutMs, deadlineMs, expected] of [
 		[1e12, 1e12, 60_000],
+		[-5, 0, 1],
+		[60_000, 60_000, 60_000],
 		[500, 0.2, 1],
 		[500, 10.9, 10],
 		[500, "3", 500],

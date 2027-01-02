@@ -683,7 +683,9 @@ func normalize(raw, folder string) (string, string, error) {
 	}
 	u.Path, _ = url.PathUnescape(escaped)
 	u.RawPath = escaped
-	u.RawQuery, u.Fragment, u.User, u.ForceQuery = "", "", nil, false
+	if _, err := syncBase(u); err != nil {
+		return "", "", err
+	}
 	folder = strings.Trim(strings.ReplaceAll(strings.TrimSpace(folder), "\\", "/"), "/")
 	if folder == "" {
 		folder = "Coursive"
@@ -717,7 +719,11 @@ func (s *Service) client(rawURL, folder, user, pass string) (*Client, error) {
 	if hc == nil {
 		hc = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: time.Minute}}
 	}
-	return &Client{Base: base, User: user, Pass: pass, HC: hc}, nil
+	endpoint, err := registerEndpoint(base)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{base: endpoint, User: user, Pass: pass, HC: hc}, nil
 }
 
 // Saved credentials belong to the normalized base address and account.

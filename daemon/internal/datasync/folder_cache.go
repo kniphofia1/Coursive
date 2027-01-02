@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/walkerkiller/coursive/daemon/internal/spaces"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
@@ -89,21 +90,21 @@ func (s *Service) folderScope(c config, local *LocalFolder) (folderScope, bool) 
 	var scope folderScope
 	scope.Target = c.targetID()
 	for _, dir := range []struct {
-		root *os.Root
 		name string
 		id   *fileID
 	}{
-		{nil, r.Library, &scope.Working}, {nil, r.Data, &scope.Private},
+		{r.Library, &scope.Working}, {r.Data, &scope.Private},
 	} {
-		stat := os.Stat
-		if dir.root != nil {
-			stat = dir.root.Stat
+		root, err := vault.OpenExternalRoot(dir.name)
+		if err != nil {
+			return scope, false
 		}
-		info, err := stat(dir.name)
+		defer root.Close()
+		info, err := root.Stat(".")
 		if err != nil || !info.IsDir() {
 			return scope, false
 		}
-		v := versionOf(dir.root, dir.name, info)
+		v := versionOf(root, ".", info)
 		probes = append(probes, v)
 		*dir.id = v.ID
 		if dir.id.Inode == 0 {
@@ -119,12 +120,16 @@ func (s *Service) folderScope(c config, local *LocalFolder) (folderScope, bool) 
 		scope.Exchange = v.ID
 		probes = append(probes, v)
 	}
-	name := filepath.Join(r.Library, spaces.Marker)
-	info, err := os.Lstat(name)
+	root, err := vault.OpenExternalRoot(r.Library)
+	if err != nil {
+		return scope, false
+	}
+	defer root.Close()
+	info, err := root.Lstat(spaces.Marker)
 	if err != nil || !info.Mode().IsRegular() {
 		return scope, false
 	}
-	scope.Format = versionOf(nil, name, info)
+	scope.Format = versionOf(root, spaces.Marker, info)
 	return scope, scope.Format.ID.Device == scope.Working.Device && s.volumes.supports(append(probes, scope.Format)...)
 }
 
@@ -210,15 +215,21 @@ func (c *folderCache) installed(ctx context.Context, i installation, stats *fold
 	}
 	// Only recheck the particular files just installed. The application may
 	// have edited them immediately after the installation gate was released.
-	info, err := os.Lstat(i.dest)
+	dir, err := workingParent(i.root, i.dest, false)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	name := filepath.Base(i.dest)
+	info, err := dir.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != i.incoming.Size {
 		return
 	}
-	v := versionOf(nil, i.dest, info)
+	v := versionOf(dir, name, info)
 	if !c.accepts(i.name, v) {
 		return
 	}
-	f, err := os.Open(i.dest)
+	f, err := dir.Open(name)
 	if err != nil {
 		return
 	}
@@ -234,8 +245,8 @@ func (c *folderCache) installed(ctx context.Context, i installation, stats *fold
 	if copyVerified(ctx, io.Discard, src, info.Size(), i.incoming.Hash) != nil {
 		return
 	}
-	after, err := os.Lstat(i.dest)
-	if err == nil && sameRevision(info, after) && versionOf(nil, i.dest, after) == v {
+	after, err := dir.Lstat(name)
+	if err == nil && sameRevision(info, after) && versionOf(dir, name, after) == v {
 		c.Files[i.name] = cachedFile{v, i.incoming.Hash}
 	}
 }

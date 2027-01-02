@@ -3,8 +3,10 @@ package datasync
 import (
 	"fmt"
 	"github.com/walkerkiller/coursive/daemon/internal/portable"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,11 +57,19 @@ func validatePortableNames(paths map[string]bool) error {
 // Preserve the actual spelling of existing NFD parent directories on volumes
 // that do not perform Unicode normalization themselves.
 func portableDestination(root, rel string) (string, error) {
+	if !vault.ValidRelative(rel) {
+		return "", fs.ErrInvalid
+	}
+	base, err := vault.OpenExternalRoot(root)
+	if err != nil {
+		return "", err
+	}
+	defer base.Close()
 	parts := strings.Split(rel, "/")
-	dir := root
+	dir := "."
 	for i, name := range parts {
 		dst := filepath.Join(dir, name)
-		st, err := os.Lstat(dst)
+		st, err := base.Lstat(dst)
 		if err == nil {
 			if st.Mode()&os.ModeSymlink != 0 {
 				return "", fmt.Errorf("同步路径是符号链接：%s", dst)
@@ -70,7 +80,7 @@ func portableDestination(root, rel string) (string, error) {
 		if !os.IsNotExist(err) {
 			return "", err
 		}
-		entries, err := os.ReadDir(dir)
+		entries, err := fs.ReadDir(base.FS(), filepath.ToSlash(dir))
 		if err != nil {
 			return "", err
 		}
@@ -84,9 +94,9 @@ func portableDestination(root, rel string) (string, error) {
 			}
 		}
 		if actual == "" {
-			return filepath.Join(dir, filepath.FromSlash(strings.Join(parts[i:], "/"))), nil
+			return filepath.Join(root, dir, filepath.FromSlash(strings.Join(parts[i:], "/"))), nil
 		}
 		dir = filepath.Join(dir, actual)
 	}
-	return dir, nil
+	return filepath.Join(root, dir), nil
 }

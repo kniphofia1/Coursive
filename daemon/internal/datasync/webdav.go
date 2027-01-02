@@ -16,13 +16,14 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unique"
 )
 
 // Client speaks the part of WebDAV (RFC 4918) the sync needs: PROPFIND to
 // check access, MKCOL, GET, PUT with If-Match, DELETE. Paths are relative
-// to Base, slash separated and unescaped.
+// to the registered collection, slash separated and unescaped.
 type Client struct {
-	Base       *url.URL // a collection, ending in "/"
+	base       unique.Handle[url.URL]
 	User, Pass string
 	HC         *http.Client
 
@@ -133,11 +134,21 @@ func syncBase(u *url.URL) (*url.URL, error) {
 	return &url.URL{Scheme: scheme, Host: host, Path: u.Path, RawPath: u.EscapedPath()}, nil
 }
 
+// Intern only validated, credential-free endpoints. Each handle resolves
+// to a copy, so a probe or a parallel transfer cannot retarget the client.
+func registerEndpoint(u *url.URL) (unique.Handle[url.URL], error) {
+	base, err := syncBase(u)
+	if err != nil {
+		return unique.Handle[url.URL]{}, err
+	}
+	return unique.Make(*base), nil
+}
+
 func (c *Client) targetURL(p string) (string, error) {
-	target, err := syncBase(c.Base)
-	if err != nil || strings.HasPrefix(p, "/") || !validSyncPath(p) {
+	if c.base == (unique.Handle[url.URL]{}) || strings.HasPrefix(p, "/") || !validSyncPath(p) {
 		return "", errSyncURL
 	}
+	target := c.base.Value()
 	basePath := strings.TrimSuffix(target.EscapedPath(), "/") + "/"
 	// Split retains the empty last segment for a collection or the base itself.
 	parts := strings.Split(p, "/")
@@ -145,6 +156,7 @@ func (c *Client) targetURL(p string) (string, error) {
 		parts[i] = url.PathEscape(part)
 	}
 	target.RawPath = basePath + strings.Join(parts, "/")
+	var err error
 	target.Path, err = url.PathUnescape(target.RawPath)
 	if err != nil {
 		return "", errSyncURL

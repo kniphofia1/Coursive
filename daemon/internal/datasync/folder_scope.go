@@ -3,6 +3,8 @@ package datasync
 import (
 	"errors"
 	"fmt"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -18,7 +20,12 @@ func folderPaths(root, rel, suffix string) ([]string, error) {
 	if err := safeWorkingPath(dir, root); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
+	base, err := vault.OpenExternalRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	entries, err := fs.ReadDir(base.FS(), filepath.ToSlash(rel))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -41,24 +48,37 @@ func folderPaths(root, rel, suffix string) ([]string, error) {
 	return paths, nil
 }
 
+// Resolve working files from the library or private data root. Do not
+// promote an intermediate directory (possibly a link) to a trusted root.
+func workingParent(base, dst string, create bool) (*os.Root, error) {
+	rel, err := filepath.Rel(base, dst)
+	if err != nil || !vault.ValidRelative(filepath.ToSlash(rel)) {
+		return nil, fs.ErrInvalid
+	}
+	root, err := vault.OpenExternalRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return vault.Directory(root, filepath.ToSlash(filepath.Dir(rel)), create)
+}
+
+func workingStat(base, dst string) (os.FileInfo, error) {
+	dir, err := workingParent(base, dst, false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Lstat(filepath.Base(dst))
+}
+
 func safeWorkingPath(abs, root string) error {
-	rel, e := filepath.Rel(root, abs)
-	if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return errors.New("文件超出工作目录")
+	st, err := workingStat(root, abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	cur := root
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		st, e := os.Lstat(cur)
-		if os.IsNotExist(e) {
-			continue
-		}
-		if e != nil {
-			return e
-		}
-		if st.Mode()&os.ModeSymlink != 0 {
-			return errors.New("同步目标不可包含符号链接")
-		}
+	if err == nil && st.Mode()&os.ModeSymlink != 0 {
+		return errors.New("同步目标不可包含符号链接")
 	}
-	return nil
+	return err
 }

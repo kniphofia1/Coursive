@@ -141,7 +141,7 @@ func (s *Store) Search(ctx context.Context, q, courseID string, limit int) ([]Hi
 		noteSQL = `SELECT n.id AS id,n.course_id AS course_id,n.lecture_id AS lecture_id,substr(n.body,1,120) AS snip FROM notes n WHERE instr(lower(n.title),lower(?))>0 OR instr(lower(n.body),lower(?))>0`
 		segArgs, noteArgs = []any{q}, []any{q, q}
 	}
-	out := make([]Hit, 0, min(limit, 32))
+	out := make([]Hit, 0, 32)
 	rows, err := s.DB.QueryContext(ctx, `SELECT x.lecture_id, x.start_ms, x.snip, l.course_id, COALESCE(c.title,''), l.title
  FROM (`+segSQL+`) AS x JOIN lectures l ON l.id=x.lecture_id LEFT JOIN courses c ON c.id=l.course_id
  WHERE (?='' OR l.course_id=?) LIMIT ?`, append(segArgs, courseID, courseID, limit)...)

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"github.com/walkerkiller/coursive/daemon/internal/vault/filecommit"
 )
 
@@ -21,18 +22,23 @@ var (
 // Within resolves a chosen folder and names Coursive's own folder inside it.
 // Choosing Coursive's folder itself means the same place.
 func Within(chosen, name string) (string, error) {
-	if !filepath.IsAbs(chosen) {
+	if !filepath.IsAbs(chosen) || !vault.ValidSegment(name) {
 		return "", ErrNotFolder
 	}
-	chosen = filepath.Clean(chosen)
-	if filepath.Base(chosen) == name {
-		chosen = filepath.Dir(chosen)
-	}
-	real, err := filepath.EvalSymlinks(chosen)
+	chosen, err := vault.ExternalPath(chosen)
 	if err != nil {
 		return "", ErrNotFolder
 	}
-	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+	if filepath.Base(chosen) == name {
+		chosen = filepath.Dir(chosen)
+	}
+	parent, err := vault.OpenExternalRoot(chosen)
+	if err != nil {
+		return "", ErrNotFolder
+	}
+	defer parent.Close()
+	real, err := vault.RootPath(parent)
+	if err != nil {
 		return "", ErrNotFolder
 	}
 	return filepath.Join(real, name), nil
@@ -63,12 +69,12 @@ func inside(outer, inner string) bool {
 		return true
 	}
 	// Case-insensitive and aliased names can hide the same folder.
-	a, err := os.Stat(outer)
+	a, err := vault.StatDirectory(outer)
 	if err != nil {
 		return false
 	}
 	for dir := inner; ; dir = filepath.Dir(dir) {
-		if b, err := os.Stat(dir); err == nil && os.SameFile(a, b) {
+		if b, err := vault.StatDirectory(dir); err == nil && os.SameFile(a, b) {
 			return true
 		}
 		if dir == filepath.Dir(dir) {
@@ -79,12 +85,7 @@ func inside(outer, inner string) bool {
 
 // ProbeRecordings writes, syncs and publishes a small file the way a download
 // does, then removes it.
-func ProbeRecordings(folder string) error {
-	root, err := os.OpenRoot(folder)
-	if err != nil {
-		return ErrNotFolder
-	}
-	defer root.Close()
+func ProbeRecordings(root *os.Root) error {
 	part := ".coursive-check-" + rand.Text()
 	done := part + ".done"
 	defer root.Remove(part)

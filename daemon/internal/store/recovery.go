@@ -6,17 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 	"modernc.org/sqlite"
 )
 
 // Inspect the index separately so damage to an attached durable database
 // can never be mistaken for a reason to replace the index.
 func CheckIndex(ctx context.Context, name string) (damaged bool, err error) {
-	st, err := os.Lstat(name)
+	st, err := vault.LstatExternal(name)
 	if err != nil {
 		return false, err
 	}

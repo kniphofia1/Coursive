@@ -13,8 +13,10 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -50,11 +52,25 @@ type Route struct {
 // relay on this machine.
 func Address(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || len(raw) > 512 || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || len(raw) > 512 || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || strings.HasSuffix(u.Host, ":") {
 		return "", ErrAddress
 	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return "", ErrAddress
+		}
+	}
+	if strings.ContainsAny(u.Hostname(), "[]:") && net.ParseIP(u.Hostname()) == nil ||
+		strings.Contains(u.Path, "\\") || strings.IndexFunc(u.Path, unicode.IsControl) >= 0 {
+		return "", ErrAddress
+	}
+	for part := range strings.SplitSeq(u.Path, "/") {
+		if part == "." || part == ".." {
+			return "", ErrAddress
+		}
+	}
 	scheme := strings.ToLower(u.Scheme)
-	if ip := net.ParseIP(u.Hostname()); scheme != "https" && (scheme != "http" || ip == nil || !ip.IsLoopback()) {
+	if ip := net.ParseIP(u.Hostname()); scheme != "https" && scheme != "wss" && ((scheme != "http" && scheme != "ws") || ip == nil || !ip.IsLoopback()) {
 		return "", ErrAddress
 	}
 	return scheme + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.EscapedPath(), "/"), nil

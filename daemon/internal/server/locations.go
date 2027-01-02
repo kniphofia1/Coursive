@@ -10,6 +10,7 @@ import (
 
 	"github.com/walkerkiller/coursive/daemon/internal/courses"
 	"github.com/walkerkiller/coursive/daemon/internal/locations"
+	"github.com/walkerkiller/coursive/daemon/internal/vault"
 )
 
 // The choice belongs to this device. Its database never syncs.
@@ -83,17 +84,25 @@ func (s *Server) prepareRecordingFolder(chosen string) (string, error) {
 	if err := locations.Separate(folder, others...); err != nil {
 		return "", err
 	}
-	err = os.Mkdir(folder, 0o755)
+	parent, name, err := vault.ExternalParent(folder)
+	if err != nil {
+		return "", locations.ErrNotFolder
+	}
+	defer parent.Close()
+	err = parent.Mkdir(name, 0o755)
 	created := err == nil
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+	root, err := vault.Directory(parent, name, false)
+	if err != nil {
 		return "", locations.ErrNotFolder
 	}
-	if err := locations.ProbeRecordings(folder); err != nil {
+	err = locations.ProbeRecordings(root)
+	root.Close()
+	if err != nil {
 		if created {
-			os.Remove(folder)
+			vault.PruneEmpty(parent, name)
 		}
 		return "", err
 	}

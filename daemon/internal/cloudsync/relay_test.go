@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -69,6 +70,27 @@ func linkIdentity(t *testing.T) (*tls.Config, string) {
 		t.Fatal(err)
 	}
 	return config, digest
+}
+
+func TestPinnedRequiresCurrentLeaf(t *testing.T) {
+	config, pin := linkIdentity(t)
+	if _, err := Pinned(pin[2:]); err == nil {
+		t.Fatal("accepted short pin")
+	}
+	transport, err := Pinned(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := transport.TLSClientConfig.VerifyConnection
+	leaf := *config.Certificates[0].Leaf
+	state := tls.ConnectionState{PeerCertificates: []*x509.Certificate{&leaf}}
+	if verify(state) != nil || verify(tls.ConnectionState{}) == nil {
+		t.Fatal("expected only the pinned peer")
+	}
+	leaf.NotAfter = time.Now().Add(-time.Minute)
+	if verify(state) == nil {
+		t.Fatal("accepted expired certificate")
+	}
 }
 
 func leafDigest(cs tls.ConnectionState) string {

@@ -7,8 +7,10 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
+	"unique"
 
 	"github.com/coder/websocket"
 )
@@ -24,8 +26,25 @@ var client = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func connect(ctx context.Context, address string, header http.Header) (*websocket.Conn, error) {
-	c, resp, err := websocket.Dial(ctx, address, &websocket.DialOptions{HTTPClient: client, HTTPHeader: header, CompressionMode: websocket.CompressionDisabled})
+// Keep the configured relay separate from room names and meeting IDs
+// received over the wire. Only an admitted route can carry host headers.
+func registerRelay(raw string) unique.Handle[string] {
+	address, err := Address(raw)
+	if err != nil {
+		return unique.Handle[string]{}
+	}
+	return unique.Make(address)
+}
+
+func connect(ctx context.Context, relay unique.Handle[string], route string, header http.Header) (*websocket.Conn, error) {
+	if relay == (unique.Handle[string]{}) {
+		return nil, ErrAddress
+	}
+	target, err := url.JoinPath(relay.Value(), "v1", route)
+	if err != nil {
+		return nil, ErrAddress
+	}
+	c, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{HTTPClient: client, HTTPHeader: header, CompressionMode: websocket.CompressionDisabled})
 	if err == nil {
 		return c, nil
 	}
@@ -50,7 +69,7 @@ func Dial(ctx context.Context, to Route) (net.Conn, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, meetLimit)
 	defer cancel()
-	c, err := connect(ctx, to.URL+"/v1/guest/"+to.Room, nil)
+	c, err := connect(ctx, registerRelay(to.URL), "guest/"+to.Room, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +86,7 @@ func Dial(ctx context.Context, to Route) (net.Conn, error) {
 // place at the relay until it is closed.
 type Listener struct {
 	url, key, secret string
+	endpoint         unique.Handle[string]
 	changed          func()
 	conns            chan net.Conn
 	wake             chan struct{}
@@ -81,7 +101,7 @@ type Listener struct {
 // Listen takes the room that secret owns. changed runs when Status does.
 func Listen(url, key, secret string, changed func()) *Listener {
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Listener{url: url, key: key, secret: secret, changed: changed, conns: make(chan net.Conn), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+	l := &Listener{url: url, endpoint: registerRelay(url), key: key, secret: secret, changed: changed, conns: make(chan net.Conn), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	go l.run()
 	return l
 }
@@ -163,7 +183,7 @@ func (l *Listener) run() {
 // attend waits at the relay and meets whoever knocks.
 func (l *Listener) attend() error {
 	ctx, cancel := context.WithTimeout(l.ctx, meetLimit)
-	c, err := connect(ctx, l.url+"/v1/host/"+Room(l.secret), l.header())
+	c, err := connect(ctx, l.endpoint, "host/"+Room(l.secret), l.header())
 	cancel()
 	if err != nil {
 		return err
@@ -202,9 +222,12 @@ func (l *Listener) attend() error {
 }
 
 func (l *Listener) meet(id string) {
+	if id == "." || id == ".." || url.PathEscape(id) != id {
+		return
+	}
 	ctx, cancel := context.WithTimeout(l.ctx, meetLimit)
 	defer cancel()
-	c, err := connect(ctx, l.url+"/v1/accept/"+Room(l.secret)+"/"+id, l.header())
+	c, err := connect(ctx, l.endpoint, "accept/"+Room(l.secret)+"/"+id, l.header())
 	if err != nil {
 		return // The guest gave up, or notices by itself.
 	}

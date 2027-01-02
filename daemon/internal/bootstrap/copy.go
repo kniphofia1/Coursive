@@ -38,7 +38,7 @@ type libraryCopy struct {
 }
 
 func newLibraryCopy(from, to, id string) (*libraryCopy, error) {
-	source, err := os.OpenRoot(from)
+	source, err := vault.OpenExternalRoot(from)
 	if err != nil {
 		return nil, err
 	}
@@ -51,10 +51,15 @@ func newLibraryCopy(from, to, id string) (*libraryCopy, error) {
 }
 
 func markCopy(to, id string) (*os.Root, error) {
-	if err := os.Mkdir(to, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	parent, name, err := vault.ExternalParent(to)
+	if err != nil {
 		return nil, err
 	}
-	target, err := os.OpenRoot(to)
+	defer parent.Close()
+	if err := parent.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	target, err := vault.Directory(parent, name, false)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +91,20 @@ func settleCopy(root *os.Root) {
 
 // discardCopy removes only a folder that still carries this copy's mark.
 func discardCopy(to, id string) error {
-	mark, err := os.ReadFile(filepath.Join(to, copyMark))
+	parent, name, err := vault.ExternalParent(to)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	root, err := vault.Directory(parent, name, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	mark, err := root.ReadFile(copyMark)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -97,18 +115,24 @@ func discardCopy(to, id string) error {
 		return errors.New("the folder is not this move's unfinished copy")
 	}
 	// Remove the mark last so an interrupted removal can continue.
-	entries, err := os.ReadDir(to)
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		if e.Name() != copyMark {
-			if err = os.RemoveAll(filepath.Join(to, e.Name())); err != nil {
+			if err = root.RemoveAll(e.Name()); err != nil {
 				return err
 			}
 		}
 	}
-	return os.RemoveAll(to)
+	if err = root.Remove(copyMark); err != nil {
+		return err
+	}
+	if !vault.PruneEmpty(parent, name) {
+		return fs.ErrInvalid
+	}
+	return nil
 }
 
 // live reports files that change constantly or only matter to running work.
@@ -322,7 +346,12 @@ func (c *libraryCopy) verify(ctx context.Context) error {
 
 func librarySize(ctx context.Context, root string) (uint64, error) {
 	var total uint64
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	dir, err := vault.OpenExternalRoot(root)
+	if err != nil {
+		return 0, err
+	}
+	defer dir.Close()
+	err = fs.WalkDir(dir.FS(), ".", func(_ string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
